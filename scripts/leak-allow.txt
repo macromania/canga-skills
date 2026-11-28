@@ -9,3 +9,5 @@ noreply@anthropic\.com
 /home/you\b
 # Reserved example domains (RFC 2606).
 [A-Za-z0-9._%+-]+@example\.(?:invalid|com|org|net)
+# Test fixtures: PR numbers chosen to contain "404" (tests/orchestrator/test_orch_run.py).
+PR #(?:404|3404)\b

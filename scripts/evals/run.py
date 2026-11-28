@@ -518,8 +518,12 @@ def main(argv: list[str] | None = None) -> int:
     cfg = spec.get("config", {}) or {}
     trials = args.trials or int(cfg.get("trials_per_task", 1))
     base_argv, source = resolve_command(args.harness)
-    if shutil.which(base_argv[0]) is None:
+    binary = shutil.which(base_argv[0])
+    if binary is None:
         sys.exit(f"{base_argv[0]} is not on PATH")
+    # Resolve now: an eval may stub `claude` or `copilot` on the agent's PATH, and Popen looks the program
+    # up in the child's environment.
+    base_argv = [binary] + base_argv[1:]
     run_id = f"{dt.datetime.now().strftime('%Y%m%d-%H%M%S')}-{args.harness}-{args.skill}{'-baseline' if args.baseline else ''}"
     raw_root = ROOT / "results" / "raw" / run_id
     raw_root.mkdir(parents=True)
