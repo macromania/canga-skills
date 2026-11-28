@@ -1,0 +1,9 @@
+{
+  "number": 12,
+  "title": "CSV export for reports",
+  "state": "OPEN",
+  "url": "https://github.com/acme/fixture/issues/12",
+  "body": "Parent epic: #3\n\nUsers can download a report as CSV.\n\nSub-issues:\n- #13 Export reports as CSV\n- #14 Quote CSV fields that contain commas or quotes\n",
+  "labels": [],
+  "comments": []
+}

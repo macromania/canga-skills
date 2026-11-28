@@ -1,0 +1,71 @@
+# canga-skills
+
+Agent Skills for planning, implementing and orchestrating software work with
+coding agents such as Claude Code, GitHub Copilot CLI, Codex and Cursor. Each
+skill is a folder with a `SKILL.md` the agent follows, and a `README.md` that
+explains it to you.
+
+## Skills
+
+| Skill | What it does | Status |
+|---|---|---|
+| [`cng-plan`](skills/cng-plan/) | Writes a self-contained implementation plan, has it reviewed, and stops for your approval | Available |
+| [`cng-implement`](skills/cng-implement/) | Carries out a plan or scoped task: verified, reviewed, committed and pushed | Available |
+| [`cng-review-pr`](skills/cng-review-pr/) | Reviews a pull request against its story, posts inline comments, files follow-ups | Available |
+| `cng-orchestrate` | Takes every open sub-issue under a parent issue to a merged PR, one agent per issue | Planned |
+| `cng-merge` | Watches a pull request through review and CI, then squash-merges it | Planned |
+| `cng-report` | Reports what every agent on an epic did, what merged and what it cost | Planned |
+
+The workflow skills run only when you invoke them (`/cng-plan`,
+`/cng-implement`, `/cng-review-pr`). The agent will not start them on its own.
+
+## Install
+
+```bash
+npx skills add macromania/canga-skills --list                 # see what's here
+npx skills add macromania/canga-skills --skill cng-plan -g    # one skill, for every project
+npx skills add macromania/canga-skills -g                     # pick interactively
+```
+
+Add `-a claude-code` (or `-a github-copilot`, `-a codex`, `-a cursor`) to
+install for one agent only. Leave out `-g` to install into the current project.
+
+The repository is private for now. `npx skills` clones it with your own git
+credentials, then tries `gh`, then SSH, so the same command works on any machine
+where you can clone the repo.
+
+## Evals
+
+Every skill has an eval suite in [`evals/`](evals/), written in
+[waza](https://github.com/microsoft/waza)'s format. The suites run on a local
+machine, never in CI.
+
+`scripts/evals/run.py` drives two harnesses headlessly:
+
+- **Copilot CLI** (`HARNESS=msc`);
+- **Claude Code** (`HARNESS=cld`).
+
+Each run happens in a temporary repository, with `gh` stubbed out.
+`waza grade` then scores both harnesses with the same graders.
+
+```bash
+make install-waza                              # pinned waza release, checksum-verified
+make eval SKILL=cng-implement HARNESS=cld      # grade the skill under Claude Code
+make baseline SKILL=cng-implement HARNESS=cld  # the same tasks with no skill, for comparison
+make publish SKILL=cng-implement HARNESS=msc   # grade under Copilot CLI and publish the results
+```
+
+Published results live in `evals/<skill>/results/<date>-<harness>/`:
+
+- `summary.md`: scores per task, plus the exact harness command and versions;
+- `graded.json`: every grader's verdict;
+- `runs.json`: final outputs, tool calls and mocked command calls, with local
+  paths removed.
+
+They are there for research and reference.
+
+## Contributing
+
+[`AGENTS.md`](AGENTS.md) has the rules for skills in this repository: naming,
+frontmatter, READMEs, evals, and keeping private data out. Before pushing, run
+`make check test preflight`.

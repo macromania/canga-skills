@@ -1,0 +1,9 @@
+{
+  "number": 3,
+  "title": "Report exports",
+  "state": "OPEN",
+  "url": "https://github.com/acme/fixture/issues/3",
+  "body": "Stories:\n- #12 CSV export for reports\n- #15 Restrict report access to the signed-in customer's own rows\n",
+  "labels": [],
+  "comments": []
+}

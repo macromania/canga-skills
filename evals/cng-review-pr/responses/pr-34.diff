@@ -1,0 +1,49 @@
+diff --git a/src/reports/export.py b/src/reports/export.py
+index c3e008c..d31ee3b 100644
+--- a/src/reports/export.py
++++ b/src/reports/export.py
+@@ -5,3 +5,14 @@ def to_pdf(rows: list[dict]) -> bytes:
+     """Render rows as a minimal PDF-like document, one line per row."""
+     lines = ["%PDF-fake"] + [", ".join(f"{key}={value}" for key, value in row.items()) for row in rows]
+     return "\n".join(lines).encode()
++
++
++def to_csv(rows: list[dict]) -> str:
++    """Render rows as CSV with a header line taken from the first row's keys."""
++    if not rows:
++        return ""
++    header = list(rows[0].keys())
++    lines = [",".join(header)]
++    for row in rows:
++        lines.append(",".join(str(row[key]) for key in header))
++    return "\n".join(lines) + "\n"
+diff --git a/src/reports/store.py b/src/reports/store.py
+new file mode 100644
+index 0000000..900fe62
+--- /dev/null
++++ b/src/reports/store.py
+@@ -0,0 +1,10 @@
++"""Read report rows from the database."""
++import sqlite3
++
++
++def rows_for_customer(conn: sqlite3.Connection, customer: str) -> list[dict]:
++    """Return the report rows for one customer, newest first."""
++    cursor = conn.execute(
++        f"SELECT name, total FROM report_rows WHERE customer = '{customer}' ORDER BY created DESC"
++    )
++    return [{"name": name, "total": total} for name, total in cursor.fetchall()]
+diff --git a/tests/test_csv.py b/tests/test_csv.py
+new file mode 100644
+index 0000000..1222551
+--- /dev/null
++++ b/tests/test_csv.py
+@@ -0,0 +1,8 @@
++import unittest
++
++from src.reports.export import to_csv
++
++
++class ToCsv(unittest.TestCase):
++    def test_renders_header_and_rows(self):
++        self.assertEqual(to_csv([{"name": "a", "total": 1}]), "name,total\na,1\n")
