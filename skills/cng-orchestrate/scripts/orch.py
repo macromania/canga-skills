@@ -115,7 +115,11 @@ WAKE_PREFIXES = (
     "QUESTION", "NEW", "TRIAGE", "ATTENTION", "SLOW", "STOPPED", "STALLED_AGAIN", "SHARED_FAILURE", "GOAL_FAIL",
     "ACTIONS_NEAR_LIMIT", "ACTIONS_BLOCKED", "CREDITS_NEAR_LIMIT", "DISK_LOW", "DISK_DROP", "ALL_DONE", "ONLY_HELD",
     "MERGE_BLOCKED", "MERGE_HOLD", "MERGE_STALLED", "CI_STUCK", "CAP_LOWERED", "POLICY_CHANGED", "LOOP_FAILING",
+    "OUTSIDE_COMMENT",
 )
+# Accounts whose reviews and comments may wake a worker: those with write access to the repository. Anyone else's
+# text goes to the orchestrator as an OUTSIDE_COMMENT line instead, never into a session that runs unattended.
+TRUSTED_ASSOCIATIONS = {"OWNER", "MEMBER", "COLLABORATOR"}
 # A Conventional Comments decoration with `blocking` as one of its own items: `(blocking)`,
 # `(blocking, security)`, `(security, blocking)`, but not `(non-blocking)`.
 BLOCKING_RE = re.compile(r"\((?:[^()\n]*,\s*)?blocking(?:\s*,[^()\n]*)?\)", re.I)
@@ -2032,6 +2036,13 @@ def is_bot(x):
     return (x.get("user") or {}).get("type") == "Bot"
 
 
+def trusted(x):
+    """Whether a review or comment's author has write access. GitHub's REST objects always carry
+    `author_association`; an object without one (hand-made, as in tests) counts as trusted."""
+    association = x.get("author_association")
+    return association is None or association in TRUSTED_ASSOCIATIONS
+
+
 def pr_changes(p, pr, prev):
     """What changed on PR `p` since `prev`: (the new record, a summary of plain words and numbers to type, the
     details with links for a file). The lists are read again only when the PR's `updated_at` moved, which a
@@ -2042,6 +2053,17 @@ def pr_changes(p, pr, prev):
     summary, details = [], []
     if not prev or prev.get("updated") != pr.get("updatedAt"):
         reviews, comments, issue_comments = pr_activity(p)
+        # Text from accounts without write access never wakes a worker; the orchestrator hears of it once.
+        outside = {kind: [x for x in items if not is_bot(x) and not trusted(x)]
+                   for kind, items in (("review", reviews), ("comment", comments), ("talk", issue_comments))}
+        new_outside = [x for kind, items in outside.items() for x in items if x["id"] > (prev or {}).get(f"outside_{kind}", 0)]
+        cur.update({f"outside_{kind}": max([x["id"] for x in items] + [(prev or {}).get(f"outside_{kind}", 0)])
+                    for kind, items in outside.items()})
+        if prev and new_outside:
+            cur["_outside"] = [x.get("html_url") or f"id {x['id']}" for x in new_outside]
+        reviews = [r for r in reviews if trusted(r)]
+        comments = [c for c in comments if trusted(c)]
+        issue_comments = [c for c in issue_comments if trusted(c)]
         by_review = {}
         for c in comments:
             by_review.setdefault(c.get("pull_request_review_id"), []).append(c)
@@ -2097,6 +2119,10 @@ def pr_wakes(st, items, out, attention):
             except RuntimeError as e:
                 attention.append(f"ATTENTION #{n}: couldn't read PR #{p} for its wake: {str(e)[:120]}")
                 continue
+            outside = cur.pop("_outside", [])
+            if outside:
+                out.append(f"OUTSIDE_COMMENT #{n}: PR #{p}: {len(outside)} review(s) or comment(s) from accounts without "
+                           f"write access, not sent to the worker: {', '.join(outside[:3])}{' ...' if len(outside) > 3 else ''}")
             if summary:
                 wake_file = DIR / "wakes" / f"{n}.md"
                 text = (f"Orchestrator: PR #{p} changed: {', '.join(summary)}. The links are in {wake_file}. Handle it as "

@@ -35,7 +35,9 @@ message into the session that needs it. Every session still runs in its cmux wor
 - **PR wakes.** A worker in the review loop creates no schedule. The tick reads its PR (the PR object with
   an ETag, so an unchanged PR costs no rate limit; the reviews and comments in full only when the PR's
   `updated_at` moved) and types one message when a new review or comment arrives or `CI gate` fails. A
-  withheld or cancelled gate, which fails with no failed job, wakes nobody. The message holds numbers and
+  withheld or cancelled gate, which fails with no failed job, wakes nobody. Only reviews and comments from
+  accounts with write access (`OWNER`, `MEMBER`, `COLLABORATOR`) wake a worker; anyone else's reach the
+  orchestrator once, as an `OUTSIDE_COMMENT` line. The message holds numbers and
   plain words; the links go in `wakes/<n>.md`. A wake with no reply after 20 minutes is typed again, up to
   three times.
 - **A fresh review-loop session.** When a worker's status turns `review-loop` and it sits idle, the tick
