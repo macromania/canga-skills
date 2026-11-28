@@ -7,7 +7,8 @@ Two kinds of pattern apply:
   email addresses, and the shapes of common tokens and private keys.
 - Private patterns, never committed: one regular expression per line, read from
   the gitignored file `.leak-patterns` or the LEAK_PATTERNS environment variable
-  (a CI secret). They name private products, people and places, so committing
+  (a CI secret). Lines that are `#` alone or start with `# ` are comments, so a
+  pattern may itself begin with `#`. They name private products, people and places, so committing
   them would leak the very terms they guard.
 
 `scripts/leak-allow.txt` lists regular expressions for matches that are fine,
@@ -42,18 +43,24 @@ SKIP_DIRS = {".git", "results", "node_modules", "__pycache__", ".ruff_cache"}
 SKIP_FILES = {".leak-patterns"}
 
 
+def is_comment(line: str) -> bool:
+    """A comment is '#' alone or '# ' plus text; a pattern may itself start with '#', such as '#\\d{3,}'."""
+    stripped = line.strip()
+    return stripped == "#" or stripped.startswith("# ")
+
+
 def load_private_patterns() -> list[str]:
     env = os.environ.get("LEAK_PATTERNS", "")
     local = ROOT / ".leak-patterns"
     text = env if env.strip() else (local.read_text() if local.is_file() else "")
-    return [line.strip() for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#")]
+    return [line.strip() for line in text.splitlines() if line.strip() and not is_comment(line)]
 
 
 def load_allow() -> list[re.Pattern]:
     path = ROOT / "scripts" / "leak-allow.txt"
     if not path.is_file():
         return []
-    return [re.compile(l.strip()) for l in path.read_text().splitlines() if l.strip() and not l.lstrip().startswith("#")]
+    return [re.compile(l.strip()) for l in path.read_text().splitlines() if l.strip() and not is_comment(l)]
 
 
 def tracked_files() -> list[pathlib.Path]:

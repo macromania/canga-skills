@@ -92,6 +92,11 @@ class LeakScan(unittest.TestCase):
         found = leak_scan.scan_text("f", "see /Users/you/x\ntoken ghp_" + "a" * 30, self.PATTERNS, [])
         self.assertEqual(found, ["f:1: home-path", "f:2: github-token"])
 
+    def test_a_pattern_may_start_with_a_hash(self):
+        self.assertFalse(leak_scan.is_comment("#\\d{3,}\\b"))
+        self.assertTrue(leak_scan.is_comment("# private terms"))
+        self.assertTrue(leak_scan.is_comment("#"))
+
     def test_allowlist_must_cover_the_match(self):
         allow = [re.compile(r"[A-Za-z0-9._%+-]+@example\.invalid")]
         self.assertEqual(leak_scan.scan_text("f", "eval@example.invalid", self.PATTERNS, allow), [])
