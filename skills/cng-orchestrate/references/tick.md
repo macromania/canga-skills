@@ -98,6 +98,10 @@ keep going. Only a conflict with a hard limit waits.
   the specific next step.
 - **`LOOP_FAILING`:** the loop's rounds fail. Read the loop's workspace, fix the
   cause (often a config edit), and run `loop status`.
+- **`UNATTENDED_NOT_ALLOWED` or `PUBLIC_REPO` in an `ATTENTION` line:** nothing
+  can start. Don't set the key yourself unless the user accepted it for this run
+  (`policy.md` says so); otherwise put the question on the human checklist and
+  report it at the top of your next report.
 - **`ATTENTION #n`:** read the worker's screen (`cmux read-screen --workspace <ref>
   --lines 40`), its status file, and its PR, then nudge, hold, or release, and
   record any judgment call with `decide`. A `blocked` or `waiting-for-owner`

@@ -105,7 +105,9 @@ the exact steps.
 Before starting a worker, run every check in `references/preflight.md`, in
 order, and report each result: the Reviewer and Merger, the branch rules, the
 work and what is already underway, the issue groups, the owner's records, the
-machine, the disk, and the companion skills.
+machine, the disk, the companion skills, and the config's acceptance of
+unattended sessions (`allow_unattended_workers`, and `allow_public_repo` on a
+public repository).
 
 ## Order the queue
 

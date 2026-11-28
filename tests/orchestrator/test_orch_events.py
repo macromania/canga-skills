@@ -50,7 +50,8 @@ class Run(unittest.TestCase):
         self.cfg = {"repo": "o/r", "main_checkout": str(self.dir / "main"), "worktree_root": str(self.dir / "wt"),
                     "branch_prefix": "x", "parents": [1], "epic": 9, "gh_user": "me", "events": True,
                     "items": [{"n": 5, "lane": "code", "parent": 1, "slug": "five", "title": "Five"}],
-                    "orchestrator_session": "s", "orchestrator_workspace": "Orchestrator"}
+                    "orchestrator_session": "s", "orchestrator_workspace": "Orchestrator",
+                    "allow_unattended_workers": True, "allow_public_repo": True}
         (self.dir / "config.json").write_text(json.dumps(self.cfg))
         orch.configure(str(self.dir))
         orch.DRY = False

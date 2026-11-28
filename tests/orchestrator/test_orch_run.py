@@ -60,6 +60,8 @@ class RunDir(unittest.TestCase):
             "items": [{"n": 5, "lane": "code", "parent": 1, "slug": "five"}],
             "orchestrator_session": "s",
             "orchestrator_workspace": "Orchestrator",
+            "allow_unattended_workers": True,
+            "allow_public_repo": True,
         }
         (self.dir / "config.json").write_text(json.dumps(self.cfg))
         orch.configure(str(self.dir))
@@ -667,6 +669,60 @@ class BoardWrite(RunDir):
             orch.add_to_project("u", {**self.BOARD, "status_option": "todo"})
         self.assertEqual(buf.getvalue(), "WARNING: u: couldn't set the card's Status: boom\n")
 
+
+
+class LaunchGate(RunDir):
+    """No session starts until the config accepts unattended sessions, and a public repository needs its own opt-in."""
+
+    def setUp(self):
+        super().setUp()
+        orch._REPO_PUBLIC = None
+        self.reads = []
+        self.visibility = {"private": True}
+
+        def api(path, **kw):
+            self.reads.append(path)
+            return self.visibility
+        self._gh_api, orch.gh_api = orch.gh_api, api
+
+    def tearDown(self):
+        orch.gh_api = self._gh_api
+        orch._REPO_PUBLIC = None
+        super().tearDown()
+
+    def test_no_session_starts_without_accepting_unattended_sessions(self):
+        orch.CFG.pop("allow_unattended_workers")
+        with self.assertRaisesRegex(RuntimeError, "UNATTENDED_NOT_ALLOWED"):
+            orch.check_launch()
+        orch.CFG["allow_unattended_workers"] = "true"  # only a literal true counts
+        with self.assertRaisesRegex(RuntimeError, "UNATTENDED_NOT_ALLOWED"):
+            orch.check_launch()
+
+    def test_a_public_or_unreadable_repository_needs_its_own_opt_in(self):
+        orch.CFG.pop("allow_public_repo")
+        self.visibility = {"private": False}
+        with self.assertRaisesRegex(RuntimeError, "PUBLIC_REPO"):
+            orch.check_launch()
+        orch._REPO_PUBLIC, self.visibility = None, None
+        with self.assertRaisesRegex(RuntimeError, "PUBLIC_REPO"):
+            orch.check_launch()
+
+    def test_a_private_repository_starts_and_is_read_once(self):
+        orch.CFG.pop("allow_public_repo")
+        self.assertIsNone(orch.launch_refusal())
+        self.assertIsNone(orch.launch_refusal())
+        self.assertEqual(self.reads, ["repos/o/r"])
+
+    def test_the_opt_in_skips_the_visibility_read(self):
+        self.assertIsNone(orch.launch_refusal())
+        self.assertEqual(self.reads, [])
+
+    def test_spawn_refuses_before_touching_anything(self):
+        orch.CFG.pop("allow_unattended_workers")
+        it = dict(self.cfg["items"][0], kind="issue", branch="x/issue-5/five", worktree=str(self.dir / "wt" / "five"))
+        with self.assertRaisesRegex(RuntimeError, "UNATTENDED_NOT_ALLOWED"):
+            orch.spawn(it, {})
+        self.assertFalse((self.dir / "wt" / "five").exists())
 
 class RunLessons(RunDir):
     """What one long run taught: more environment, credits that survive a restart, and a

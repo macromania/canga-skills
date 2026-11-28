@@ -9,8 +9,11 @@ merged ticket.
 
 > **Read this first.** Workers run without permission prompts
 > (`--allow-all` in Copilot CLI, `bypassPermissions` in Claude Code), in
-> worktrees of your repository, using your `gh` login. Run it only on a
-> repository and machine where you accept that. Start with a small cap and watch
+> worktrees of your repository, using your `gh` login. `orch.py` starts nothing
+> until your run's `config.json` says `"allow_unattended_workers": true`, and
+> refuses a public repository, where anyone can comment on the run's PRs,
+> unless it also says `"allow_public_repo": true`. No secrets file is copied
+> into worktrees unless `copy_files` lists it. Start with a small cap and watch
 > the first worker.
 
 ## When to use it

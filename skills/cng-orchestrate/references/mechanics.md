@@ -63,6 +63,8 @@ optional keys:
 | `heavy_slots`, `heavy_slot_rule` | heavy-run lock files, and the brief line for them (`{file}`) |
 | `bootstrap`, `worker_rules`, `hard_limits` | lines in each worker's brief |
 | `harness` | `copilot` (the default) or `claude`: the CLI every worker and role runs in |
+| `allow_unattended_workers` | must be `true` before any worker, Reviewer, Merger or review job starts: they run without permission prompts, in the repository's worktrees, with the run's `gh` login. Until then every start fails with `UNATTENDED_NOT_ALLOWED` |
+| `allow_public_repo` | `true` to run on a public repository, where anyone can comment on the run's PRs and issues and the sessions read those comments. Until then every start fails with `PUBLIC_REPO`; a visibility that can't be read counts as public |
 | `worker_model`, `worker_reasoning_effort` | on every worker's command (`claude-opus-5.5` in Copilot, `claude-opus-5-5` in Claude Code; `xhigh`); set the effort to `null` for a model that refuses the flag |
 | `role_model`, `role_reasoning_effort` | the same for the Reviewers and Merger; default to the worker's |
 | `worker_task_wait_seconds` | Copilot only: how long autopilot waits on a background task (3600) |

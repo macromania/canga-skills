@@ -133,5 +133,11 @@ read it from.
    `cng-review-pr`, `cng-merge`) and stops with the install command if one is
    missing. Workers run in worktrees of the target repository, so install them
    globally (`npx skills add ... -g`).
+10. **Accept the risks in the config, or stop.** Every session runs without
+    permission prompts, in the repository's worktrees, with the run's `gh`
+    login. `orch.py` starts nothing until `config.json` has
+    `"allow_unattended_workers": true`, and nothing on a public repository until
+    it also has `"allow_public_repo": true`. Set them only when the user has
+    accepted that for this run, and record it with `orch.py decide`.
 
 Then report what you found and the defaults you took, and start the workers.

@@ -5,6 +5,8 @@
   "branch_prefix": "agent",
   "gh_user": "your-github-login",
   "harness": "copilot",
+  "allow_unattended_workers": false,
+  "allow_public_repo": false,
   "events": true,
   "parents": [
     12,

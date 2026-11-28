@@ -1073,8 +1073,45 @@ def open_workspace(it, rt, first):
     send(rt["ws_uuid"], worker_cmd(it, rt, first))
 
 
+_REPO_PUBLIC = None
+
+
+def repo_is_public():
+    """Whether the run's repository is public, read once per process. An answer that can't be read counts as public."""
+    global _REPO_PUBLIC
+    if _REPO_PUBLIC is None:
+        data = gh_api(f"repos/{CFG['repo']}", check=False)
+        _REPO_PUBLIC = not (isinstance(data, dict) and data.get("private") is True)
+    return _REPO_PUBLIC
+
+
+def launch_refusal():
+    """Why no session may start, or None. Checked before every worker, role and review job starts.
+
+    Sessions run without permission prompts, in the repository's worktrees, with the owner's gh login, so the
+    config must accept that in so many words. On a public repository anyone can comment on the run's PRs and
+    issues, which the sessions read, so that needs its own opt-in."""
+    if CFG.get("allow_unattended_workers") is not True:
+        return ("UNATTENDED_NOT_ALLOWED: no session started. Workers, Reviewers and the Merger run without "
+                "permission prompts (Copilot --allow-all, Claude Code's configured permission mode), in this "
+                "repository's worktrees, with your gh login. Set allow_unattended_workers to true in config.json "
+                "to accept that.")
+    if CFG.get("allow_public_repo") is not True and repo_is_public():
+        return (f"PUBLIC_REPO: no session started. {CFG['repo']} is public (or its visibility couldn't be read), "
+                "so anyone can comment on the run's PRs and issues. Set allow_public_repo to true in config.json "
+                "to run here anyway.")
+    return None
+
+
+def check_launch():
+    reason = launch_refusal()
+    if reason:
+        raise RuntimeError(reason)
+
+
 def spawn(it, rt):
     n = it["n"]
+    check_launch()
     if DRY:
         return f"SPAWN #{n} (dry run) lane={it['lane']} branch={it['branch']}"
     ensure_worktree(it)
@@ -2298,6 +2335,7 @@ def start_review_job(st, slot, p, head, rec):
     """Start a fresh Reviewer session in the slot's workspace for PR `p` at `head`: the head the decision to
     review was made at. It reads no head of its own: a second read could find another one, and the job would
     review a head that no longer waits."""
+    check_launch()
     n = review_prs(st).get(p) or 0
     if DRY:
         return f"REVIEW_JOB #{p} (dry run): {ROLE_LABELS[slot]} would review head {head[:9]}"
@@ -3179,6 +3217,7 @@ def start_role(role, prompt_file, name=None):
     check can restart, instead of a stray workspace and another one on the next tick."""
     if role not in ROLES:
         raise RuntimeError(f"role must be one of {', '.join(ROLES)}")
+    check_launch()
     if role_file(role).exists():
         raise RuntimeError(f"{ROLE_LABELS[role]} is already recorded in {role_file(role)}")
     prompt = DIR / "roles" / f"{role}-prompt.md"
