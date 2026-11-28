@@ -23,9 +23,7 @@
     "pr-open": 90,
     "review-loop": 240
   },
-  "copy_files": [
-    ".env"
-  ],
+  "copy_files": [],
   "port_lock": "/tmp/repo-dev-ports.lock",
   "port_lock_covers": "That covers `make dev`, `make preview`, and the browser test suite, which share ports 41140-41142.",
   "heavy_slots": [
@@ -42,7 +40,7 @@
     41200
   ],
   "port_block_rule": "run every dev server and browser check with `PORT_BASE={b}`, taking `/tmp/repo-ports-{b}.lock` instead of the default port lock. The default ports and lock belong to the user's own sessions.",
-  "bootstrap": "Install dependencies with the repository's documented command before any check. `.env` is already copied from the main checkout.",
+  "bootstrap": "Install dependencies with the repository's documented command before any check.",
   "worker_rules": [
     "**Test database:** never point the integration tests at the shared database.",
     "**Migrations:** before adding a migration, check open PRs for another one (`gh pr list --state open --json number,files`) and chain from main's head."

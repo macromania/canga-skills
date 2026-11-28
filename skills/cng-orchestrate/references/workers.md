@@ -10,8 +10,8 @@ The script does this. Do it by hand the same way.
 
 1. **Worktree:** `<worktree_root>/<branch_prefix>-issue-<n>` on
    `<branch_prefix>/issue-<n>/<slug>`, from `origin/main` or from the existing
-   branch. Copy `copy_files` (`.env` by default) from the main checkout. A
-   worktree inherits nothing else.
+   branch. Copy the files `copy_files` lists (none by default) from the main
+   checkout. A worktree inherits nothing else.
 2. **Brief:** write `prompts/<n>.md`, as in "The worker's brief" below.
 3. **Workspace:** `cmux workspace create --name "#<n> <title>" --cwd <worktree>`.
    It prints only `OK workspace:<n>`, whatever `--id-format` says, so look the

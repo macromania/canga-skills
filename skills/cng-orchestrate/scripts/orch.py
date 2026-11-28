@@ -851,7 +851,8 @@ def ensure_worktree(it):
             run(g + ["worktree", "add", str(wt), branch])
         else:
             run(g + ["worktree", "add", "--no-track", "-b", branch, str(wt), "origin/main"])
-    for name in CFG.get("copy_files", [".env"]):
+    # Nothing by default: a worktree gets a secrets file only when the run's config lists it.
+    for name in CFG.get("copy_files", []):
         src, dst = main / name, wt / name
         if src.exists() and not dst.exists():
             dst.parent.mkdir(parents=True, exist_ok=True)

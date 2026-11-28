@@ -51,6 +51,17 @@ class RemoveFinishedWorktree(unittest.TestCase):
             setattr(orch, k, v)
         self.tmp.cleanup()
 
+    def test_a_new_worktree_gets_no_env_file_unless_the_config_lists_it(self):
+        (self.main / ".env").write_text("SECRET=1\n")
+        root = pathlib.Path(self.tmp.name).resolve()
+        it = {"n": 7, "worktree": str(root / "wt7"), "branch": "x/issue-7/seven"}
+        orch.ensure_worktree(it)
+        self.assertFalse((root / "wt7" / ".env").exists(), "copy_files is empty by default")
+        orch.CFG["copy_files"] = [".env"]
+        it8 = {"n": 8, "worktree": str(root / "wt8"), "branch": "x/issue-8/eight"}
+        orch.ensure_worktree(it8)
+        self.assertEqual((root / "wt8" / ".env").read_text(), "SECRET=1\n")
+
     def test_clean_pushed_branch_is_removed(self):
         self.assertIn("worktree removed", orch.remove_clean_worktree(str(self.wt)))
         self.assertFalse(self.wt.exists())

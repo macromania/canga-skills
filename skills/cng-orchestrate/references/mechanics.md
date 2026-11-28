@@ -57,7 +57,7 @@ optional keys:
 | `max_active`, `lane_caps` | the cap, and the cap per lane |
 | `stale_minutes` | silence before the tick types a check-in (45) |
 | `phase_minutes` | how long a phase may run before the tick reports `SLOW` |
-| `copy_files` | files copied from the main checkout into each worktree (`.env`) |
+| `copy_files` | files copied from the main checkout into each worktree (none by default; list `.env` here only if workers need it, knowing every worker then holds its secrets) |
 | `port_lock`, `port_lock_covers` | one shared lock for fixed ports |
 | `port_blocks`, `port_block_rule` | a port block per worker, and the brief line for it (`{b}`) |
 | `heavy_slots`, `heavy_slot_rule` | heavy-run lock files, and the brief line for them (`{file}`) |
