@@ -68,6 +68,21 @@ class StreamParsing(unittest.TestCase):
         self.assertEqual(p["skill_invocations"], [{"name": "cng-x"}])
         self.assertEqual(p["usage"]["premium_requests"], 15)
 
+class Results(unittest.TestCase):
+    def test_tool_events_carry_raw_args_and_session_digest_stays_waza_shaped(self):
+        lines = [json.dumps(e) for e in [
+            {"type": "tool.execution_start", "data": {"toolCallId": "a", "toolName": "task",
+                                                      "arguments": {"agent_type": "rubber-duck", "prompt": "review"}}},
+            {"type": "tool.execution_complete", "data": {"toolCallId": "a", "success": True}},
+        ]]
+        parsed = run.parse_copilot_stream(lines)
+        res = run.results_json("cng-x", {}, {"id": "t"}, 1, "p", parsed, [], 1.0, pathlib.Path("/w"), "")
+        r = res["tasks"][0]["runs"][0]
+        self.assertEqual(r["tool_events"][0]["args"]["agent_type"], "rubber-duck")
+        self.assertNotIn("raw", r["session_digest"]["tool_calls"][0])
+        self.assertEqual(res["schemaVersion"], run.RESULTS_SCHEMA)
+
+
 class Workspace(unittest.TestCase):
     def test_msc_copy_drops_disable_model_invocation_and_cld_copy_keeps_it(self):
         with tempfile.TemporaryDirectory() as tmp:

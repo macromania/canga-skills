@@ -33,7 +33,9 @@ For each task and trial the runner:
 5. Converts the harness's JSON event stream into waza's results format and runs
    `waza grade --task <id> --results <file> --workspace <ws>`.
 
-Raw evidence stays in results/raw/<run-id>/ (gitignored). With --publish, a
+Raw evidence stays in results/raw/<run-id>/ (gitignored), including a copy of
+each trial's workspace and remote, so `--regrade <run-id>` can score a saved run
+again after a grader change without running any agent. With --publish, a
 sanitized summary is written to evals/<skill>/results/<date>-<harness>[-baseline]/.
 
 Needs PyYAML; `make eval` runs this through `uv run --with pyyaml`.
@@ -256,7 +258,8 @@ def parse_claude_stream(lines: list[str], skill: str | None, invoked: bool) -> d
             for c in ev.get("message", {}).get("content", []) or []:
                 if c.get("type") == "tool_use":
                     name = CLAUDE_TOOL_NAMES.get(c.get("name", ""), c.get("name", "").lower())
-                    call = {"id": c.get("id", ""), "name": name, "arguments": _tool_args(name, c.get("input")), "success": True}
+                    call = {"id": c.get("id", ""), "name": name, "arguments": _tool_args(name, c.get("input")), "success": True,
+                            "raw": c.get("input") or {}}
                     calls.append(call)
                     by_id[call["id"]] = call
         elif t == "user":
@@ -292,7 +295,8 @@ def parse_copilot_stream(lines: list[str]) -> dict:
             session_id = d.get("sessionId", "")
         elif t == "tool.execution_start":
             name = d.get("toolName", "")
-            call = {"id": d.get("toolCallId", ""), "name": name, "arguments": _tool_args(name, d.get("arguments")), "success": True}
+            call = {"id": d.get("toolCallId", ""), "name": name, "arguments": _tool_args(name, d.get("arguments")), "success": True,
+                    "raw": d.get("arguments") or {}}
             calls.append(call)
             by_id[call["id"]] = call
         elif t == "tool.execution_complete" and d.get("toolCallId") in by_id:
@@ -328,7 +332,10 @@ def results_json(skill: str, spec: dict, task: dict, run_no: int, prompt: str, p
         "status": "error" if error else "passed",
         "duration_ms": int(duration_s * 1000), "validations": {},
         "session_digest": {"tool_call_count": len(calls), "tools_used": sorted({c["name"] for c in calls}),
-                           "tool_calls": calls, "errors": parsed["errors"], "session_id": parsed["session_id"]},
+                           "tool_calls": [{k: v for k, v in c.items() if k != "raw"} for c in calls],
+                           "errors": parsed["errors"], "session_id": parsed["session_id"]},
+        "tool_events": [{"turn": 0, "sequence": i + 1, "tool_call_id": c["id"], "tool_name": c["name"],
+                         "args": c.get("raw") or {}, "success": c["success"]} for i, c in enumerate(calls)],
         "final_output": parsed["final_output"],
         "skill_invocations": parsed["skill_invocations"],
         "usage": {"turns": usage.get("turns", 0), "input_tokens": usage.get("input_tokens", 0),
@@ -382,7 +389,9 @@ def publish(skill: str, harness: str, baseline: bool, meta: dict, records: list[
                "error": r["grade"].get("error") or r.get("error") or None} for r in records]
     runs = [{"task": r["task"], "trial": r["trial"], "prompt": r["prompt"], "duration_s": round(r["duration_s"], 1),
              "final_output": r["final_output"], "tool_calls": [{"name": c["name"], "command": c["arguments"].get("command"),
-                                                                "path": c["arguments"].get("path"), "success": c["success"]}
+                                                                "path": c["arguments"].get("path"),
+                                                                "agent": (c.get("raw") or {}).get("agent_type") or (c.get("raw") or {}).get("subagent_type"),
+                                                                "success": c["success"]}
                                                                for c in r["tool_calls"]],
              "skill_invocations": r["skill_invocations"], "command_invocations": r["command_invocations"], "usage": r["usage"]}
             for r in records]
@@ -412,21 +421,95 @@ def publish(skill: str, harness: str, baseline: bool, meta: dict, records: list[
     return folder
 
 
+# ---------- scoring ----------
+
+def preserve(trial_dir: pathlib.Path, ws: pathlib.Path, raw: pathlib.Path) -> pathlib.Path:
+    """Copy the evidence, the workspace and its remote into raw/, so a run can be re-graded later."""
+    for name in ("stream.jsonl", "stderr.txt", "shim.jsonl", "usage.json"):
+        if (trial_dir / name).is_file():
+            shutil.copy2(trial_dir / name, raw / name)
+    kept = raw / "ws"
+    shutil.copytree(ws, kept, symlinks=True)
+    if (trial_dir / "remote.git").is_dir():
+        shutil.copytree(trial_dir / "remote.git", raw / "remote.git", symlinks=True)
+        subprocess.run(["git", "-C", str(kept), "remote", "set-url", "origin", "../remote.git"], capture_output=True)
+    return kept
+
+
+def score_trial(meta: dict, spec: dict, eval_dir: pathlib.Path, task: dict, raw: pathlib.Path) -> dict:
+    """Parse a trial's saved evidence, build waza results, grade them, and return the record."""
+    info = json.loads((raw / "trial.json").read_text())
+    lines = (raw / "stream.jsonl").read_text().splitlines() if (raw / "stream.jsonl").is_file() else []
+    parsed = (parse_claude_stream(lines, meta["skill"], not meta["baseline"]) if meta["harness"] == "cld"
+              else parse_copilot_stream(lines))
+    if (raw / "usage.json").is_file():
+        try:
+            u = json.loads((raw / "usage.json").read_text())
+            parsed["usage"]["premium_requests"] = u.get("totalPremiumRequestCost", parsed["usage"].get("premium_requests", 0))
+        except json.JSONDecodeError:
+            pass
+    invocations = read_shim_log(raw)
+    ws = raw / "ws"
+    res = results_json(meta["skill"], spec, task, info["trial"], info["prompt"], parsed, invocations, info["duration_s"],
+                       ws, info["error"])
+    res_path = raw / "results.json"
+    res_path.write_text(json.dumps(res, indent=2))
+    verdict = grade(eval_dir, task["id"], res_path, ws, raw / "graded.json")
+    return {"task": task["id"], "trial": info["trial"], "prompt": info["prompt"], "duration_s": info["duration_s"],
+            "grade": verdict, "error": info["error"], "final_output": parsed["final_output"],
+            "tool_calls": parsed["tool_calls"], "skill_invocations": parsed["skill_invocations"],
+            "command_invocations": invocations, "usage": parsed["usage"]}
+
+
+def finish(meta: dict, raw_root: pathlib.Path, records: list[dict], publish_results: bool, extra_replacements: dict) -> int:
+    (raw_root / "records.json").write_text(json.dumps(records, indent=2, default=str))
+    replacements = {str(raw_root): "<run>", str(ROOT): "<repo>", str(pathlib.Path.home()): "~", **extra_replacements}
+    if publish_results:
+        folder = publish(meta["skill"], meta["harness"], meta["baseline"], meta, records, replacements)
+        print(f"published {folder.relative_to(ROOT)}")
+    passed = sum(1 for r in records if r["grade"].get("status") == "passed")
+    print(f"done: {passed}/{len(records)} run(s) passed; raw evidence in {raw_root.relative_to(ROOT)}")
+    return 0 if passed == len(records) else 1
+
+
+def regrade(run: str, publish_results: bool) -> int:
+    """Grade a saved run again with the current eval files; no agent runs."""
+    raw_root = pathlib.Path(run) if pathlib.Path(run).is_dir() else ROOT / "results" / "raw" / run
+    meta = json.loads((raw_root / "meta.json").read_text())
+    eval_dir, spec, tasks = load_eval(meta["skill"])
+    by_id = {t["id"]: t for t in tasks}
+    records = []
+    for task_dir in sorted(p for p in raw_root.iterdir() if p.is_dir()):
+        if task_dir.name not in by_id:
+            print(f"  skipping {task_dir.name}: no longer in the eval")
+            continue
+        for raw in sorted(task_dir.glob("trial-*")):
+            rec = score_trial(meta, spec, eval_dir, by_id[task_dir.name], raw)
+            print(f"  {rec['task']} {raw.name}: {rec['grade'].get('status') or rec['grade'].get('error')}", flush=True)
+            records.append(rec)
+    return finish(meta, raw_root, records, publish_results, {})
+
+
 # ---------- main ----------
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Run a skill's eval through msc or cld and grade it with waza.")
-    ap.add_argument("--skill", required=True)
-    ap.add_argument("--harness", required=True, choices=["msc", "cld"])
+    ap.add_argument("--skill")
+    ap.add_argument("--harness", choices=["msc", "cld"])
     ap.add_argument("--task", action="append", help="task id to run (repeatable; default: all)")
     ap.add_argument("--trials", type=int, help="trials per task (default: eval config trials_per_task)")
     ap.add_argument("--baseline", action="store_true", help="run without the skill installed")
     ap.add_argument("--publish", action="store_true", help="write a sanitized summary to evals/<skill>/results/")
-    ap.add_argument("--keep", action="store_true", help="keep the temporary workspaces")
+    ap.add_argument("--keep", action="store_true", help="keep the temporary workspaces as well")
+    ap.add_argument("--regrade", metavar="RUN", help="grade a saved run in results/raw/ again; runs no agent")
     args = ap.parse_args(argv)
 
     if shutil.which("waza") is None:
         sys.exit("waza is not installed: run `make install-waza`")
+    if args.regrade:
+        return regrade(args.regrade, args.publish)
+    if not args.skill or not args.harness:
+        ap.error("--skill and --harness are required unless --regrade is given")
     eval_dir, spec, tasks = load_eval(args.skill)
     if args.task:
         tasks = [t for t in tasks if t["id"] in set(args.task)]
@@ -441,7 +524,8 @@ def main(argv: list[str] | None = None) -> int:
     raw_root = ROOT / "results" / "raw" / run_id
     raw_root.mkdir(parents=True)
     work_root = pathlib.Path(tempfile.mkdtemp(prefix="cng-eval-"))
-    meta = {"command": shlex.join(base_argv), "command_source": source, "version": cli_version(base_argv[0]),
+    meta = {"skill": args.skill, "harness": args.harness, "baseline": args.baseline,
+            "command": shlex.join(base_argv), "command_source": source, "version": cli_version(base_argv[0]),
             "invocation": "baseline (no skill)" if args.baseline else ("slash command /<skill>" if args.harness == "cld"
                           else "skill tool, disable-model-invocation removed in the eval copy"),
             "trials": trials, "waza": subprocess.run(["waza", "--version"], capture_output=True, text=True).stdout.strip()}
@@ -466,44 +550,22 @@ def main(argv: list[str] | None = None) -> int:
                                                       args.baseline, trial_dir)
             print(f"  {task['id']} trial {trial}: running...", flush=True)
             code, secs, timed_out = run_harness(argv_full, ws, env, timeout, trial_dir)
-            lines = (trial_dir / "stream.jsonl").read_text().splitlines()
-            parsed = (parse_claude_stream(lines, args.skill, not args.baseline) if args.harness == "cld"
-                      else parse_copilot_stream(lines))
-            if args.harness == "msc" and (trial_dir / "usage.json").is_file():
-                try:
-                    u = json.loads((trial_dir / "usage.json").read_text())
-                    parsed["usage"]["premium_requests"] = u.get("totalPremiumRequestCost", parsed["usage"].get("premium_requests", 0))
-                except json.JSONDecodeError:
-                    pass
-            invocations = read_shim_log(trial_dir)
             error = "timed out" if timed_out else ("" if code == 0 else f"harness exited {code}")
-            res = results_json(args.skill, spec, task, trial, prompt_text, parsed, invocations, secs, ws, error)
-            res_path = raw / "results.json"
-            res_path.write_text(json.dumps(res, indent=2))
-            verdict = grade(eval_dir, task["id"], res_path, ws, raw / "graded.json")
-            for name in ("stream.jsonl", "stderr.txt", "shim.jsonl", "usage.json"):
-                if (trial_dir / name).is_file():
-                    shutil.copy2(trial_dir / name, raw / name)
+            preserve(trial_dir, ws, raw)
+            (raw / "trial.json").write_text(json.dumps({"trial": trial, "prompt": prompt_text, "duration_s": secs,
+                                                         "error": error, "workspace_at_run": str(ws)}, indent=2))
             subprocess.run(["git", "-C", str(ws), "log", "--stat", "--format=commit %h %s"], stdout=open(raw / "git-log.txt", "w"),
                            stderr=subprocess.DEVNULL)
-            status = verdict.get("status") or verdict.get("error")
+            rec = score_trial(meta, spec, eval_dir, task, raw)
+            status = rec["grade"].get("status") or rec["grade"].get("error")
             print(f"  {task['id']} trial {trial}: {status} in {secs:.0f}s", flush=True)
-            records.append({"task": task["id"], "trial": trial, "prompt": prompt_text, "duration_s": secs, "grade": verdict,
-                            "error": error, "final_output": parsed["final_output"], "tool_calls": parsed["tool_calls"],
-                            "skill_invocations": parsed["skill_invocations"], "command_invocations": invocations,
-                            "usage": parsed["usage"]})
-    (raw_root / "records.json").write_text(json.dumps(records, indent=2, default=str))
-    replacements = {str(work_root): "<workspace-root>", str(ROOT): "<repo>", str(pathlib.Path.home()): "~"}
-    if args.publish:
-        folder = publish(args.skill, args.harness, args.baseline, meta, records, replacements)
-        print(f"published {folder.relative_to(ROOT)}")
+            records.append(rec)
+    code = finish(meta, raw_root, records, args.publish, {str(work_root): "<workspace-root>"})
     if not args.keep:
         shutil.rmtree(work_root, ignore_errors=True)
     else:
         print(f"workspaces kept in {work_root}")
-    passed = sum(1 for r in records if r["grade"].get("status") == "passed")
-    print(f"done: {passed}/{len(records)} run(s) passed; raw evidence in {raw_root.relative_to(ROOT)}")
-    return 0 if passed == len(records) else 1
+    return code
 
 
 if __name__ == "__main__":
