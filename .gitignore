@@ -1,0 +1,7 @@
+# Raw eval output stays local; sanitized results are committed under evals/<skill>/results/.
+results/
+.leak-patterns
+__pycache__/
+.ruff_cache/
+.DS_Store
+node_modules/

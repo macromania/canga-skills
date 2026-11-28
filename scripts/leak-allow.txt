@@ -1,0 +1,11 @@
+# Regular expressions for matches the leak scan may ignore. A finding is allowed
+# when one of these matches a span of the same line that covers it.
+# Public install source for this repository.
+macromania/canga-skills
+# Commit trailer and docs address.
+noreply@anthropic\.com
+# Placeholder paths used in docs and examples.
+/Users/you\b
+/home/you\b
+# Reserved example domains (RFC 2606).
+[A-Za-z0-9._%+-]+@example\.(?:invalid|com|org|net)

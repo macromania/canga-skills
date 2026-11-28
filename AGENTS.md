@@ -1,0 +1,136 @@
+# Working in canga-skills
+
+This repository publishes Agent Skills, installed with `npx skills add
+macromania/canga-skills`. Each skill is a folder an agent loads; everything else
+here exists to check, grade or explain those folders.
+
+## Layout
+
+| Path | What lives there |
+|---|---|
+| `skills/<name>/` | One skill: `SKILL.md` (for agents), `README.md` (for people on GitHub), optional `references/`, `scripts/`, `assets/` |
+| `evals/<name>/` | The skill's waza eval: `eval.yaml`, `tasks/*.yaml`, fixtures, `graders/`, and published `results/` |
+| `scripts/` | Repo tooling: `check_skills.py`, `leak_scan.py`, `install-waza.sh`, and the eval runner in `scripts/evals/` |
+| `tests/` | Unit tests for `scripts/` |
+
+Everything in a skill folder is copied to every person who installs it. Tests,
+fixtures and eval files never go there; `check_skills.py` enforces this.
+
+## Rules for a skill
+
+- **Name.** The folder name equals the frontmatter `name`: `cng-` plus an action
+  verb, `[a-z0-9-]`, at most 64 characters. Names are a contract. The
+  orchestration skills find their companions by name, so do not rename one
+  without updating every reference.
+- **Description.** At most 1,024 characters, in this shape:
+  `<what it does>. USE FOR: <when>. DO NOT USE FOR: <near misses, naming the
+  skill to use instead>.`
+- **Frontmatter.**
+  - Use only `name`, `description`, `license`, `allowed-tools`, `metadata` and
+    `compatibility`.
+  - Workflow skills also carry `disable-model-invocation: true` and
+    `user-invocable: true`. The open spec does not define these two keys, but
+    they keep a planning, committing or merging workflow from starting on its
+    own. Do not delete them to quiet a validator, and write a literal `true`,
+    never `"true"`.
+  - Do not add `compatibility`: waza and the spec disagree about its type.
+- **Body.** Under 500 lines and about 5,000 tokens. Move detail into
+  `references/` and say in `SKILL.md` when to read each file.
+- **README.** Every skill has one, with these sections:
+  1. what it does;
+  2. when to use it and when not;
+  3. install;
+  4. use;
+  5. what it needs;
+  6. what's in the folder;
+  7. eval status;
+  8. known limits.
+
+  Write it for a person who found the folder on GitHub.
+- **Reviews.** Skills that run reviews carry `references/review-briefs.md`. All
+  copies are byte-identical. Edit one, then copy it to the others.
+- **Eval.** Every skill has `evals/<name>/eval.yaml`, and its `skill:` equals the name.
+
+`make check` runs `scripts/check_skills.py`, which enforces these rules, plus
+`waza check` as an advisory and the leak scan.
+
+## Private data
+
+This repository will become public. Never commit:
+
+- private product, company or person names;
+- home-directory paths;
+- tokens;
+- internal hostnames;
+- details of incidents from other projects.
+
+`make check` runs `scripts/leak_scan.py --history`. It scans every file and
+every commit message:
+
+- **Generic patterns** live in the script.
+- **Private patterns** live in `.leak-patterns`, which is gitignored, and, in
+  CI, in the `LEAK_PATTERNS` repository secret.
+- **`scripts/leak-allow.txt`** lists what is fine, such as this repository's own
+  install line.
+
+Findings print as file and line, never the matched text.
+
+## Plans
+
+Never write plans into this repository unless the owner asks. Keep them in the
+session folder (the Claude Code scratchpad, or the Copilot session's `files/`).
+
+## Evals
+
+Evals run only on the owner's machine. CI never runs them and holds no model
+credentials.
+
+Run them through the owner's own harness shortcuts:
+
+    make eval SKILL=cng-implement HARNESS=cld     # Claude Code: the zsh alias `cld`
+    make eval SKILL=cng-implement HARNESS=msc     # Copilot CLI: the zsh alias `msc`
+    make baseline SKILL=cng-implement HARNESS=cld # the same tasks with no skill installed
+    make publish SKILL=cng-implement HARNESS=cld  # run, then write sanitized results to evals/<name>/results/
+
+`scripts/evals/run.py` runs the harness headlessly. For each task it:
+
+1. copies the fixture into a temporary git repository with a local `origin`;
+2. installs the skill;
+3. stubs `gh`, and every other command in the eval's `command_mocks`, on the
+   agent's `PATH`;
+4. turns off MCP servers that can reach GitHub;
+5. turns the JSON event stream into waza's results format;
+6. scores it with `waza grade`.
+
+Waza can drive only its own Copilot runtime, so this runner is how both harnesses
+get the same graders. The script's docstring has the details.
+
+When writing an eval:
+
+- Keep task files strictly waza-valid (waza rejects unknown keys).
+  - `context_dir` is the fixture, relative to the repository root.
+  - Runner-only settings go under `inputs.context`.
+- Program graders run from the repository root, so start them with
+  `cd "$WAZA_WORKSPACE_DIR"` or pass that path to a script. Mocked `gh` calls
+  are in `$WAZA_GRADING_CONTEXT` under `command_invocations`.
+- Prefer deterministic graders (program, file, text, tool_constraint) to LLM
+  judges.
+- Regenerate the `gh` mock block with `scripts/evals/gen_gh_mocks.py` when call
+  shapes change.
+
+Results under `evals/<name>/results/` are published for research and reference.
+Raw transcripts stay in the gitignored `results/raw/`.
+
+## Improving a skill
+
+1. Change `SKILL.md` on a branch.
+2. Run `make publish SKILL=<name> HARNESS=cld` and `HARNESS=msc`.
+3. Compare with the previous results folder.
+4. Keep the change only if no task regresses.
+
+`make improve SKILL=<name>` runs one `waza dev` round on the description.
+
+## Commits
+
+One purpose per commit, with only the intended files staged. Run `make check
+test preflight` before pushing.

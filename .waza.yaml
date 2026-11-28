@@ -1,0 +1,11 @@
+# waza project-mode layout. Evals are run locally through scripts/evals/run.py,
+# which drives the owner's msc (Copilot CLI) and cld (Claude Code) shortcuts and
+# grades with `waza grade`. See AGENTS.md, "Evals".
+paths:
+  skills: skills/
+  evals: evals/
+files:
+  evalFile: eval.yaml
+  taskGlob: tasks/*.yaml
+defaults:
+  engine: copilot-sdk

@@ -1,0 +1,103 @@
+"""Unit tests for the repository tooling: skill checks and the leak scan."""
+import importlib.util
+import pathlib
+import re
+import sys
+import tempfile
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+
+def load(name, rel):
+    spec = importlib.util.spec_from_file_location(name, ROOT / rel)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+check_skills = load("check_skills", "scripts/check_skills.py")
+leak_scan = load("leak_scan", "scripts/leak_scan.py")
+
+SKILL_MD = """---
+name: {name}
+description: >-
+  Does a thing.
+  USE FOR: tests.
+  DO NOT USE FOR: anything else.
+disable-model-invocation: {flag}
+user-invocable: true
+metadata:
+  version: "0.1.0"
+---
+
+# Body
+"""
+
+
+class Frontmatter(unittest.TestCase):
+    def test_parses_folded_description_nested_map_and_literal_booleans(self):
+        fm, body = check_skills.parse_frontmatter(SKILL_MD.format(name="cng-x", flag="true"))
+        self.assertEqual(fm["description"], "Does a thing. USE FOR: tests. DO NOT USE FOR: anything else.")
+        self.assertIs(fm["disable-model-invocation"], True)
+        self.assertEqual(fm["metadata"], {"version": "0.1.0"})
+        self.assertIn("# Body", body)
+
+    def test_quoted_true_is_a_string_not_a_boolean(self):
+        fm, _ = check_skills.parse_frontmatter(SKILL_MD.format(name="cng-x", flag='"true"'))
+        self.assertEqual(fm["disable-model-invocation"], "true")
+
+class CheckSkill(unittest.TestCase):
+    def make(self, root, folder, name, flag="true", readme=True):
+        d = root / "skills" / folder
+        d.mkdir(parents=True)
+        (d / "SKILL.md").write_text(SKILL_MD.format(name=name, flag=flag))
+        if readme:
+            (d / "README.md").write_text("# x\n")
+        e = root / "evals" / folder
+        e.mkdir(parents=True)
+        (e / "eval.yaml").write_text(f"skill: {name}\n")
+        return d
+
+    def run_check(self, **kw):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            old = check_skills.ROOT
+            check_skills.ROOT = root
+            try:
+                return check_skills.check_skill(self.make(root, **kw))
+            finally:
+                check_skills.ROOT = old
+
+    def test_a_valid_skill_has_no_errors(self):
+        self.assertEqual(self.run_check(folder="cng-x", name="cng-x"), [])
+
+    def test_name_must_match_folder(self):
+        self.assertTrue(any("must equal the folder name" in e for e in self.run_check(folder="cng-x", name="cng-y")))
+
+    def test_quoted_true_is_rejected(self):
+        self.assertTrue(any("literal true" in e for e in self.run_check(folder="cng-x", name="cng-x", flag='"true"')))
+
+    def test_readme_is_required(self):
+        self.assertTrue(any("README.md" in e for e in self.run_check(folder="cng-x", name="cng-x", readme=False)))
+
+    def test_repository_skills_pass(self):
+        self.assertEqual(check_skills.main([]), 0)
+
+class LeakScan(unittest.TestCase):
+    PATTERNS = [(n, re.compile(p)) for n, p in leak_scan.GENERIC.items()]
+
+    def test_flags_home_paths_and_tokens(self):
+        found = leak_scan.scan_text("f", "see /Users/you/x\ntoken ghp_" + "a" * 30, self.PATTERNS, [])
+        self.assertEqual(found, ["f:1: home-path", "f:2: github-token"])
+
+    def test_allowlist_must_cover_the_match(self):
+        allow = [re.compile(r"[A-Za-z0-9._%+-]+@example\.invalid")]
+        self.assertEqual(leak_scan.scan_text("f", "eval@example.invalid", self.PATTERNS, allow), [])
+        real = "real" + "@" + "corp.io"  # built at runtime so this file passes the scan itself
+        self.assertEqual(leak_scan.scan_text("f", f"eval@example.invalid and {real}", self.PATTERNS, allow), ["f:1: email"])
+
+
+if __name__ == "__main__":
+    unittest.main()

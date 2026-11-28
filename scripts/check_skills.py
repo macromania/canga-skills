@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+"""Check every skill in skills/ against the Agent Skills spec and this repo's rules.
+
+Standard library only, so it runs anywhere Python 3.10+ does, CI included.
+
+Spec rules (agentskills.io): `name` equals the folder name, matches
+^[a-z0-9]+(-[a-z0-9]+)*$ and is at most 64 characters; `description` is 1-1024
+characters; only known frontmatter keys appear.
+
+Repo rules (AGENTS.md): every skill has a README.md and an eval at
+evals/<name>/eval.yaml whose `skill:` equals the name; descriptions carry
+`USE FOR:` and `DO NOT USE FOR:`; `disable-model-invocation` is a literal true;
+the SKILL.md body stays under 500 lines and about 5,000 tokens; files a SKILL.md
+points at exist; copies of references/review-briefs.md are identical; no tests or
+fixtures live inside a skill folder.
+
+Exit status: 0 when every check passes, 1 otherwise.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import pathlib
+import re
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+NAME_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
+SPEC_KEYS = {"name", "description", "license", "allowed-tools", "metadata", "compatibility"}
+# Not in the open spec, kept on purpose: they keep workflow skills on demand.
+# See AGENTS.md, "Frontmatter".
+DELIBERATE_KEYS = {"disable-model-invocation", "user-invocable"}
+MAX_BODY_LINES = 500
+MAX_BODY_TOKENS = 5000  # estimated as characters / 4
+LINK_RE = re.compile(r"`((?:references|scripts|assets)/[^`\s]+)`|\]\(((?:references|scripts|assets)/[^)\s]+)\)")
+FORBIDDEN_IN_SKILL = re.compile(r"(^|/)(tests?|fixtures?|evals?)(/|$)|(^|/)test_[^/]*\.py$")
+
+
+def parse_frontmatter(text: str) -> tuple[dict, str]:
+    """Parse the YAML frontmatter subset skills use: scalars, folded/literal blocks, one nested map."""
+    if not text.startswith("---\n"):
+        raise ValueError("SKILL.md must start with a '---' frontmatter line")
+    end = text.find("\n---\n", 4)
+    if end == -1:
+        raise ValueError("frontmatter has no closing '---' line")
+    lines = text[4:end].split("\n")
+    body = text[end + 5:]
+    data: dict = {}
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        if not line.strip() or line.lstrip().startswith("#"):
+            i += 1
+            continue
+        m = re.match(r"^([A-Za-z0-9_-]+):(?:\s+(.*))?$", line)
+        if not m:
+            raise ValueError(f"cannot parse frontmatter line: {line!r}")
+        key, raw = m.group(1), (m.group(2) or "").strip()
+        i += 1
+        if raw in (">", ">-", "|", "|-"):
+            block = []
+            while i < len(lines) and (lines[i].startswith("  ") or not lines[i].strip()):
+                block.append(lines[i].strip())
+                i += 1
+            if raw.startswith(">"):
+                data[key] = " ".join(b for b in block if b)
+            else:
+                data[key] = "\n".join(block).rstrip()
+        elif raw == "":
+            nested = {}
+            while i < len(lines) and lines[i].startswith("  "):
+                nm = re.match(r"^\s+([A-Za-z0-9_.-]+):\s*(.*)$", lines[i])
+                if nm:
+                    nested[nm.group(1)] = _scalar(nm.group(2).strip())
+                i += 1
+            data[key] = nested
+        else:
+            data[key] = _scalar(raw)
+    return data, body
+
+
+def _scalar(raw: str):
+    if raw in ("true", "false"):
+        return raw == "true"
+    if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in "\"'":
+        return raw[1:-1]
+    return raw
+
+
+def eval_skill_field(eval_yaml: pathlib.Path) -> str | None:
+    for line in eval_yaml.read_text().splitlines():
+        m = re.match(r"^skill:\s*[\"']?([^\"'\s#]+)", line)
+        if m:
+            return m.group(1)
+    return None
+
+
+def check_skill(skill_dir: pathlib.Path) -> list[str]:
+    errors: list[str] = []
+    rel = skill_dir.relative_to(ROOT)
+    skill_md = skill_dir / "SKILL.md"
+    if not skill_md.is_file():
+        return [f"{rel}: missing SKILL.md"]
+    text = skill_md.read_text()
+    try:
+        fm, body = parse_frontmatter(text)
+    except ValueError as exc:
+        return [f"{rel}/SKILL.md: {exc}"]
+
+    name = fm.get("name")
+    if not isinstance(name, str) or not name:
+        errors.append(f"{rel}/SKILL.md: frontmatter 'name' is required")
+    else:
+        if name != skill_dir.name:
+            errors.append(f"{rel}/SKILL.md: name {name!r} must equal the folder name {skill_dir.name!r}")
+        if len(name) > 64 or not NAME_RE.match(name):
+            errors.append(f"{rel}/SKILL.md: name {name!r} must be <=64 chars of [a-z0-9-] without leading, trailing or double hyphens")
+
+    desc = fm.get("description")
+    if not isinstance(desc, str) or not desc.strip():
+        errors.append(f"{rel}/SKILL.md: frontmatter 'description' is required")
+    else:
+        if len(desc) > 1024:
+            errors.append(f"{rel}/SKILL.md: description is {len(desc)} chars; the limit is 1024")
+        if "USE FOR:" not in desc or "DO NOT USE FOR:" not in desc:
+            errors.append(f"{rel}/SKILL.md: description must contain 'USE FOR:' and 'DO NOT USE FOR:'")
+
+    unknown = set(fm) - SPEC_KEYS - DELIBERATE_KEYS
+    if unknown:
+        errors.append(f"{rel}/SKILL.md: unknown frontmatter keys {sorted(unknown)}")
+    for key in DELIBERATE_KEYS:
+        if key in fm and fm[key] is not True and fm[key] is not False:
+            errors.append(f"{rel}/SKILL.md: {key} must be a literal true or false, not {fm[key]!r}")
+    if "metadata" in fm and not isinstance(fm["metadata"], dict):
+        errors.append(f"{rel}/SKILL.md: metadata must be a map")
+
+    body_lines = body.count("\n") + 1
+    body_tokens = len(body) // 4
+    if body_lines > MAX_BODY_LINES:
+        errors.append(f"{rel}/SKILL.md: body is {body_lines} lines; keep it under {MAX_BODY_LINES} and move detail to references/")
+    if body_tokens > MAX_BODY_TOKENS:
+        errors.append(f"{rel}/SKILL.md: body is ~{body_tokens} tokens; keep it under {MAX_BODY_TOKENS} and move detail to references/")
+
+    for m in LINK_RE.finditer(body):
+        target = (m.group(1) or m.group(2)).rstrip(".,;:")
+        if "<" in target or "*" in target:
+            continue
+        if not (skill_dir / target).exists():
+            errors.append(f"{rel}/SKILL.md: points at {target}, which does not exist")
+
+    if not (skill_dir / "README.md").is_file():
+        errors.append(f"{rel}: missing README.md (every skill has one for people browsing GitHub)")
+
+    for path in skill_dir.rglob("*"):
+        sub = path.relative_to(skill_dir).as_posix()
+        if path.is_file() and FORBIDDEN_IN_SKILL.search(sub):
+            errors.append(f"{rel}/{sub}: tests, fixtures and evals live outside skill folders (evals/, tests/)")
+
+    eval_yaml = ROOT / "evals" / skill_dir.name / "eval.yaml"
+    if not eval_yaml.is_file():
+        errors.append(f"{rel}: missing evals/{skill_dir.name}/eval.yaml")
+    elif isinstance(name, str) and eval_skill_field(eval_yaml) != name:
+        errors.append(f"evals/{skill_dir.name}/eval.yaml: 'skill:' must equal {name!r}")
+    return errors
+
+
+def check_briefs(skill_dirs: list[pathlib.Path]) -> list[str]:
+    copies = [d / "references" / "review-briefs.md" for d in skill_dirs if (d / "references" / "review-briefs.md").is_file()]
+    digests = {p: hashlib.sha256(p.read_bytes()).hexdigest() for p in copies}
+    if len(set(digests.values())) > 1:
+        listing = ", ".join(f"{p.relative_to(ROOT)}={h[:8]}" for p, h in digests.items())
+        return [f"references/review-briefs.md copies differ; keep them byte-identical: {listing}"]
+    return []
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("skills", nargs="*", help="skill folders to check (default: every folder in skills/)")
+    args = parser.parse_args(argv)
+    skills_root = ROOT / "skills"
+    if args.skills:
+        dirs = [pathlib.Path(s).resolve() for s in args.skills]
+    elif skills_root.is_dir():
+        dirs = sorted(p for p in skills_root.iterdir() if p.is_dir())
+    else:
+        dirs = []
+    errors: list[str] = []
+    for d in dirs:
+        errors += check_skill(d)
+    errors += check_briefs(dirs)
+    for e in errors:
+        print(f"ERROR {e}")
+    print(f"check_skills: {len(dirs)} skill(s), {len(errors)} error(s)")
+    return 1 if errors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
