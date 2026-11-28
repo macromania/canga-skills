@@ -1,0 +1,97 @@
+"""Unit tests for the eval runner: command stand-ins, stream parsing, workspace setup."""
+import importlib.util
+import json
+import pathlib
+import sys
+import tempfile
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+
+def load(name, rel):
+    spec = importlib.util.spec_from_file_location(name, ROOT / rel)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+shim = load("shim", "scripts/evals/shim.py")
+run = load("run", "scripts/evals/run.py")
+
+
+class Shim(unittest.TestCase):
+    RESPONSES = [{"args": ["auth", "status"]}, {"args_regex": ["issue", "create", ".*"]}]
+
+    def test_exact_and_positional_regex_matching(self):
+        self.assertEqual(shim.match(self.RESPONSES, ["auth", "status"])[0], 0)
+        self.assertEqual(shim.match(self.RESPONSES, ["issue", "create", "--title=x"])[0], 1)
+
+    def test_argument_count_must_match_and_misses_return_minus_one(self):
+        self.assertEqual(shim.match(self.RESPONSES, ["issue", "create", "a", "b"])[0], -1)
+        self.assertEqual(shim.match(self.RESPONSES, ["auth", "token"])[0], -1)
+
+    def test_object_stdout_is_json(self):
+        self.assertEqual(json.loads(shim.render_stdout({"stdout": {"a": 1}}, ROOT)), {"a": 1})
+
+class StreamParsing(unittest.TestCase):
+    def test_claude_stream_maps_tools_and_records_the_slash_skill(self):
+        lines = [json.dumps(e) for e in [
+            {"type": "system", "subtype": "init", "session_id": "s1", "slash_commands": ["cng-x"]},
+            {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "make verify"}},
+                                                          {"type": "tool_use", "id": "t2", "name": "Write", "input": {"file_path": "/w/a.py", "content": "x"}}]}},
+            {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "is_error": True}]}},
+            {"type": "result", "result": "done", "num_turns": 2, "total_cost_usd": 0.5, "usage": {"input_tokens": 3, "output_tokens": 4}},
+        ]]
+        p = run.parse_claude_stream(lines, "cng-x", True)
+        self.assertEqual([(c["name"], c["success"]) for c in p["tool_calls"]], [("bash", False), ("create", True)])
+        self.assertEqual(p["tool_calls"][1]["arguments"]["path"], "/w/a.py")
+        self.assertEqual(p["skill_invocations"], [{"name": "cng-x"}])
+        self.assertEqual((p["final_output"], p["usage"]["cost_usd"]), ("done", 0.5))
+
+    def test_claude_baseline_records_no_skill(self):
+        lines = [json.dumps({"type": "system", "subtype": "init", "slash_commands": ["cng-x"]})]
+        self.assertEqual(run.parse_claude_stream(lines, "cng-x", False)["skill_invocations"], [])
+
+    def test_copilot_stream_keeps_last_message_and_successful_skill_loads(self):
+        lines = [json.dumps(e) for e in [
+            {"type": "session.start", "data": {"sessionId": "s2"}},
+            {"type": "tool.execution_start", "data": {"toolCallId": "a", "toolName": "skill", "arguments": {"skill": "cng-x"}}},
+            {"type": "tool.execution_complete", "data": {"toolCallId": "a", "success": True}},
+            {"type": "assistant.message", "data": {"content": "first"}},
+            {"type": "assistant.message", "data": {"content": "final answer"}},
+            {"type": "result", "exitCode": 0, "usage": {"premiumRequests": 15}},
+        ]]
+        p = run.parse_copilot_stream(lines)
+        self.assertEqual(p["final_output"], "final answer")
+        self.assertEqual(p["skill_invocations"], [{"name": "cng-x"}])
+        self.assertEqual(p["usage"]["premium_requests"], 15)
+
+class Workspace(unittest.TestCase):
+    def test_msc_copy_drops_disable_model_invocation_and_cld_copy_keeps_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_root = pathlib.Path(tmp) / "repo"
+            skill = fake_root / "skills" / "cng-x"
+            skill.mkdir(parents=True)
+            (skill / "SKILL.md").write_text("---\nname: cng-x\ndisable-model-invocation: true\n---\n\n# Body\n")
+            old, run.ROOT = run.ROOT, fake_root
+            try:
+                for harness, sub in (("msc", ".agents/skills"), ("cld", ".claude/skills")):
+                    ws = pathlib.Path(tmp) / harness
+                    (ws / ".git" / "info").mkdir(parents=True)
+                    run.install_skill(ws, "cng-x", harness)
+                    text = (ws / sub / "cng-x" / "SKILL.md").read_text()
+                    self.assertEqual("disable-model-invocation" in text, harness == "cld")
+                    self.assertIn("# Body", text)
+                    self.assertIn(".claude/", (ws / ".git" / "info" / "exclude").read_text())
+            finally:
+                run.ROOT = old
+
+    def test_sanitize_replaces_local_paths(self):
+        out = run.sanitize("/Users/you/x and /tmp/abc/ws", {"/tmp/abc": "<workspace-root>"})
+        self.assertEqual(out, "~/x and <workspace-root>/ws")
+
+
+if __name__ == "__main__":
+    unittest.main()
