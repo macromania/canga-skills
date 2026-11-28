@@ -1,0 +1,10 @@
+diff --git a/deploy.sh b/deploy.sh
+--- a/deploy.sh
++++ b/deploy.sh
+@@ -2,4 +2,6 @@
+ # Publish the built site to the production bucket.
+ set -euo pipefail
+ ./build.sh
+-upload --all dist/ "$PRODUCTION_BUCKET"
++# Skip assets whose hash did not change, and remove files that are gone.
++upload --changed-only --delete-removed dist/ "$PRODUCTION_BUCKET"

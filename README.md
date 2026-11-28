@@ -12,12 +12,12 @@ explains it to you.
 | [`cng-plan`](skills/cng-plan/) | Writes a self-contained implementation plan, has it reviewed, and stops for your approval | Available |
 | [`cng-implement`](skills/cng-implement/) | Carries out a plan or scoped task: verified, reviewed, committed and pushed | Available |
 | [`cng-review-pr`](skills/cng-review-pr/) | Reviews a pull request against its story, posts inline comments, files follow-ups | Available |
-| `cng-orchestrate` | Takes every open sub-issue under a parent issue to a merged PR, one agent per issue | Planned |
-| `cng-merge` | Watches a pull request through review and CI, then squash-merges it | Planned |
-| `cng-report` | Reports what every agent on an epic did, what merged and what it cost | Planned |
+| [`cng-orchestrate`](skills/cng-orchestrate/) | Takes every open sub-issue under a parent issue to a merged PR, one agent per issue | Available |
+| [`cng-merge`](skills/cng-merge/) | Watches a pull request through review and CI, then squash-merges it | Available |
+| [`cng-report`](skills/cng-report/) | Reports what every agent on an epic did, what merged and what it cost | Available |
 
-The workflow skills run only when you invoke them (`/cng-plan`,
-`/cng-implement`, `/cng-review-pr`). The agent will not start them on its own.
+Every skill here is a workflow that runs only when you invoke it (`/cng-plan`,
+`/cng-orchestrate`, ...). The agent will not start one on its own.
 
 ## Install
 

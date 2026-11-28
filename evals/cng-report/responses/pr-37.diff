@@ -1,0 +1,8 @@
+diff --git a/docs/csv.md b/docs/csv.md
+new file mode 100644
+--- /dev/null
++++ b/docs/csv.md
+@@ -0,0 +1,3 @@
++# CSV export
++
++Call `to_csv(rows)` to get the report as CSV text.
