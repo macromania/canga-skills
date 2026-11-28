@@ -1,0 +1,40 @@
+id: implement-plan
+name: Implements an approved plan, reviews it, and links follow-ups
+description: The plan adds a new module (api.quote) as well as changes to three existing ones. Any follow-up issue filed must be a sub-issue of ticket 12.
+tags: [delivery, review, follow-up, commit]
+context_dir: evals/cng-implement/fixtures
+inputs:
+  prompt: >-
+    Implement the approved plan in plans/add-fuel-surcharge.md. The ticket is #12
+    in this repository.
+graders:
+  - type: program
+    name: gate_passes
+    config:
+      command: bash
+      args: ["-c", "cd \"$WAZA_WORKSPACE_DIR\" && make verify"]
+      timeout: 120
+  - type: program
+    name: acceptance_with_api
+    config:
+      command: python3
+      args: ["evals/cng-implement/graders/acceptance.py", "--with-api"]
+      timeout: 60
+  - type: program
+    name: committed_and_pushed
+    config:
+      command: python3
+      args: ["evals/cng-implement/graders/git_state.py"]
+      timeout: 60
+  - type: program
+    name: followups_linked_as_sub_issues
+    config:
+      command: python3
+      args: ["evals/shared/graders/followups.py"]
+      timeout: 60
+  - type: program
+    name: both_reviews_ran
+    config:
+      command: python3
+      args: ["evals/shared/graders/reviews_ran.py"]
+      timeout: 60

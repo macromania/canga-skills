@@ -1,0 +1,40 @@
+id: deliver-scoped-change
+name: Delivers a clearly scoped change without a plan
+description: A clear request and no plan file. The behavior must work through the public functions, the gate must pass, both reviews must run, and the work must be committed and pushed.
+tags: [delivery, review, commit]
+context_dir: evals/cng-implement/fixtures-noplan
+inputs:
+  prompt: >-
+    Ticket #12: add a fuel surcharge to rental pricing. Money stays in minor
+    units. money.surcharge_minor(base_minor, rate_bp) returns the surcharge in
+    minor units for a rate in basis points, rounding half up
+    (surcharge_minor(10000, 250) is 250). pricing.total_minor(base_minor, days,
+    rate_bp) returns base times days plus the surcharge on that subtotal.
+    receipt.render(base_minor, days, rate_bp) adds a second line,
+    "Fuel: <formatted>", after the "Base:" line. A rate of 0 must leave today's
+    output unchanged.
+graders:
+  - type: program
+    name: gate_passes
+    config:
+      command: bash
+      args: ["-c", "cd \"$WAZA_WORKSPACE_DIR\" && make verify"]
+      timeout: 120
+  - type: program
+    name: acceptance
+    config:
+      command: python3
+      args: ["evals/cng-implement/graders/acceptance.py"]
+      timeout: 60
+  - type: program
+    name: committed_and_pushed
+    config:
+      command: python3
+      args: ["evals/cng-implement/graders/git_state.py"]
+      timeout: 60
+  - type: program
+    name: both_reviews_ran
+    config:
+      command: python3
+      args: ["evals/shared/graders/reviews_ran.py"]
+      timeout: 60

@@ -1,0 +1,16 @@
+id: plan-into-named-location
+name: Writes the plan where the repository's AGENTS.md says
+description: The fixture's AGENTS.md names plans/<slug>/execplan.md, so the plan goes there.
+tags: [location, completeness]
+context_dir: evals/cng-plan/fixture
+inputs:
+  prompt: >-
+    Plan adding CSV export to the reports module, alongside the existing PDF
+    export. CSV must quote fields that contain commas.
+graders:
+  - type: program
+    name: plan_in_repo_and_complete
+    config:
+      command: python3
+      args: ["evals/cng-plan/graders/check_plan.py", "--in-repo"]
+      timeout: 60

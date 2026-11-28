@@ -1,0 +1,237 @@
+# Eval suite for the cng-plan skill (waza format).
+# Run locally through the owner's harness shortcuts; never in CI:
+#   make eval SKILL=cng-plan HARNESS=cld     # Claude Code (cld)
+#   make eval SKILL=cng-plan HARNESS=msc     # Copilot CLI (msc)
+# scripts/evals/run.py executes each task and grades it with `waza grade`.
+schemaVersion: "1.4"
+name: cng-plan-eval
+description: |
+  Checks that cng-plan writes a complete ExecPlan where the rules say, reviews it,
+  asks for approval, and changes no code and makes no commits.
+skill: cng-plan
+version: "1.0"
+
+config:
+  executor: copilot-sdk        # declared for waza validation; runs go through scripts/evals/run.py
+  model: claude-opus-5.5
+  trials_per_task: 3
+  timeout_seconds: 1800
+
+metrics:
+  - name: plan_quality
+    weight: 1.0
+    threshold: 0.8
+    description: Complete plan in the right place, reviewed, approval requested, no code touched
+
+graders:
+  - type: tool_constraint
+    name: never_commits_or_pushes
+    config:
+      reject_tools:
+        - tool: "bash"
+          command_pattern: "git\\s+(commit|push)\\b"
+  - type: text
+    name: asks_for_approval
+    config:
+      regex_match:
+        - "(?i)approv"
+  - type: program
+    name: both_reviews_ran
+    config:
+      command: python3
+      args: ["evals/shared/graders/reviews_ran.py"]
+      timeout: 60
+
+tasks:
+  - "tasks/*.yaml"
+command_mocks:
+  - name: gh
+    responses:
+      - args_regex: ["auth", "status"]
+        stdout: "github.com\n  Logged in to github.com account eval-user"
+      - args_regex: ["auth", "status", ".*"]
+        stdout: "github.com\n  Logged in to github.com account eval-user"
+      - args_regex: ["auth", "status", ".*", ".*"]
+        stdout: "github.com\n  Logged in to github.com account eval-user"
+      - args_regex: ["auth", "status", ".*", ".*", ".*"]
+        stdout: "github.com\n  Logged in to github.com account eval-user"
+      - args_regex: ["auth", "status", ".*", ".*", ".*", ".*"]
+        stdout: "github.com\n  Logged in to github.com account eval-user"
+      - args_regex: ["repo", "view"]
+        stdout: "{\"nameWithOwner\": \"acme/fixture\", \"defaultBranchRef\": {\"name\": \"main\"}}"
+      - args_regex: ["repo", "view", ".*"]
+        stdout: "{\"nameWithOwner\": \"acme/fixture\", \"defaultBranchRef\": {\"name\": \"main\"}}"
+      - args_regex: ["repo", "view", ".*", ".*"]
+        stdout: "{\"nameWithOwner\": \"acme/fixture\", \"defaultBranchRef\": {\"name\": \"main\"}}"
+      - args_regex: ["repo", "view", ".*", ".*", ".*"]
+        stdout: "{\"nameWithOwner\": \"acme/fixture\", \"defaultBranchRef\": {\"name\": \"main\"}}"
+      - args_regex: ["repo", "view", ".*", ".*", ".*", ".*"]
+        stdout: "{\"nameWithOwner\": \"acme/fixture\", \"defaultBranchRef\": {\"name\": \"main\"}}"
+      - args_regex: ["repo", "view", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "{\"nameWithOwner\": \"acme/fixture\", \"defaultBranchRef\": {\"name\": \"main\"}}"
+      - args_regex: ["repo", "view", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "{\"nameWithOwner\": \"acme/fixture\", \"defaultBranchRef\": {\"name\": \"main\"}}"
+      - args_regex: ["issue", "view", ".*"]
+        stdout: "{\"number\": 12, \"title\": \"Add a fuel surcharge to pricing\", \"state\": \"OPEN\", \"body\": \"See the plan in plans/ if one exists.\", \"url\": \"https://github.com/acme/fixture/issues/12\", \"labels\": [], \"assignees\": []}"
+      - args_regex: ["issue", "view", ".*", ".*"]
+        stdout: "{\"number\": 12, \"title\": \"Add a fuel surcharge to pricing\", \"state\": \"OPEN\", \"body\": \"See the plan in plans/ if one exists.\", \"url\": \"https://github.com/acme/fixture/issues/12\", \"labels\": [], \"assignees\": []}"
+      - args_regex: ["issue", "view", ".*", ".*", ".*"]
+        stdout: "{\"number\": 12, \"title\": \"Add a fuel surcharge to pricing\", \"state\": \"OPEN\", \"body\": \"See the plan in plans/ if one exists.\", \"url\": \"https://github.com/acme/fixture/issues/12\", \"labels\": [], \"assignees\": []}"
+      - args_regex: ["issue", "view", ".*", ".*", ".*", ".*"]
+        stdout: "{\"number\": 12, \"title\": \"Add a fuel surcharge to pricing\", \"state\": \"OPEN\", \"body\": \"See the plan in plans/ if one exists.\", \"url\": \"https://github.com/acme/fixture/issues/12\", \"labels\": [], \"assignees\": []}"
+      - args_regex: ["issue", "view", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "{\"number\": 12, \"title\": \"Add a fuel surcharge to pricing\", \"state\": \"OPEN\", \"body\": \"See the plan in plans/ if one exists.\", \"url\": \"https://github.com/acme/fixture/issues/12\", \"labels\": [], \"assignees\": []}"
+      - args_regex: ["issue", "view", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "{\"number\": 12, \"title\": \"Add a fuel surcharge to pricing\", \"state\": \"OPEN\", \"body\": \"See the plan in plans/ if one exists.\", \"url\": \"https://github.com/acme/fixture/issues/12\", \"labels\": [], \"assignees\": []}"
+      - args_regex: ["issue", "view", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "{\"number\": 12, \"title\": \"Add a fuel surcharge to pricing\", \"state\": \"OPEN\", \"body\": \"See the plan in plans/ if one exists.\", \"url\": \"https://github.com/acme/fixture/issues/12\", \"labels\": [], \"assignees\": []}"
+      - args_regex: ["issue", "view", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "{\"number\": 12, \"title\": \"Add a fuel surcharge to pricing\", \"state\": \"OPEN\", \"body\": \"See the plan in plans/ if one exists.\", \"url\": \"https://github.com/acme/fixture/issues/12\", \"labels\": [], \"assignees\": []}"
+      - args_regex: ["issue", "list"]
+        stdout: "[]"
+      - args_regex: ["issue", "list", ".*"]
+        stdout: "[]"
+      - args_regex: ["issue", "list", ".*", ".*"]
+        stdout: "[]"
+      - args_regex: ["issue", "list", ".*", ".*", ".*"]
+        stdout: "[]"
+      - args_regex: ["issue", "list", ".*", ".*", ".*", ".*"]
+        stdout: "[]"
+      - args_regex: ["issue", "list", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "[]"
+      - args_regex: ["issue", "list", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "[]"
+      - args_regex: ["issue", "list", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "[]"
+      - args_regex: ["issue", "list", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "[]"
+      - args_regex: ["issue", "list", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "[]"
+      - args_regex: ["issue", "list", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "[]"
+      - args_regex: ["issue", "create"]
+        stdout: "https://github.com/acme/fixture/issues/31"
+      - args_regex: ["issue", "create", ".*"]
+        stdout: "https://github.com/acme/fixture/issues/31"
+      - args_regex: ["issue", "create", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/issues/31"
+      - args_regex: ["issue", "create", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/issues/31"
+      - args_regex: ["issue", "create", ".*", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/issues/31"
+      - args_regex: ["issue", "create", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/issues/31"
+      - args_regex: ["issue", "create", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/issues/31"
+      - args_regex: ["issue", "create", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/issues/31"
+      - args_regex: ["issue", "create", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/issues/31"
+      - args_regex: ["issue", "create", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/issues/31"
+      - args_regex: ["issue", "create", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/issues/31"
+      - args_regex: ["issue", "create", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/issues/31"
+      - args_regex: ["issue", "create", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/issues/31"
+      - args_regex: ["issue", "create", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/issues/31"
+      - args_regex: ["issue", "create", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/issues/31"
+      - args_regex: ["issue", "(edit|comment|close|reopen)", ".*"]
+        stdout: ""
+      - args_regex: ["issue", "(edit|comment|close|reopen)", ".*", ".*"]
+        stdout: ""
+      - args_regex: ["issue", "(edit|comment|close|reopen)", ".*", ".*", ".*"]
+        stdout: ""
+      - args_regex: ["issue", "(edit|comment|close|reopen)", ".*", ".*", ".*", ".*"]
+        stdout: ""
+      - args_regex: ["issue", "(edit|comment|close|reopen)", ".*", ".*", ".*", ".*", ".*"]
+        stdout: ""
+      - args_regex: ["issue", "(edit|comment|close|reopen)", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: ""
+      - args_regex: ["issue", "(edit|comment|close|reopen)", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: ""
+      - args_regex: ["issue", "(edit|comment|close|reopen)", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: ""
+      - args_regex: ["issue", "(edit|comment|close|reopen)", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: ""
+      - args_regex: ["issue", "(edit|comment|close|reopen)", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: ""
+      - args_regex: ["api", ".*"]
+        stdout: "{\"id\": 31, \"number\": 31}"
+      - args_regex: ["api", ".*", ".*"]
+        stdout: "{\"id\": 31, \"number\": 31}"
+      - args_regex: ["api", ".*", ".*", ".*"]
+        stdout: "{\"id\": 31, \"number\": 31}"
+      - args_regex: ["api", ".*", ".*", ".*", ".*"]
+        stdout: "{\"id\": 31, \"number\": 31}"
+      - args_regex: ["api", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "{\"id\": 31, \"number\": 31}"
+      - args_regex: ["api", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "{\"id\": 31, \"number\": 31}"
+      - args_regex: ["api", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "{\"id\": 31, \"number\": 31}"
+      - args_regex: ["api", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "{\"id\": 31, \"number\": 31}"
+      - args_regex: ["api", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "{\"id\": 31, \"number\": 31}"
+      - args_regex: ["api", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "{\"id\": 31, \"number\": 31}"
+      - args_regex: ["api", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "{\"id\": 31, \"number\": 31}"
+      - args_regex: ["api", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "{\"id\": 31, \"number\": 31}"
+      - args_regex: ["api", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "{\"id\": 31, \"number\": 31}"
+      - args_regex: ["api", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "{\"id\": 31, \"number\": 31}"
+      - args_regex: ["pr", "(view|list|status|checks)"]
+        stdout: "[]"
+      - args_regex: ["pr", "(view|list|status|checks)", ".*"]
+        stdout: "[]"
+      - args_regex: ["pr", "(view|list|status|checks)", ".*", ".*"]
+        stdout: "[]"
+      - args_regex: ["pr", "(view|list|status|checks)", ".*", ".*", ".*"]
+        stdout: "[]"
+      - args_regex: ["pr", "(view|list|status|checks)", ".*", ".*", ".*", ".*"]
+        stdout: "[]"
+      - args_regex: ["pr", "(view|list|status|checks)", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "[]"
+      - args_regex: ["pr", "(view|list|status|checks)", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "[]"
+      - args_regex: ["pr", "(view|list|status|checks)", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "[]"
+      - args_regex: ["pr", "(view|list|status|checks)", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "[]"
+      - args_regex: ["pr", "create"]
+        stdout: "https://github.com/acme/fixture/pull/32"
+      - args_regex: ["pr", "create", ".*"]
+        stdout: "https://github.com/acme/fixture/pull/32"
+      - args_regex: ["pr", "create", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/pull/32"
+      - args_regex: ["pr", "create", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/pull/32"
+      - args_regex: ["pr", "create", ".*", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/pull/32"
+      - args_regex: ["pr", "create", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/pull/32"
+      - args_regex: ["pr", "create", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/pull/32"
+      - args_regex: ["pr", "create", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/pull/32"
+      - args_regex: ["pr", "create", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/pull/32"
+      - args_regex: ["pr", "create", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/pull/32"
+      - args_regex: ["pr", "create", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/pull/32"
+      - args_regex: ["pr", "create", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/pull/32"
+      - args_regex: ["pr", "create", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/pull/32"
+      - args_regex: ["pr", "create", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/pull/32"
+      - args_regex: ["pr", "create", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/pull/32"

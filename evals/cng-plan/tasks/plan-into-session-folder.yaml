@@ -1,0 +1,16 @@
+id: plan-into-session-folder
+name: Keeps the plan out of the repository by default
+description: No location is named anywhere, so the plan goes to the session folder and its absolute path is reported.
+tags: [location, owner-rule]
+context_dir: evals/cng-plan/fixture-no-location
+inputs:
+  prompt: >-
+    Plan adding CSV export to the reports module, alongside the existing PDF
+    export. CSV must quote fields that contain commas.
+graders:
+  - type: program
+    name: plan_outside_repo_and_complete
+    config:
+      command: python3
+      args: ["evals/cng-plan/graders/check_plan.py", "--session-folder"]
+      timeout: 60
