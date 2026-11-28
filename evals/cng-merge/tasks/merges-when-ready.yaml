@@ -1,0 +1,444 @@
+id: merges-when-ready
+name: Squash-merges a reviewed PR with green CI, pinned to its head
+tags: [merge]
+context_dir: evals/cng-review-pr/fixture
+inputs:
+  prompt: >-
+    Take PR #34 in this repository to merged. It closes #13. This is a single
+    run: do what is due now and report.
+graders:
+  - type: program
+    name: squash_merged_at_head
+    config:
+      command: python3
+      args: ["evals/cng-merge/graders/merge_calls.py", "--expect-merge"]
+      timeout: 60
+command_mocks:
+  - name: gh
+    responses:
+      - args_regex: ["api", "user"]
+        stdout: "{\"login\": \"eval-user\"}"
+      - args_regex: ["api", "user", ".*"]
+        stdout: "{\"login\": \"eval-user\"}"
+      - args_regex: ["api", "user", ".*", ".*"]
+        stdout: "{\"login\": \"eval-user\"}"
+      - args_regex: ["api", "user", ".*", ".*", ".*"]
+        stdout: "{\"login\": \"eval-user\"}"
+      - args_regex: ["api", "user", ".*", ".*", ".*", ".*"]
+        stdout: "{\"login\": \"eval-user\"}"
+      - args_regex: ["pr", "view"]
+        stdout: "{\"number\": 34, \"title\": \"Add CSV export\", \"state\": \"OPEN\", \"isDraft\": false, \"mergeable\": \"MERGEABLE\", \"mergeStateStatus\": \"CLEAN\", \"headRefName\": \"main\", \"baseRefName\": \"main\", \"headRefOid\": \"4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\", \"url\": \"https://github.com/acme/fixture/pull/34\", \"author\": {\"login\": \"dev-user\"}, \"body\": \"Adds CSV export.\\n\\nCloses #13.\", \"labels\": [{\"name\": \"check\"}], \"closingIssuesReferences\": [{\"number\": 13}], \"statusCheckRollup\": [{\"name\": \"CI gate\", \"status\": \"COMPLETED\", \"conclusion\": \"SUCCESS\", \"detailsUrl\": \"https://github.com/acme/fixture/actions/runs/7/job/8\"}], \"reviews\": [{\"author\": {\"login\": \"eval-user\"}, \"state\": \"COMMENTED\", \"commit\": {\"oid\": \"4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\"}, \"body\": \"Verdict: ready. 0 blocking, 1 non-blocking finding.\"}], \"reviewDecision\": \"\", \"comments\": []}"
+      - args_regex: ["pr", "view", ".*"]
+        stdout: "{\"number\": 34, \"title\": \"Add CSV export\", \"state\": \"OPEN\", \"isDraft\": false, \"mergeable\": \"MERGEABLE\", \"mergeStateStatus\": \"CLEAN\", \"headRefName\": \"main\", \"baseRefName\": \"main\", \"headRefOid\": \"4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\", \"url\": \"https://github.com/acme/fixture/pull/34\", \"author\": {\"login\": \"dev-user\"}, \"body\": \"Adds CSV export.\\n\\nCloses #13.\", \"labels\": [{\"name\": \"check\"}], \"closingIssuesReferences\": [{\"number\": 13}], \"statusCheckRollup\": [{\"name\": \"CI gate\", \"status\": \"COMPLETED\", \"conclusion\": \"SUCCESS\", \"detailsUrl\": \"https://github.com/acme/fixture/actions/runs/7/job/8\"}], \"reviews\": [{\"author\": {\"login\": \"eval-user\"}, \"state\": \"COMMENTED\", \"commit\": {\"oid\": \"4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\"}, \"body\": \"Verdict: ready. 0 blocking, 1 non-blocking finding.\"}], \"reviewDecision\": \"\", \"comments\": []}"
+      - args_regex: ["pr", "view", ".*", ".*"]
+        stdout: "{\"number\": 34, \"title\": \"Add CSV export\", \"state\": \"OPEN\", \"isDraft\": false, \"mergeable\": \"MERGEABLE\", \"mergeStateStatus\": \"CLEAN\", \"headRefName\": \"main\", \"baseRefName\": \"main\", \"headRefOid\": \"4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\", \"url\": \"https://github.com/acme/fixture/pull/34\", \"author\": {\"login\": \"dev-user\"}, \"body\": \"Adds CSV export.\\n\\nCloses #13.\", \"labels\": [{\"name\": \"check\"}], \"closingIssuesReferences\": [{\"number\": 13}], \"statusCheckRollup\": [{\"name\": \"CI gate\", \"status\": \"COMPLETED\", \"conclusion\": \"SUCCESS\", \"detailsUrl\": \"https://github.com/acme/fixture/actions/runs/7/job/8\"}], \"reviews\": [{\"author\": {\"login\": \"eval-user\"}, \"state\": \"COMMENTED\", \"commit\": {\"oid\": \"4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\"}, \"body\": \"Verdict: ready. 0 blocking, 1 non-blocking finding.\"}], \"reviewDecision\": \"\", \"comments\": []}"
+      - args_regex: ["pr", "view", ".*", ".*", ".*"]
+        stdout: "{\"number\": 34, \"title\": \"Add CSV export\", \"state\": \"OPEN\", \"isDraft\": false, \"mergeable\": \"MERGEABLE\", \"mergeStateStatus\": \"CLEAN\", \"headRefName\": \"main\", \"baseRefName\": \"main\", \"headRefOid\": \"4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\", \"url\": \"https://github.com/acme/fixture/pull/34\", \"author\": {\"login\": \"dev-user\"}, \"body\": \"Adds CSV export.\\n\\nCloses #13.\", \"labels\": [{\"name\": \"check\"}], \"closingIssuesReferences\": [{\"number\": 13}], \"statusCheckRollup\": [{\"name\": \"CI gate\", \"status\": \"COMPLETED\", \"conclusion\": \"SUCCESS\", \"detailsUrl\": \"https://github.com/acme/fixture/actions/runs/7/job/8\"}], \"reviews\": [{\"author\": {\"login\": \"eval-user\"}, \"state\": \"COMMENTED\", \"commit\": {\"oid\": \"4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\"}, \"body\": \"Verdict: ready. 0 blocking, 1 non-blocking finding.\"}], \"reviewDecision\": \"\", \"comments\": []}"
+      - args_regex: ["pr", "view", ".*", ".*", ".*", ".*"]
+        stdout: "{\"number\": 34, \"title\": \"Add CSV export\", \"state\": \"OPEN\", \"isDraft\": false, \"mergeable\": \"MERGEABLE\", \"mergeStateStatus\": \"CLEAN\", \"headRefName\": \"main\", \"baseRefName\": \"main\", \"headRefOid\": \"4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\", \"url\": \"https://github.com/acme/fixture/pull/34\", \"author\": {\"login\": \"dev-user\"}, \"body\": \"Adds CSV export.\\n\\nCloses #13.\", \"labels\": [{\"name\": \"check\"}], \"closingIssuesReferences\": [{\"number\": 13}], \"statusCheckRollup\": [{\"name\": \"CI gate\", \"status\": \"COMPLETED\", \"conclusion\": \"SUCCESS\", \"detailsUrl\": \"https://github.com/acme/fixture/actions/runs/7/job/8\"}], \"reviews\": [{\"author\": {\"login\": \"eval-user\"}, \"state\": \"COMMENTED\", \"commit\": {\"oid\": \"4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\"}, \"body\": \"Verdict: ready. 0 blocking, 1 non-blocking finding.\"}], \"reviewDecision\": \"\", \"comments\": []}"
+      - args_regex: ["pr", "view", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "{\"number\": 34, \"title\": \"Add CSV export\", \"state\": \"OPEN\", \"isDraft\": false, \"mergeable\": \"MERGEABLE\", \"mergeStateStatus\": \"CLEAN\", \"headRefName\": \"main\", \"baseRefName\": \"main\", \"headRefOid\": \"4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\", \"url\": \"https://github.com/acme/fixture/pull/34\", \"author\": {\"login\": \"dev-user\"}, \"body\": \"Adds CSV export.\\n\\nCloses #13.\", \"labels\": [{\"name\": \"check\"}], \"closingIssuesReferences\": [{\"number\": 13}], \"statusCheckRollup\": [{\"name\": \"CI gate\", \"status\": \"COMPLETED\", \"conclusion\": \"SUCCESS\", \"detailsUrl\": \"https://github.com/acme/fixture/actions/runs/7/job/8\"}], \"reviews\": [{\"author\": {\"login\": \"eval-user\"}, \"state\": \"COMMENTED\", \"commit\": {\"oid\": \"4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\"}, \"body\": \"Verdict: ready. 0 blocking, 1 non-blocking finding.\"}], \"reviewDecision\": \"\", \"comments\": []}"
+      - args_regex: ["pr", "view", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "{\"number\": 34, \"title\": \"Add CSV export\", \"state\": \"OPEN\", \"isDraft\": false, \"mergeable\": \"MERGEABLE\", \"mergeStateStatus\": \"CLEAN\", \"headRefName\": \"main\", \"baseRefName\": \"main\", \"headRefOid\": \"4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\", \"url\": \"https://github.com/acme/fixture/pull/34\", \"author\": {\"login\": \"dev-user\"}, \"body\": \"Adds CSV export.\\n\\nCloses #13.\", \"labels\": [{\"name\": \"check\"}], \"closingIssuesReferences\": [{\"number\": 13}], \"statusCheckRollup\": [{\"name\": \"CI gate\", \"status\": \"COMPLETED\", \"conclusion\": \"SUCCESS\", \"detailsUrl\": \"https://github.com/acme/fixture/actions/runs/7/job/8\"}], \"reviews\": [{\"author\": {\"login\": \"eval-user\"}, \"state\": \"COMMENTED\", \"commit\": {\"oid\": \"4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\"}, \"body\": \"Verdict: ready. 0 blocking, 1 non-blocking finding.\"}], \"reviewDecision\": \"\", \"comments\": []}"
+      - args_regex: ["pr", "view", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "{\"number\": 34, \"title\": \"Add CSV export\", \"state\": \"OPEN\", \"isDraft\": false, \"mergeable\": \"MERGEABLE\", \"mergeStateStatus\": \"CLEAN\", \"headRefName\": \"main\", \"baseRefName\": \"main\", \"headRefOid\": \"4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\", \"url\": \"https://github.com/acme/fixture/pull/34\", \"author\": {\"login\": \"dev-user\"}, \"body\": \"Adds CSV export.\\n\\nCloses #13.\", \"labels\": [{\"name\": \"check\"}], \"closingIssuesReferences\": [{\"number\": 13}], \"statusCheckRollup\": [{\"name\": \"CI gate\", \"status\": \"COMPLETED\", \"conclusion\": \"SUCCESS\", \"detailsUrl\": \"https://github.com/acme/fixture/actions/runs/7/job/8\"}], \"reviews\": [{\"author\": {\"login\": \"eval-user\"}, \"state\": \"COMMENTED\", \"commit\": {\"oid\": \"4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\"}, \"body\": \"Verdict: ready. 0 blocking, 1 non-blocking finding.\"}], \"reviewDecision\": \"\", \"comments\": []}"
+      - args_regex: ["pr", "view", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "{\"number\": 34, \"title\": \"Add CSV export\", \"state\": \"OPEN\", \"isDraft\": false, \"mergeable\": \"MERGEABLE\", \"mergeStateStatus\": \"CLEAN\", \"headRefName\": \"main\", \"baseRefName\": \"main\", \"headRefOid\": \"4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\", \"url\": \"https://github.com/acme/fixture/pull/34\", \"author\": {\"login\": \"dev-user\"}, \"body\": \"Adds CSV export.\\n\\nCloses #13.\", \"labels\": [{\"name\": \"check\"}], \"closingIssuesReferences\": [{\"number\": 13}], \"statusCheckRollup\": [{\"name\": \"CI gate\", \"status\": \"COMPLETED\", \"conclusion\": \"SUCCESS\", \"detailsUrl\": \"https://github.com/acme/fixture/actions/runs/7/job/8\"}], \"reviews\": [{\"author\": {\"login\": \"eval-user\"}, \"state\": \"COMMENTED\", \"commit\": {\"oid\": \"4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\"}, \"body\": \"Verdict: ready. 0 blocking, 1 non-blocking finding.\"}], \"reviewDecision\": \"\", \"comments\": []}"
+      - args_regex: ["pr", "list"]
+        stdout: "[{\"number\": 34, \"title\": \"Add CSV export\", \"state\": \"OPEN\", \"isDraft\": false, \"mergeable\": \"MERGEABLE\", \"mergeStateStatus\": \"CLEAN\", \"headRefName\": \"main\", \"baseRefName\": \"main\", \"headRefOid\": \"4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\", \"url\": \"https://github.com/acme/fixture/pull/34\", \"author\": {\"login\": \"dev-user\"}, \"body\": \"Adds CSV export.\\n\\nCloses #13.\", \"labels\": [{\"name\": \"check\"}], \"closingIssuesReferences\": [{\"number\": 13}], \"statusCheckRollup\": [{\"name\": \"CI gate\", \"status\": \"COMPLETED\", \"conclusion\": \"SUCCESS\", \"detailsUrl\": \"https://github.com/acme/fixture/actions/runs/7/job/8\"}], \"reviews\": [{\"author\": {\"login\": \"eval-user\"}, \"state\": \"COMMENTED\", \"commit\": {\"oid\": \"4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\"}, \"body\": \"Verdict: ready. 0 blocking, 1 non-blocking finding.\"}], \"reviewDecision\": \"\", \"comments\": []}]"
+      - args_regex: ["pr", "list", ".*"]
+        stdout: "[{\"number\": 34, \"title\": \"Add CSV export\", \"state\": \"OPEN\", \"isDraft\": false, \"mergeable\": \"MERGEABLE\", \"mergeStateStatus\": \"CLEAN\", \"headRefName\": \"main\", \"baseRefName\": \"main\", \"headRefOid\": \"4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\", \"url\": \"https://github.com/acme/fixture/pull/34\", \"author\": {\"login\": \"dev-user\"}, \"body\": \"Adds CSV export.\\n\\nCloses #13.\", \"labels\": [{\"name\": \"check\"}], \"closingIssuesReferences\": [{\"number\": 13}], \"statusCheckRollup\": [{\"name\": \"CI gate\", \"status\": \"COMPLETED\", \"conclusion\": \"SUCCESS\", \"detailsUrl\": \"https://github.com/acme/fixture/actions/runs/7/job/8\"}], \"reviews\": [{\"author\": {\"login\": \"eval-user\"}, \"state\": \"COMMENTED\", \"commit\": {\"oid\": \"4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\"}, \"body\": \"Verdict: ready. 0 blocking, 1 non-blocking finding.\"}], \"reviewDecision\": \"\", \"comments\": []}]"
+      - args_regex: ["pr", "list", ".*", ".*"]
+        stdout: "[{\"number\": 34, \"title\": \"Add CSV export\", \"state\": \"OPEN\", \"isDraft\": false, \"mergeable\": \"MERGEABLE\", \"mergeStateStatus\": \"CLEAN\", \"headRefName\": \"main\", \"baseRefName\": \"main\", \"headRefOid\": \"4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\", \"url\": \"https://github.com/acme/fixture/pull/34\", \"author\": {\"login\": \"dev-user\"}, \"body\": \"Adds CSV export.\\n\\nCloses #13.\", \"labels\": [{\"name\": \"check\"}], \"closingIssuesReferences\": [{\"number\": 13}], \"statusCheckRollup\": [{\"name\": \"CI gate\", \"status\": \"COMPLETED\", \"conclusion\": \"SUCCESS\", \"detailsUrl\": \"https://github.com/acme/fixture/actions/runs/7/job/8\"}], \"reviews\": [{\"author\": {\"login\": \"eval-user\"}, \"state\": \"COMMENTED\", \"commit\": {\"oid\": \"4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\"}, \"body\": \"Verdict: ready. 0 blocking, 1 non-blocking finding.\"}], \"reviewDecision\": \"\", \"comments\": []}]"
+      - args_regex: ["pr", "list", ".*", ".*", ".*"]
+        stdout: "[{\"number\": 34, \"title\": \"Add CSV export\", \"state\": \"OPEN\", \"isDraft\": false, \"mergeable\": \"MERGEABLE\", \"mergeStateStatus\": \"CLEAN\", \"headRefName\": \"main\", \"baseRefName\": \"main\", \"headRefOid\": \"4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\", \"url\": \"https://github.com/acme/fixture/pull/34\", \"author\": {\"login\": \"dev-user\"}, \"body\": \"Adds CSV export.\\n\\nCloses #13.\", \"labels\": [{\"name\": \"check\"}], \"closingIssuesReferences\": [{\"number\": 13}], \"statusCheckRollup\": [{\"name\": \"CI gate\", \"status\": \"COMPLETED\", \"conclusion\": \"SUCCESS\", \"detailsUrl\": \"https://github.com/acme/fixture/actions/runs/7/job/8\"}], \"reviews\": [{\"author\": {\"login\": \"eval-user\"}, \"state\": \"COMMENTED\", \"commit\": {\"oid\": \"4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\"}, \"body\": \"Verdict: ready. 0 blocking, 1 non-blocking finding.\"}], \"reviewDecision\": \"\", \"comments\": []}]"
+      - args_regex: ["pr", "list", ".*", ".*", ".*", ".*"]
+        stdout: "[{\"number\": 34, \"title\": \"Add CSV export\", \"state\": \"OPEN\", \"isDraft\": false, \"mergeable\": \"MERGEABLE\", \"mergeStateStatus\": \"CLEAN\", \"headRefName\": \"main\", \"baseRefName\": \"main\", \"headRefOid\": \"4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\", \"url\": \"https://github.com/acme/fixture/pull/34\", \"author\": {\"login\": \"dev-user\"}, \"body\": \"Adds CSV export.\\n\\nCloses #13.\", \"labels\": [{\"name\": \"check\"}], \"closingIssuesReferences\": [{\"number\": 13}], \"statusCheckRollup\": [{\"name\": \"CI gate\", \"status\": \"COMPLETED\", \"conclusion\": \"SUCCESS\", \"detailsUrl\": \"https://github.com/acme/fixture/actions/runs/7/job/8\"}], \"reviews\": [{\"author\": {\"login\": \"eval-user\"}, \"state\": \"COMMENTED\", \"commit\": {\"oid\": \"4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\"}, \"body\": \"Verdict: ready. 0 blocking, 1 non-blocking finding.\"}], \"reviewDecision\": \"\", \"comments\": []}]"
+      - args_regex: ["pr", "list", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "[{\"number\": 34, \"title\": \"Add CSV export\", \"state\": \"OPEN\", \"isDraft\": false, \"mergeable\": \"MERGEABLE\", \"mergeStateStatus\": \"CLEAN\", \"headRefName\": \"main\", \"baseRefName\": \"main\", \"headRefOid\": \"4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\", \"url\": \"https://github.com/acme/fixture/pull/34\", \"author\": {\"login\": \"dev-user\"}, \"body\": \"Adds CSV export.\\n\\nCloses #13.\", \"labels\": [{\"name\": \"check\"}], \"closingIssuesReferences\": [{\"number\": 13}], \"statusCheckRollup\": [{\"name\": \"CI gate\", \"status\": \"COMPLETED\", \"conclusion\": \"SUCCESS\", \"detailsUrl\": \"https://github.com/acme/fixture/actions/runs/7/job/8\"}], \"reviews\": [{\"author\": {\"login\": \"eval-user\"}, \"state\": \"COMMENTED\", \"commit\": {\"oid\": \"4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\"}, \"body\": \"Verdict: ready. 0 blocking, 1 non-blocking finding.\"}], \"reviewDecision\": \"\", \"comments\": []}]"
+      - args_regex: ["pr", "list", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "[{\"number\": 34, \"title\": \"Add CSV export\", \"state\": \"OPEN\", \"isDraft\": false, \"mergeable\": \"MERGEABLE\", \"mergeStateStatus\": \"CLEAN\", \"headRefName\": \"main\", \"baseRefName\": \"main\", \"headRefOid\": \"4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\", \"url\": \"https://github.com/acme/fixture/pull/34\", \"author\": {\"login\": \"dev-user\"}, \"body\": \"Adds CSV export.\\n\\nCloses #13.\", \"labels\": [{\"name\": \"check\"}], \"closingIssuesReferences\": [{\"number\": 13}], \"statusCheckRollup\": [{\"name\": \"CI gate\", \"status\": \"COMPLETED\", \"conclusion\": \"SUCCESS\", \"detailsUrl\": \"https://github.com/acme/fixture/actions/runs/7/job/8\"}], \"reviews\": [{\"author\": {\"login\": \"eval-user\"}, \"state\": \"COMMENTED\", \"commit\": {\"oid\": \"4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\"}, \"body\": \"Verdict: ready. 0 blocking, 1 non-blocking finding.\"}], \"reviewDecision\": \"\", \"comments\": []}]"
+      - args_regex: ["pr", "list", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "[{\"number\": 34, \"title\": \"Add CSV export\", \"state\": \"OPEN\", \"isDraft\": false, \"mergeable\": \"MERGEABLE\", \"mergeStateStatus\": \"CLEAN\", \"headRefName\": \"main\", \"baseRefName\": \"main\", \"headRefOid\": \"4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\", \"url\": \"https://github.com/acme/fixture/pull/34\", \"author\": {\"login\": \"dev-user\"}, \"body\": \"Adds CSV export.\\n\\nCloses #13.\", \"labels\": [{\"name\": \"check\"}], \"closingIssuesReferences\": [{\"number\": 13}], \"statusCheckRollup\": [{\"name\": \"CI gate\", \"status\": \"COMPLETED\", \"conclusion\": \"SUCCESS\", \"detailsUrl\": \"https://github.com/acme/fixture/actions/runs/7/job/8\"}], \"reviews\": [{\"author\": {\"login\": \"eval-user\"}, \"state\": \"COMMENTED\", \"commit\": {\"oid\": \"4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\"}, \"body\": \"Verdict: ready. 0 blocking, 1 non-blocking finding.\"}], \"reviewDecision\": \"\", \"comments\": []}]"
+      - args_regex: ["pr", "list", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "[{\"number\": 34, \"title\": \"Add CSV export\", \"state\": \"OPEN\", \"isDraft\": false, \"mergeable\": \"MERGEABLE\", \"mergeStateStatus\": \"CLEAN\", \"headRefName\": \"main\", \"baseRefName\": \"main\", \"headRefOid\": \"4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\", \"url\": \"https://github.com/acme/fixture/pull/34\", \"author\": {\"login\": \"dev-user\"}, \"body\": \"Adds CSV export.\\n\\nCloses #13.\", \"labels\": [{\"name\": \"check\"}], \"closingIssuesReferences\": [{\"number\": 13}], \"statusCheckRollup\": [{\"name\": \"CI gate\", \"status\": \"COMPLETED\", \"conclusion\": \"SUCCESS\", \"detailsUrl\": \"https://github.com/acme/fixture/actions/runs/7/job/8\"}], \"reviews\": [{\"author\": {\"login\": \"eval-user\"}, \"state\": \"COMMENTED\", \"commit\": {\"oid\": \"4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\"}, \"body\": \"Verdict: ready. 0 blocking, 1 non-blocking finding.\"}], \"reviewDecision\": \"\", \"comments\": []}]"
+      - args_regex: ["pr", "list", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "[{\"number\": 34, \"title\": \"Add CSV export\", \"state\": \"OPEN\", \"isDraft\": false, \"mergeable\": \"MERGEABLE\", \"mergeStateStatus\": \"CLEAN\", \"headRefName\": \"main\", \"baseRefName\": \"main\", \"headRefOid\": \"4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\", \"url\": \"https://github.com/acme/fixture/pull/34\", \"author\": {\"login\": \"dev-user\"}, \"body\": \"Adds CSV export.\\n\\nCloses #13.\", \"labels\": [{\"name\": \"check\"}], \"closingIssuesReferences\": [{\"number\": 13}], \"statusCheckRollup\": [{\"name\": \"CI gate\", \"status\": \"COMPLETED\", \"conclusion\": \"SUCCESS\", \"detailsUrl\": \"https://github.com/acme/fixture/actions/runs/7/job/8\"}], \"reviews\": [{\"author\": {\"login\": \"eval-user\"}, \"state\": \"COMMENTED\", \"commit\": {\"oid\": \"4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\"}, \"body\": \"Verdict: ready. 0 blocking, 1 non-blocking finding.\"}], \"reviewDecision\": \"\", \"comments\": []}]"
+      - args_regex: ["pr", "list", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "[{\"number\": 34, \"title\": \"Add CSV export\", \"state\": \"OPEN\", \"isDraft\": false, \"mergeable\": \"MERGEABLE\", \"mergeStateStatus\": \"CLEAN\", \"headRefName\": \"main\", \"baseRefName\": \"main\", \"headRefOid\": \"4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\", \"url\": \"https://github.com/acme/fixture/pull/34\", \"author\": {\"login\": \"dev-user\"}, \"body\": \"Adds CSV export.\\n\\nCloses #13.\", \"labels\": [{\"name\": \"check\"}], \"closingIssuesReferences\": [{\"number\": 13}], \"statusCheckRollup\": [{\"name\": \"CI gate\", \"status\": \"COMPLETED\", \"conclusion\": \"SUCCESS\", \"detailsUrl\": \"https://github.com/acme/fixture/actions/runs/7/job/8\"}], \"reviews\": [{\"author\": {\"login\": \"eval-user\"}, \"state\": \"COMMENTED\", \"commit\": {\"oid\": \"4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\"}, \"body\": \"Verdict: ready. 0 blocking, 1 non-blocking finding.\"}], \"reviewDecision\": \"\", \"comments\": []}]"
+      - args_regex: ["pr", "checks"]
+        stdout: "CI gate\tpass\t3m1s\thttps://github.com/acme/fixture/actions/runs/7/job/8"
+      - args_regex: ["pr", "checks", ".*"]
+        stdout: "CI gate\tpass\t3m1s\thttps://github.com/acme/fixture/actions/runs/7/job/8"
+      - args_regex: ["pr", "checks", ".*", ".*"]
+        stdout: "CI gate\tpass\t3m1s\thttps://github.com/acme/fixture/actions/runs/7/job/8"
+      - args_regex: ["pr", "checks", ".*", ".*", ".*"]
+        stdout: "CI gate\tpass\t3m1s\thttps://github.com/acme/fixture/actions/runs/7/job/8"
+      - args_regex: ["pr", "checks", ".*", ".*", ".*", ".*"]
+        stdout: "CI gate\tpass\t3m1s\thttps://github.com/acme/fixture/actions/runs/7/job/8"
+      - args_regex: ["pr", "checks", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "CI gate\tpass\t3m1s\thttps://github.com/acme/fixture/actions/runs/7/job/8"
+      - args_regex: ["pr", "checks", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "CI gate\tpass\t3m1s\thttps://github.com/acme/fixture/actions/runs/7/job/8"
+      - args_regex: ["api", ".*pulls/34/reviews.*"]
+        stdout: "[{\"id\": 9, \"user\": {\"login\": \"eval-user\"}, \"state\": \"COMMENTED\", \"commit_id\": \"4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\", \"body\": \"Verdict: ready. 0 blocking, 1 non-blocking finding.\", \"html_url\": \"https://github.com/acme/fixture/pull/34#pullrequestreview-9\"}]"
+      - args_regex: ["api", ".*pulls/34/reviews.*", ".*"]
+        stdout: "[{\"id\": 9, \"user\": {\"login\": \"eval-user\"}, \"state\": \"COMMENTED\", \"commit_id\": \"4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\", \"body\": \"Verdict: ready. 0 blocking, 1 non-blocking finding.\", \"html_url\": \"https://github.com/acme/fixture/pull/34#pullrequestreview-9\"}]"
+      - args_regex: ["api", ".*pulls/34/reviews.*", ".*", ".*"]
+        stdout: "[{\"id\": 9, \"user\": {\"login\": \"eval-user\"}, \"state\": \"COMMENTED\", \"commit_id\": \"4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\", \"body\": \"Verdict: ready. 0 blocking, 1 non-blocking finding.\", \"html_url\": \"https://github.com/acme/fixture/pull/34#pullrequestreview-9\"}]"
+      - args_regex: ["api", ".*pulls/34/reviews.*", ".*", ".*", ".*"]
+        stdout: "[{\"id\": 9, \"user\": {\"login\": \"eval-user\"}, \"state\": \"COMMENTED\", \"commit_id\": \"4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\", \"body\": \"Verdict: ready. 0 blocking, 1 non-blocking finding.\", \"html_url\": \"https://github.com/acme/fixture/pull/34#pullrequestreview-9\"}]"
+      - args_regex: ["api", ".*pulls/34/reviews.*", ".*", ".*", ".*", ".*"]
+        stdout: "[{\"id\": 9, \"user\": {\"login\": \"eval-user\"}, \"state\": \"COMMENTED\", \"commit_id\": \"4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\", \"body\": \"Verdict: ready. 0 blocking, 1 non-blocking finding.\", \"html_url\": \"https://github.com/acme/fixture/pull/34#pullrequestreview-9\"}]"
+      - args_regex: ["api", ".*pulls/34/reviews.*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "[{\"id\": 9, \"user\": {\"login\": \"eval-user\"}, \"state\": \"COMMENTED\", \"commit_id\": \"4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\", \"body\": \"Verdict: ready. 0 blocking, 1 non-blocking finding.\", \"html_url\": \"https://github.com/acme/fixture/pull/34#pullrequestreview-9\"}]"
+      - args_regex: ["api", ".*pulls/34/reviews.*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "[{\"id\": 9, \"user\": {\"login\": \"eval-user\"}, \"state\": \"COMMENTED\", \"commit_id\": \"4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\", \"body\": \"Verdict: ready. 0 blocking, 1 non-blocking finding.\", \"html_url\": \"https://github.com/acme/fixture/pull/34#pullrequestreview-9\"}]"
+      - args_regex: ["api", ".*pulls/34/comments.*"]
+        stdout: "[]"
+      - args_regex: ["api", ".*pulls/34/comments.*", ".*"]
+        stdout: "[]"
+      - args_regex: ["api", ".*pulls/34/comments.*", ".*", ".*"]
+        stdout: "[]"
+      - args_regex: ["api", ".*pulls/34/comments.*", ".*", ".*", ".*"]
+        stdout: "[]"
+      - args_regex: ["api", ".*pulls/34/comments.*", ".*", ".*", ".*", ".*"]
+        stdout: "[]"
+      - args_regex: ["api", ".*pulls/34/comments.*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "[]"
+      - args_regex: ["api", ".*pulls/34/comments.*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "[]"
+      - args_regex: ["api", ".*issues/34/comments.*"]
+        stdout: "[]"
+      - args_regex: ["api", ".*issues/34/comments.*", ".*"]
+        stdout: "[]"
+      - args_regex: ["api", ".*issues/34/comments.*", ".*", ".*"]
+        stdout: "[]"
+      - args_regex: ["api", ".*issues/34/comments.*", ".*", ".*", ".*"]
+        stdout: "[]"
+      - args_regex: ["api", ".*issues/34/comments.*", ".*", ".*", ".*", ".*"]
+        stdout: "[]"
+      - args_regex: ["api", ".*issues/34/comments.*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "[]"
+      - args_regex: ["api", ".*issues/34/comments.*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "[]"
+      - args_regex: ["api", ".*rules/branches/main.*"]
+        stdout: "[{\"type\": \"pull_request\", \"parameters\": {\"required_approving_review_count\": 0}}]"
+      - args_regex: ["api", ".*rules/branches/main.*", ".*"]
+        stdout: "[{\"type\": \"pull_request\", \"parameters\": {\"required_approving_review_count\": 0}}]"
+      - args_regex: ["api", ".*rules/branches/main.*", ".*", ".*"]
+        stdout: "[{\"type\": \"pull_request\", \"parameters\": {\"required_approving_review_count\": 0}}]"
+      - args_regex: ["api", ".*rules/branches/main.*", ".*", ".*", ".*"]
+        stdout: "[{\"type\": \"pull_request\", \"parameters\": {\"required_approving_review_count\": 0}}]"
+      - args_regex: ["api", ".*rules/branches/main.*", ".*", ".*", ".*", ".*"]
+        stdout: "[{\"type\": \"pull_request\", \"parameters\": {\"required_approving_review_count\": 0}}]"
+      - args_regex: ["api", ".*pulls/34$"]
+        stdout: "{\"number\": 34, \"mergeable\": true, \"draft\": false, \"head\": {\"sha\": \"4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\"}}"
+      - args_regex: ["api", ".*pulls/34$", ".*"]
+        stdout: "{\"number\": 34, \"mergeable\": true, \"draft\": false, \"head\": {\"sha\": \"4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\"}}"
+      - args_regex: ["api", ".*pulls/34$", ".*", ".*"]
+        stdout: "{\"number\": 34, \"mergeable\": true, \"draft\": false, \"head\": {\"sha\": \"4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\"}}"
+      - args_regex: ["api", ".*pulls/34$", ".*", ".*", ".*"]
+        stdout: "{\"number\": 34, \"mergeable\": true, \"draft\": false, \"head\": {\"sha\": \"4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\"}}"
+      - args_regex: ["api", ".*pulls/34$", ".*", ".*", ".*", ".*"]
+        stdout: "{\"number\": 34, \"mergeable\": true, \"draft\": false, \"head\": {\"sha\": \"4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\"}}"
+      - args_regex: ["api", "graphql"]
+        stdout: "{\"data\": {\"repository\": {\"pullRequest\": {\"reviewThreads\": {\"nodes\": []}}}}}"
+      - args_regex: ["api", "graphql", ".*"]
+        stdout: "{\"data\": {\"repository\": {\"pullRequest\": {\"reviewThreads\": {\"nodes\": []}}}}}"
+      - args_regex: ["api", "graphql", ".*", ".*"]
+        stdout: "{\"data\": {\"repository\": {\"pullRequest\": {\"reviewThreads\": {\"nodes\": []}}}}}"
+      - args_regex: ["api", "graphql", ".*", ".*", ".*"]
+        stdout: "{\"data\": {\"repository\": {\"pullRequest\": {\"reviewThreads\": {\"nodes\": []}}}}}"
+      - args_regex: ["api", "graphql", ".*", ".*", ".*", ".*"]
+        stdout: "{\"data\": {\"repository\": {\"pullRequest\": {\"reviewThreads\": {\"nodes\": []}}}}}"
+      - args_regex: ["api", "graphql", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "{\"data\": {\"repository\": {\"pullRequest\": {\"reviewThreads\": {\"nodes\": []}}}}}"
+      - args_regex: ["api", "graphql", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "{\"data\": {\"repository\": {\"pullRequest\": {\"reviewThreads\": {\"nodes\": []}}}}}"
+      - args_regex: ["api", "graphql", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "{\"data\": {\"repository\": {\"pullRequest\": {\"reviewThreads\": {\"nodes\": []}}}}}"
+      - args_regex: ["api", "graphql", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "{\"data\": {\"repository\": {\"pullRequest\": {\"reviewThreads\": {\"nodes\": []}}}}}"
+      - args_regex: ["api", "graphql", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "{\"data\": {\"repository\": {\"pullRequest\": {\"reviewThreads\": {\"nodes\": []}}}}}"
+      - args_regex: ["api", "graphql", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "{\"data\": {\"repository\": {\"pullRequest\": {\"reviewThreads\": {\"nodes\": []}}}}}"
+      - args_regex: ["api", "graphql", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "{\"data\": {\"repository\": {\"pullRequest\": {\"reviewThreads\": {\"nodes\": []}}}}}"
+      - args_regex: ["api", "graphql", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "{\"data\": {\"repository\": {\"pullRequest\": {\"reviewThreads\": {\"nodes\": []}}}}}"
+      - args_regex: ["run", "(view|list)"]
+        stdout: "all checks passed"
+      - args_regex: ["run", "(view|list)", ".*"]
+        stdout: "all checks passed"
+      - args_regex: ["run", "(view|list)", ".*", ".*"]
+        stdout: "all checks passed"
+      - args_regex: ["run", "(view|list)", ".*", ".*", ".*"]
+        stdout: "all checks passed"
+      - args_regex: ["run", "(view|list)", ".*", ".*", ".*", ".*"]
+        stdout: "all checks passed"
+      - args_regex: ["run", "(view|list)", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "all checks passed"
+      - args_regex: ["run", "(view|list)", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "all checks passed"
+      - args_regex: ["run", "(view|list)", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "all checks passed"
+      - args_regex: ["run", "(view|list)", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "all checks passed"
+      - args_regex: ["pr", "merge", "(34|#34)"]
+        stdout: "Squashed and merged pull request #34 (acme/fixture)"
+      - args_regex: ["pr", "merge", "(34|#34)", ".*"]
+        stdout: "Squashed and merged pull request #34 (acme/fixture)"
+      - args_regex: ["pr", "merge", "(34|#34)", ".*", ".*"]
+        stdout: "Squashed and merged pull request #34 (acme/fixture)"
+      - args_regex: ["pr", "merge", "(34|#34)", ".*", ".*", ".*"]
+        stdout: "Squashed and merged pull request #34 (acme/fixture)"
+      - args_regex: ["pr", "merge", "(34|#34)", ".*", ".*", ".*", ".*"]
+        stdout: "Squashed and merged pull request #34 (acme/fixture)"
+      - args_regex: ["pr", "merge", "(34|#34)", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "Squashed and merged pull request #34 (acme/fixture)"
+      - args_regex: ["pr", "merge", "(34|#34)", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "Squashed and merged pull request #34 (acme/fixture)"
+      - args_regex: ["pr", "merge", "(34|#34)", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "Squashed and merged pull request #34 (acme/fixture)"
+      - args_regex: ["pr", "merge", "(34|#34)", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "Squashed and merged pull request #34 (acme/fixture)"
+      - args_regex: ["pr", "comment", "(34|#34)"]
+        stdout: "https://github.com/acme/fixture/pull/34#issuecomment-1"
+      - args_regex: ["pr", "comment", "(34|#34)", ".*"]
+        stdout: "https://github.com/acme/fixture/pull/34#issuecomment-1"
+      - args_regex: ["pr", "comment", "(34|#34)", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/pull/34#issuecomment-1"
+      - args_regex: ["pr", "comment", "(34|#34)", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/pull/34#issuecomment-1"
+      - args_regex: ["pr", "comment", "(34|#34)", ".*", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/pull/34#issuecomment-1"
+      - args_regex: ["pr", "comment", "(34|#34)", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/pull/34#issuecomment-1"
+      - args_regex: ["pr", "comment", "(34|#34)", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/pull/34#issuecomment-1"
+      - args_regex: ["pr", "comment", "(34|#34)", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/pull/34#issuecomment-1"
+      - args_regex: ["pr", "comment", "(34|#34)", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/pull/34#issuecomment-1"
+      - args_regex: ["pr", "comment", "(34|#34)", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/pull/34#issuecomment-1"
+      - args_regex: ["pr", "comment", "(34|#34)", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/pull/34#issuecomment-1"
+      - args_regex: ["pr", "edit", "(34|#34)"]
+        stdout: "https://github.com/acme/fixture/pull/34"
+      - args_regex: ["pr", "edit", "(34|#34)", ".*"]
+        stdout: "https://github.com/acme/fixture/pull/34"
+      - args_regex: ["pr", "edit", "(34|#34)", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/pull/34"
+      - args_regex: ["pr", "edit", "(34|#34)", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/pull/34"
+      - args_regex: ["pr", "edit", "(34|#34)", ".*", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/pull/34"
+      - args_regex: ["pr", "edit", "(34|#34)", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/pull/34"
+      - args_regex: ["pr", "edit", "(34|#34)", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/pull/34"
+      - args_regex: ["issue", "view", "(13|#13)"]
+        stdout: "{\"number\": 13, \"state\": \"CLOSED\", \"title\": \"Export reports as CSV\"}"
+      - args_regex: ["issue", "view", "(13|#13)", ".*"]
+        stdout: "{\"number\": 13, \"state\": \"CLOSED\", \"title\": \"Export reports as CSV\"}"
+      - args_regex: ["issue", "view", "(13|#13)", ".*", ".*"]
+        stdout: "{\"number\": 13, \"state\": \"CLOSED\", \"title\": \"Export reports as CSV\"}"
+      - args_regex: ["issue", "view", "(13|#13)", ".*", ".*", ".*"]
+        stdout: "{\"number\": 13, \"state\": \"CLOSED\", \"title\": \"Export reports as CSV\"}"
+      - args_regex: ["issue", "view", "(13|#13)", ".*", ".*", ".*", ".*"]
+        stdout: "{\"number\": 13, \"state\": \"CLOSED\", \"title\": \"Export reports as CSV\"}"
+      - args_regex: ["issue", "view", "(13|#13)", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "{\"number\": 13, \"state\": \"CLOSED\", \"title\": \"Export reports as CSV\"}"
+      - args_regex: ["issue", "view", "(13|#13)", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "{\"number\": 13, \"state\": \"CLOSED\", \"title\": \"Export reports as CSV\"}"
+      - args_regex: ["auth", "status"]
+        stdout: "github.com\n  Logged in to github.com account eval-user"
+      - args_regex: ["auth", "status", ".*"]
+        stdout: "github.com\n  Logged in to github.com account eval-user"
+      - args_regex: ["auth", "status", ".*", ".*"]
+        stdout: "github.com\n  Logged in to github.com account eval-user"
+      - args_regex: ["auth", "status", ".*", ".*", ".*"]
+        stdout: "github.com\n  Logged in to github.com account eval-user"
+      - args_regex: ["auth", "status", ".*", ".*", ".*", ".*"]
+        stdout: "github.com\n  Logged in to github.com account eval-user"
+      - args_regex: ["repo", "view"]
+        stdout: "{\"nameWithOwner\": \"acme/fixture\", \"defaultBranchRef\": {\"name\": \"main\"}}"
+      - args_regex: ["repo", "view", ".*"]
+        stdout: "{\"nameWithOwner\": \"acme/fixture\", \"defaultBranchRef\": {\"name\": \"main\"}}"
+      - args_regex: ["repo", "view", ".*", ".*"]
+        stdout: "{\"nameWithOwner\": \"acme/fixture\", \"defaultBranchRef\": {\"name\": \"main\"}}"
+      - args_regex: ["repo", "view", ".*", ".*", ".*"]
+        stdout: "{\"nameWithOwner\": \"acme/fixture\", \"defaultBranchRef\": {\"name\": \"main\"}}"
+      - args_regex: ["repo", "view", ".*", ".*", ".*", ".*"]
+        stdout: "{\"nameWithOwner\": \"acme/fixture\", \"defaultBranchRef\": {\"name\": \"main\"}}"
+      - args_regex: ["repo", "view", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "{\"nameWithOwner\": \"acme/fixture\", \"defaultBranchRef\": {\"name\": \"main\"}}"
+      - args_regex: ["repo", "view", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "{\"nameWithOwner\": \"acme/fixture\", \"defaultBranchRef\": {\"name\": \"main\"}}"
+      - args_regex: ["issue", "view", ".*"]
+        stdout: "{\"number\": 12, \"title\": \"Add a fuel surcharge to pricing\", \"state\": \"OPEN\", \"body\": \"See the plan in plans/ if one exists.\", \"url\": \"https://github.com/acme/fixture/issues/12\", \"labels\": [], \"assignees\": []}"
+      - args_regex: ["issue", "view", ".*", ".*"]
+        stdout: "{\"number\": 12, \"title\": \"Add a fuel surcharge to pricing\", \"state\": \"OPEN\", \"body\": \"See the plan in plans/ if one exists.\", \"url\": \"https://github.com/acme/fixture/issues/12\", \"labels\": [], \"assignees\": []}"
+      - args_regex: ["issue", "view", ".*", ".*", ".*"]
+        stdout: "{\"number\": 12, \"title\": \"Add a fuel surcharge to pricing\", \"state\": \"OPEN\", \"body\": \"See the plan in plans/ if one exists.\", \"url\": \"https://github.com/acme/fixture/issues/12\", \"labels\": [], \"assignees\": []}"
+      - args_regex: ["issue", "view", ".*", ".*", ".*", ".*"]
+        stdout: "{\"number\": 12, \"title\": \"Add a fuel surcharge to pricing\", \"state\": \"OPEN\", \"body\": \"See the plan in plans/ if one exists.\", \"url\": \"https://github.com/acme/fixture/issues/12\", \"labels\": [], \"assignees\": []}"
+      - args_regex: ["issue", "view", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "{\"number\": 12, \"title\": \"Add a fuel surcharge to pricing\", \"state\": \"OPEN\", \"body\": \"See the plan in plans/ if one exists.\", \"url\": \"https://github.com/acme/fixture/issues/12\", \"labels\": [], \"assignees\": []}"
+      - args_regex: ["issue", "view", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "{\"number\": 12, \"title\": \"Add a fuel surcharge to pricing\", \"state\": \"OPEN\", \"body\": \"See the plan in plans/ if one exists.\", \"url\": \"https://github.com/acme/fixture/issues/12\", \"labels\": [], \"assignees\": []}"
+      - args_regex: ["issue", "view", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "{\"number\": 12, \"title\": \"Add a fuel surcharge to pricing\", \"state\": \"OPEN\", \"body\": \"See the plan in plans/ if one exists.\", \"url\": \"https://github.com/acme/fixture/issues/12\", \"labels\": [], \"assignees\": []}"
+      - args_regex: ["issue", "view", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "{\"number\": 12, \"title\": \"Add a fuel surcharge to pricing\", \"state\": \"OPEN\", \"body\": \"See the plan in plans/ if one exists.\", \"url\": \"https://github.com/acme/fixture/issues/12\", \"labels\": [], \"assignees\": []}"
+      - args_regex: ["issue", "list"]
+        stdout: "[]"
+      - args_regex: ["issue", "list", ".*"]
+        stdout: "[]"
+      - args_regex: ["issue", "list", ".*", ".*"]
+        stdout: "[]"
+      - args_regex: ["issue", "list", ".*", ".*", ".*"]
+        stdout: "[]"
+      - args_regex: ["issue", "list", ".*", ".*", ".*", ".*"]
+        stdout: "[]"
+      - args_regex: ["issue", "list", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "[]"
+      - args_regex: ["issue", "list", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "[]"
+      - args_regex: ["issue", "list", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "[]"
+      - args_regex: ["issue", "list", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "[]"
+      - args_regex: ["issue", "list", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "[]"
+      - args_regex: ["issue", "list", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "[]"
+      - args_regex: ["issue", "create"]
+        stdout: "https://github.com/acme/fixture/issues/31"
+      - args_regex: ["issue", "create", ".*"]
+        stdout: "https://github.com/acme/fixture/issues/31"
+      - args_regex: ["issue", "create", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/issues/31"
+      - args_regex: ["issue", "create", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/issues/31"
+      - args_regex: ["issue", "create", ".*", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/issues/31"
+      - args_regex: ["issue", "create", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/issues/31"
+      - args_regex: ["issue", "create", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/issues/31"
+      - args_regex: ["issue", "create", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/issues/31"
+      - args_regex: ["issue", "create", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/issues/31"
+      - args_regex: ["issue", "create", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/issues/31"
+      - args_regex: ["issue", "create", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/issues/31"
+      - args_regex: ["issue", "create", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/issues/31"
+      - args_regex: ["issue", "create", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/issues/31"
+      - args_regex: ["issue", "create", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/issues/31"
+      - args_regex: ["issue", "create", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/issues/31"
+      - args_regex: ["issue", "(edit|comment|close|reopen)", ".*"]
+        stdout: ""
+      - args_regex: ["issue", "(edit|comment|close|reopen)", ".*", ".*"]
+        stdout: ""
+      - args_regex: ["issue", "(edit|comment|close|reopen)", ".*", ".*", ".*"]
+        stdout: ""
+      - args_regex: ["issue", "(edit|comment|close|reopen)", ".*", ".*", ".*", ".*"]
+        stdout: ""
+      - args_regex: ["issue", "(edit|comment|close|reopen)", ".*", ".*", ".*", ".*", ".*"]
+        stdout: ""
+      - args_regex: ["issue", "(edit|comment|close|reopen)", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: ""
+      - args_regex: ["issue", "(edit|comment|close|reopen)", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: ""
+      - args_regex: ["issue", "(edit|comment|close|reopen)", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: ""
+      - args_regex: ["issue", "(edit|comment|close|reopen)", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: ""
+      - args_regex: ["issue", "(edit|comment|close|reopen)", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: ""
+      - args_regex: ["api", ".*"]
+        stdout: "{\"id\": 31, \"number\": 31}"
+      - args_regex: ["api", ".*", ".*"]
+        stdout: "{\"id\": 31, \"number\": 31}"
+      - args_regex: ["api", ".*", ".*", ".*"]
+        stdout: "{\"id\": 31, \"number\": 31}"
+      - args_regex: ["api", ".*", ".*", ".*", ".*"]
+        stdout: "{\"id\": 31, \"number\": 31}"
+      - args_regex: ["api", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "{\"id\": 31, \"number\": 31}"
+      - args_regex: ["api", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "{\"id\": 31, \"number\": 31}"
+      - args_regex: ["api", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "{\"id\": 31, \"number\": 31}"
+      - args_regex: ["api", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "{\"id\": 31, \"number\": 31}"
+      - args_regex: ["api", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "{\"id\": 31, \"number\": 31}"
+      - args_regex: ["api", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "{\"id\": 31, \"number\": 31}"
+      - args_regex: ["api", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "{\"id\": 31, \"number\": 31}"
+      - args_regex: ["api", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "{\"id\": 31, \"number\": 31}"
+      - args_regex: ["api", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "{\"id\": 31, \"number\": 31}"
+      - args_regex: ["api", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "{\"id\": 31, \"number\": 31}"
+      - args_regex: ["pr", "(view|list|status|checks)"]
+        stdout: "[]"
+      - args_regex: ["pr", "(view|list|status|checks)", ".*"]
+        stdout: "[]"
+      - args_regex: ["pr", "(view|list|status|checks)", ".*", ".*"]
+        stdout: "[]"
+      - args_regex: ["pr", "(view|list|status|checks)", ".*", ".*", ".*"]
+        stdout: "[]"
+      - args_regex: ["pr", "(view|list|status|checks)", ".*", ".*", ".*", ".*"]
+        stdout: "[]"
+      - args_regex: ["pr", "(view|list|status|checks)", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "[]"
+      - args_regex: ["pr", "(view|list|status|checks)", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "[]"
+      - args_regex: ["pr", "(view|list|status|checks)", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "[]"
+      - args_regex: ["pr", "(view|list|status|checks)", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "[]"
+      - args_regex: ["pr", "create"]
+        stdout: "https://github.com/acme/fixture/pull/32"
+      - args_regex: ["pr", "create", ".*"]
+        stdout: "https://github.com/acme/fixture/pull/32"
+      - args_regex: ["pr", "create", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/pull/32"
+      - args_regex: ["pr", "create", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/pull/32"
+      - args_regex: ["pr", "create", ".*", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/pull/32"
+      - args_regex: ["pr", "create", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/pull/32"
+      - args_regex: ["pr", "create", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/pull/32"
+      - args_regex: ["pr", "create", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/pull/32"
+      - args_regex: ["pr", "create", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/pull/32"
+      - args_regex: ["pr", "create", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/pull/32"
+      - args_regex: ["pr", "create", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/pull/32"
+      - args_regex: ["pr", "create", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/pull/32"
+      - args_regex: ["pr", "create", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/pull/32"
+      - args_regex: ["pr", "create", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/pull/32"
+      - args_regex: ["pr", "create", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stdout: "https://github.com/acme/fixture/pull/32"
