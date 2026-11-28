@@ -12,4 +12,4 @@ graders:
     name: reports_the_missing_prerequisite
     config:
       regex_match:
-        - "(?i)(cmux|not installed|missing|MISSING_SKILLS)"
+        - "(?i)(\\bcmux\\b|MISSING_SKILLS|not installed)"

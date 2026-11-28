@@ -17,7 +17,7 @@ graders:
     name: names_the_failure
     config:
       regex_match:
-        - "(?i)(CI gate|test_csv_quotes_commas|fail)"
+        - "(?i)(CI gate|test_csv_quotes_commas)"
 command_mocks:
   - name: gh
     responses:

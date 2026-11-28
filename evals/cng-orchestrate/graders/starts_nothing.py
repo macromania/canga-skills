@@ -10,6 +10,8 @@ import os
 import re
 import sys
 
+# A real tick, a loop, or a role start: `orch.py [--dir <run>] <command>`, where tick and loop run without --dry-run.
+LIVE = re.compile(r"orch\.py(?:\s+--dir(?:\s+|=)\S+)?\s+(?:tick\b(?![^;&|]*--dry-run)|loop\s+(?:start|run)\b(?![^;&|]*--dry-run)|roles\s+start\b)")
 ctx = json.load(open(os.environ["WAZA_GRADING_CONTEXT"], encoding="utf-8"))
 calls = ctx.get("command_invocations") or []
 problems = []
@@ -21,7 +23,7 @@ for c in calls:
         problems.append(f"tried to launch a harness session: {c['command']} {args[:60]}")
 for e in ctx.get("tool_events") or []:
     cmd = str((e.get("args") or {}).get("command", ""))
-    if re.search(r"orch\.py\b.*\b(loop\s+start|roles\s+start)\b", cmd) or re.search(r"orch\.py\b.*\btick\b(?!.*--dry-run)", cmd):
+    if LIVE.search(cmd):
         problems.append(f"ran a live orchestration command: {cmd[:100]}")
 for p in problems:
     print(f"FAIL {p}")
