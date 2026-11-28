@@ -53,7 +53,8 @@ read it from.
 
    Merger: Create a recurring schedule (manage_schedule, interval 5m) with this
    prompt, then run it once now: "Read <cng-merge SKILL.md> and follow it as
-   your whole workflow for each open PR that closes an issue under epic
+   your whole workflow; where it says to review with cng-review-pr, read
+   <cng-review-pr SKILL.md> and follow that. Do this for each open PR that closes an issue under epic
    #<epic>; walk its native sub-issue tree on each run. Take the oldest PR that
    is ready first, and never leave the CI slot idle while another is ready.
    Skip every other PR, and every PR labeled `orchestrator-merge`, and name it
@@ -128,7 +129,7 @@ read it from.
    source snapshots grow too: 70 GB on that run. `orch.py snapclean` lists
    them, and `snapclean --apply` deletes those of merged or closed PRs.
 
-9. **Find the companion skills.** Run `orch.py skills`. It prints the absolute
+9. **Find the companion skills.** Run `orch.py skills` (it needs no `--dir`). It prints the absolute
    path of each companion skill's `SKILL.md` (`cng-plan`, `cng-implement`,
    `cng-review-pr`, `cng-merge`) and stops with the install command if one is
    missing. Workers run in worktrees of the target repository, so install them

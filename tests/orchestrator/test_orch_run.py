@@ -30,7 +30,7 @@ spec = importlib.util.spec_from_file_location("orch", SCRIPTS / "orch.py")
 orch = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(orch)
 REAL_SLEEP = orch.time.sleep
-REAL = {k: getattr(orch, k) for k in ("cmux", "gh_api", "pr_view", "send", "remove_clean_worktree", "session_alive", "read_screen",
+REAL = {k: getattr(orch, k) for k in ("cmux", "gh_api", "pr_view", "send", "send_message", "find_skill", "remove_clean_worktree", "session_alive", "read_screen",
                                       "fetch_tree", "workspaces", "process_table", "issue_view", "check_worker", "spawn",
                                       "end_of_tick_checks", "actions_spend", "credits_by_model", "claude_usage_by_model", "disk_free_gb", "open_pr_closers",
                                       "session_pids", "terminate",
@@ -376,7 +376,7 @@ class RebaseNudges(RunDir):
         sent = []
         orch.gh_api = lambda path, **kw: {"sha": "m1"}
         orch.pr_view = lambda n: {"state": "OPEN", "mergeableState": state_by_pr[n], "labels": list(labels), "headSha": "h"}
-        orch.send = lambda ws, text: sent.append((ws, text))
+        orch.send_message = lambda ws, sid, text: sent.append((ws, text))
         st = {"items": {"5": {"status": "active", "ws_uuid": "W5", "pr": 50}, "6": {"status": "active", "ws_uuid": "W6", "pr": 60}}}
         out = []
         orch.rebase_nudges(st, [], out)
@@ -388,6 +388,16 @@ class RebaseNudges(RunDir):
         self.assertTrue(out[0].startswith("REBASE #5: PR #50 conflicts with main"))
         orch.rebase_nudges(st, [], out)
         self.assertEqual(len(sent), 1, "the same main head doesn't ask twice")
+
+    def test_a_rebase_request_never_goes_into_a_bare_shell(self):
+        typed, out = [], []
+        orch.gh_api = lambda path, **kw: {"sha": "m1"}
+        orch.pr_view = lambda n: {"state": "OPEN", "mergeableState": "dirty", "labels": [], "headSha": "h"}
+        orch.session_alive = lambda sid: False
+        orch.send = lambda ws, text: typed.append(text)
+        orch.rebase_nudges({"items": {"5": {"status": "active", "ws_uuid": "W5", "session": "s5", "pr": 50}}}, [], out)
+        self.assertEqual(typed, [], "the message holds backticks a shell would run")
+        self.assertTrue(out[0].startswith("ATTENTION #5: couldn't ask for a rebase"), out)
 
     def test_behind_only_matters_when_the_pr_is_next_to_merge(self):
         _, _, sent = self.run_with({50: "behind", 60: "behind"})
@@ -713,6 +723,30 @@ class LaunchGate(RunDir):
         orch._REPO_PUBLIC, self.visibility = None, None
         with self.assertRaisesRegex(RuntimeError, "PUBLIC_REPO"):
             orch.check_launch()
+
+    def test_a_failed_visibility_read_refuses_now_and_is_read_again(self):
+        orch.CFG.pop("allow_public_repo")
+        self.visibility = None
+        self.assertRegex(orch.launch_refusal(), "PUBLIC_REPO")
+        self.visibility = {"private": True}
+        self.assertIsNone(orch.launch_refusal())
+        self.assertEqual(self.reads, ["repos/o/r", "repos/o/r"])
+
+    def test_a_missing_companion_skill_refuses_every_launch(self):
+        real = orch.find_skill
+        orch.find_skill = lambda name: None if name == "cng-merge" else real(name)
+        try:
+            self.assertRegex(orch.launch_refusal(), "MISSING_SKILLS: no session started. cng-merge not found")
+        finally:
+            orch.find_skill = real
+
+    def test_restarts_pass_the_gate_too(self):
+        orch.CFG.pop("allow_unattended_workers")
+        it = orch.defaults({"n": 5, "lane": "code", "parent": 1, "slug": "five", "title": "Five"}, None)
+        with self.assertRaisesRegex(RuntimeError, "UNATTENDED_NOT_ALLOWED"):
+            orch.worker_cmd(it, {"session": "s"}, first=False)
+        with self.assertRaisesRegex(RuntimeError, "UNATTENDED_NOT_ALLOWED"):
+            orch.role_cmd("reviewer", {"session": "s"}, False, "resume")
 
     def test_a_private_repository_starts_and_is_read_once(self):
         orch.CFG.pop("allow_public_repo")

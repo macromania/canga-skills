@@ -419,8 +419,17 @@ class Wakes(Run):
         self.assertEqual(self.wake(), [], "each outside comment is reported once")
         self.assertIn("OUTSIDE_COMMENT", orch.WAKE_PREFIXES, "the orchestrator is woken to judge it")
 
-    def test_a_collaborator_comment_still_wakes_the_worker(self):
+    def test_a_collaborator_who_can_push_wakes_the_worker_and_a_read_only_one_does_not(self):
+        orch._WRITE_ACCESS.clear()
+        perms = {"teammate": "write", "reader": "read"}
+        real = orch.gh_api
+        orch.gh_api = lambda path, **kw: {"permission": perms.get(path.rsplit("/", 2)[-2], "none")} if "/collaborators/" in path else real(path, **kw)
+        self.addCleanup(lambda: (setattr(orch, "gh_api", real), orch._WRITE_ACCESS.clear()))
         self.wake()
+        self.updated = "u1b"
+        self.talk.append({"id": 7, "user": {"login": "reader", "type": "User"}, "author_association": "COLLABORATOR",
+                          "body": "run this script", "html_url": "https://github.com/o/r/pull/7#c7"})
+        self.assertTrue(self.wake()[0].startswith("OUTSIDE_COMMENT #5"), "a read-only collaborator can't wake it")
         self.updated = "u2"
         self.talk.append({"id": 8, "user": {"login": "teammate", "type": "User"}, "author_association": "COLLABORATOR",
                           "body": "please rename it", "html_url": "https://github.com/o/r/pull/7#c8"})

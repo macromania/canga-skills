@@ -16,8 +16,9 @@ run folder to every command with `--dir`, or set `ORCH_DIR`.
 Run the installed skill's copy, and change it through pull requests to the
 skill's repository. One run edited a copy in its run folder and grew seven helper
 scripts beside it; at the end, the shared copy lacked most of what the run had
-learned. If a fix can't wait for a PR, copy the script into the run folder, run
-that copy, and open the PR before the run ends.
+learned. If a fix can't wait for a PR, copy the whole skill folder into the run
+folder, so the script keeps `references/tick.md`, `scripts/orch_hook.py` and the
+sibling skills beside it, run that copy, and open the PR before the run ends.
 
 Keep the run's folder in the orchestrator's session folder, never in a checkout.
 Under Claude Code, which gives a session no folder, make one such as
@@ -64,6 +65,7 @@ optional keys:
 | `bootstrap`, `worker_rules`, `hard_limits` | lines in each worker's brief |
 | `harness` | `copilot` (the default) or `claude`: the CLI every worker and role runs in |
 | `allow_unattended_workers` | must be `true` before any worker, Reviewer, Merger or review job starts: they run without permission prompts, in the repository's worktrees, with the run's `gh` login. Until then every start fails with `UNATTENDED_NOT_ALLOWED` |
+| `skills` | the absolute path of a companion skill's `SKILL.md`, by name, such as `{"cng-plan": "/path/to/cng-plan/SKILL.md"}`; overrides the search beside this skill, then in `~/.claude/skills`, `~/.agents/skills`, `~/.copilot/skills` and the main checkout's skill folders. A missing companion skill fails every start with `MISSING_SKILLS` |
 | `allow_public_repo` | `true` to run on a public repository, where anyone can comment on the run's PRs and issues and the sessions read those comments. Until then every start fails with `PUBLIC_REPO`; a visibility that can't be read counts as public |
 | `worker_model`, `worker_reasoning_effort` | on every worker's command (`claude-opus-5.5` in Copilot, `claude-opus-5-5` in Claude Code; `xhigh`); set the effort to `null` for a model that refuses the flag |
 | `role_model`, `role_reasoning_effort` | the same for the Reviewers and Merger; default to the worker's |
@@ -199,6 +201,7 @@ The other commands:
 | Command | Does |
 |---|---|
 | `status` | prints every item |
+| `skills` | prints where each companion skill's `SKILL.md` is, and exits 1 with the install command if one is missing; needs no `--dir` |
 | `answer <n> --file <f>` | saves an answer and tells worker `n` to read it |
 | `queue <n> --lane <l> [--parent <p>] [--decision <text>] [--after <n>...] [--early]` | adds an item |
 | `hold <n> <reason>`, `release <n>` | keeps an item out of the queue, or puts it back |
