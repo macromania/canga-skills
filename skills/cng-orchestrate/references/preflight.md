@@ -1,0 +1,137 @@
+# Check what's possible first
+
+The checks to run, in order, before the first worker starts.
+
+Paths are relative to the `cng-orchestrate` skill folder.
+
+## Check what's possible first
+
+Do these before starting a worker. Report each result and say which checkout you
+read it from.
+
+1. **Find the Reviewer and Merger, and start any that's missing.** With `events: true`, `reviewers.mode`
+   `jobs` (the default) and `merge.enabled`, skip this step: the tick starts review jobs itself and merges
+   itself. Check only that `orch.py roles list` shows no long-lived Reviewer or Merger session; stop one
+   with `roles retire <role> --stop`. With `events: true` and `reviewers.mode: jobs`, never start a
+   long-lived Reviewer: one stops the loop from dealing review jobs. With `reviewers.mode: session`, the
+   long-lived Reviewers still review, so check them as below. Without `merge.enabled`, the Merger still
+   merges, so check it as below.
+   Without `events`, list
+   workspaces with `cmux --id-format both workspace list` and look for
+   "Reviewer" and "Merger". For each one, read its session log (see
+   `references/harnesses.md`) and check three things: its process is running, its
+   schedule was created and not cancelled, and the schedule or the session's
+   first prompts name this epic. Confirm each parent sits under that
+   epic (`gh api repos/:owner/:repo/issues/<parent>/parent`).
+
+   Record a session that already runs with
+   `orch.py roles adopt <role> --workspace <uuid> --session <id> --prompt-file <f>`,
+   so the tick can watch it. `adopt` refuses a session whose process doesn't carry
+   `--session-id <id>` (or, under Claude Code, `--resume <id>`) on its command
+   line, because the health check couldn't see it running; restart that one with its session id first. Start a missing one with
+   `orch.py roles start reviewer --prompt-file <f>` (or `merger`). That opens a
+   workspace on the main checkout and launches the harness with the configured
+   model flags. Without them, Copilot's managed organization settings pick the
+   model, and on one run the Reviewers ran on a different model from
+   the workers.
+   Neither role edits code.
+
+   Use these start prompts. Put the epic in the scheduled prompt itself, because
+   a long-running session can compact away scope given only in an earlier turn.
+
+   ```text
+   Reviewer: Create a recurring schedule (manage_schedule, interval 5m) with
+   this prompt, then run it once now: "Read <cng-review-pr SKILL.md> and follow
+   it as your whole workflow, with Epic: #<epic>. Scope: only open
+   PRs that implement a story or sub-issue under epic #<epic>; walk its native
+   sub-issue tree on each run, because the tree changes. Skip every other PR and
+   name it as skipped. Skip a PR that <owner> has already reviewed at its
+   current head commit, or at a commit with the same `git patch-id --verbatim`.
+   Once the orchestrator assigns PRs to you by message, review only those.
+   Request no Copilot (AI) review. Delete each source snapshot you made once its
+   review is posted. If no PR qualifies, say so briefly and stop."
+
+   Merger: Create a recurring schedule (manage_schedule, interval 5m) with this
+   prompt, then run it once now: "Read <cng-merge SKILL.md> and follow it as
+   your whole workflow for each open PR that closes an issue under epic
+   #<epic>; walk its native sub-issue tree on each run. Take the oldest PR that
+   is ready first, and never leave the CI slot idle while another is ready.
+   Skip every other PR, and every PR labeled `orchestrator-merge`, and name it
+   as skipped. Delete each source snapshot you made once its PR merges."
+   ```
+
+   `<cng-review-pr SKILL.md>` and `<cng-merge SKILL.md>` are the absolute paths
+   that `orch.py skills` prints. Under Claude Code, write `CronCreate` (cron `*/5 * * * *`, recurring) where
+   these prompts say `manage_schedule, interval 5m`. Add to the Reviewer's
+   prompt "Make each source snapshot in <snapshot root>/review-pr-<n>/", and to
+   the Merger's "Make each source snapshot in <snapshot root>/pr-<n>/", so
+   `snapclean` finds them.
+
+   Check each one within a minute: its events log should show the schedule
+   created and a first run reading the epic's tree.
+2. **Read the branch rules.** `gh api repos/:owner/:repo/rules/branches/main`.
+   If the rules require an approval, the Merger can't merge a worker's PR
+   unattended; record that as a default and put the approvals on the human
+   checklist. Note whether the branch must be up to date (strict status checks):
+   then every merge leaves the other PRs behind `main`.
+3. **List the work.** `gh api repos/:owner/:repo/issues/<parent>/sub_issues --paginate`
+   for each parent. Note open PRs that belong to the parents' stories but close no
+   sub-issue; they're work too.
+4. **Find work already underway**, following the repository's own guidance on
+   concurrent work if it has any.
+   Search open and merged PRs, `git log --all --grep`, `git worktree list`, and
+   pushed branches with no PR. On the first run, two issues had pushed branches
+   and no PR, one PR's worktree held seven commits nobody pushed, and a merged PR
+   had already fixed half of a third issue. Resume that work in the worker's
+   brief; don't start over.
+5. **Sort the issues** into three groups:
+   - **Code:** a worker can do it alone.
+   - **CI:** it edits `.github/workflows/`, the `Makefile`, or CI scripts. These
+     share files, so run them one at a time.
+   - **Needs a person:** only the parts a person must do. Put each on the human
+     checklist; the rest of the issue is still code or CI work.
+6. **Set up the owner's records.** Create the decision index issue under the
+   epic and put its number in `decisions.index` in the config, or set
+   `decisions.file` to a markdown log in the run folder (`<run folder>/decisions.md`)
+   when the user wants decisions kept off GitHub. Record every
+   default you take now with `orch.py decide --ticket <n>`, naming the item it
+   affects or the epic for a decision about the whole run, and every decision the
+   user gave in the request with `--decided-by "the user"`. The human checklist opens with
+   the first `orch.py human` call. Write each decision into the brief of the
+   worker it affects.
+7. **Check the machine.** Read memory with `sysctl -n hw.memsize` and what's
+   listening with `lsof` (the repository's docs should list its ports). List the fixed ports the
+   workers will contend for, and plan a lock for each, or a port block per
+   worker (`port_blocks`). Plan heavy-run lock files (`heavy_slots`) so only that
+   many builds and browser suites run at once.
+8. **Check the disk.** Each worktree takes 1–3 GB once its dependencies are
+   installed, and Docker build cache grows with every image check. On one
+   run, 78 worktrees (111 GB) and 29 GB of build cache filled a 926 GB
+   disk mid-run, and Docker BuildKit failed with input/output errors. Read
+   `df -h /System/Volumes/Data` and `du -sh <worktree_root>`. Remove worktrees
+   under `worktree_root` that no live session uses (`lsof -d cwd`). First save
+   each one's tracked changes with `git diff HEAD --binary` to a patch outside
+   the repository, and its untracked files in one archive with
+   `git -C <worktree> ls-files --others --exclude-standard -z > <list>` and
+   `tar -C <worktree> --null -T <list> -czf <archive>`. Don't pipe the list
+   through `xargs`: it can run `tar` several times, each run overwriting the
+   archive, and the result opens cleanly with files missing.
+   If its HEAD is detached and holds commits on no remote branch
+   (`git rev-list HEAD --not --remotes`), create a branch at HEAD first
+   (`git branch backup/<worktree> HEAD`); a commit no branch reaches is lost
+   to garbage collection. Check that the patch matches the worktree's changes
+   (`git -C <worktree> apply --check --reverse <patch>`; a forward check fails
+   there because the changes are already applied) and that the archive lists exactly the files in `<list>`
+   (`tar -tzf <archive> | sort` against `tr '\0' '\n' < <list> | sort`). Then
+   run `git worktree remove`, adding `--force` only after those checks; branches
+   and their commits stay. Start with at least 50 GB free. Reviewer and Merger
+   source snapshots grow too: 70 GB on that run. `orch.py snapclean` lists
+   them, and `snapclean --apply` deletes those of merged or closed PRs.
+
+9. **Find the companion skills.** Run `orch.py skills`. It prints the absolute
+   path of each companion skill's `SKILL.md` (`cng-plan`, `cng-implement`,
+   `cng-review-pr`, `cng-merge`) and stops with the install command if one is
+   missing. Workers run in worktrees of the target repository, so install them
+   globally (`npx skills add ... -g`).
+
+Then report what you found and the defaults you took, and start the workers.

@@ -1,0 +1,154 @@
+{
+  "repo": "owner/repo",
+  "main_checkout": "/Users/you/work/repo",
+  "worktree_root": "/Users/you/work/repo.worktrees",
+  "branch_prefix": "agent",
+  "gh_user": "your-github-login",
+  "harness": "copilot",
+  "events": true,
+  "parents": [
+    12,
+    15
+  ],
+  "epic": 3,
+  "epic_via": [],
+  "max_active": 3,
+  "lane_caps": {
+    "ci": 1
+  },
+  "stale_minutes": 45,
+  "phase_minutes": {
+    "planning": 60,
+    "implementing": 240,
+    "pr-open": 90,
+    "review-loop": 240
+  },
+  "copy_files": [
+    ".env"
+  ],
+  "port_lock": "/tmp/repo-dev-ports.lock",
+  "port_lock_covers": "That covers `make dev`, `make preview`, and the browser test suite, which share ports 41140-41142.",
+  "heavy_slots": [
+    "/tmp/repo-heavy-1.lock",
+    "/tmp/repo-heavy-2.lock",
+    "/tmp/repo-heavy-3.lock"
+  ],
+  "heavy_slot_rule": "start every heavy command with `lockf -k -t 3600 {file}`, for example `lockf -k -t 3600 {file} make ci > log 2>&1; echo REAL_EXIT=$?`, so at most three heavy runs happen at once on this machine. Use only your file, and never run two heavy commands at once yourself.",
+  "port_blocks": [
+    41160,
+    41170,
+    41180,
+    41190,
+    41200
+  ],
+  "port_block_rule": "run every dev server and browser check with `PORT_BASE={b}`, taking `/tmp/repo-ports-{b}.lock` instead of the default port lock. The default ports and lock belong to the user's own sessions.",
+  "bootstrap": "Install dependencies with the repository's documented command before any check. `.env` is already copied from the main checkout.",
+  "worker_rules": [
+    "**Test database:** never point the integration tests at the shared database.",
+    "**Migrations:** before adding a migration, check open PRs for another one (`gh pr list --state open --json number,files`) and chain from main's head."
+  ],
+  "hard_limits": [
+    "no production release or production change",
+    "no live write outside the staging access the user gave",
+    "no billing change",
+    "no weakened, skipped, or deleted check"
+  ],
+  "worker_model": "claude-opus-5.5",
+  "worker_reasoning_effort": "xhigh",
+  "worker_task_wait_seconds": 3600,
+  "decisions": {
+    "index": 100,
+    "title_prefix": "[epic-3] Decision: ",
+    "labels": [
+      "decision"
+    ],
+    "instruction": "Recorded without waiting for the user, who asked: \"don't wait for my decision on any task. choose a sane default and record the decision under a ticket. I'll review all the decisions at the end of the implementation\".",
+    "project": {
+      "owner": "owner",
+      "number": 1,
+      "id": "<project node id>",
+      "status_field": "<status field id>",
+      "status_option": "<Todo option id>"
+    }
+  },
+  "board": {
+    "owner": "owner",
+    "number": 2,
+    "id": "<project node id>",
+    "status_field": "<status field id>",
+    "options": {
+      "in_progress": "<In progress option id>",
+      "in_review": "<In review option id>",
+      "done": "<Done option id>"
+    }
+  },
+  "human_checklist": {
+    "title": "[epic-3] Human checklist: everything that needs a person",
+    "labels": [
+      "human"
+    ]
+  },
+  "reviewers": {
+    "mode": "jobs",
+    "thresholds": [
+      3,
+      6
+    ],
+    "job_minutes": 120,
+    "auto_start": true
+  },
+  "merge": {
+    "enabled": true,
+    "ci_slots": 1,
+    "ci_minutes": 90
+  },
+  "loop": {
+    "tick_minutes": 10,
+    "repeat_minutes": 120
+  },
+  "machine": {
+    "load_max": 30,
+    "min_free_pct": 10
+  },
+  "health": {
+    "worker_minutes": 20,
+    "role_minutes": 15,
+    "nudge_gap_minutes": 20
+  },
+  "goals": [
+    {
+      "name": "staging",
+      "url": "https://staging.example.com/",
+      "ok": [
+        200,
+        302,
+        303
+      ]
+    }
+  ],
+  "actions_budget": {
+    "org": "owner",
+    "near_dollars": 50
+  },
+  "credits": {
+    "budget": 50000,
+    "usd_per_credit": 0.01
+  },
+  "disk": {
+    "path": "/System/Volumes/Data",
+    "low_gb": 20
+  },
+  "items": [
+    {"n": 21, "kind": "pr", "parent": 12, "lane": "code", "title": "Finish the listing page", "branch": "agent/issue-21/finish-listing", "worktree": "/Users/you/work/repo.worktrees/agent-issue-21", "skip_plan": true, "extra": "An earlier session stopped on this PR. Push its unpushed commits first, then finish what its plan lists."},
+
+    {"n": 22, "lane": "ci", "parent": 12, "slug": "faster-test-runner"},
+
+    {"n": 23, "lane": "ci", "parent": 15, "slug": "measure-build-time", "after": [22], "extra": "#20 already fixed part 1. If a merged change fixed the rest, close the issue with the run URL and open no PR."},
+
+    {"n": 24, "lane": "ci", "parent": 15, "after": [23], "branch": "agent/issue-24/parts-guard", "worktree": "/Users/you/work/repo.worktrees/agent-issue-24", "extra": "This branch already holds pushed work with no PR. Continue from it."},
+
+    {"n": 25, "lane": "code", "parent": 15, "slug": "public-name-label", "decision": "Owner decision: a personal account's public label is the first name plus the surname's initial, for example `Ada L.`."},
+
+    {"n": 26, "lane": "code", "parent": 15, "slug": "share-image", "after": [25]}
+  ]
+}

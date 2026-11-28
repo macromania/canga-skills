@@ -1,0 +1,256 @@
+#!/usr/bin/env python3
+"""Hook for sessions that the cng-orchestrate skill's scripts/orch.py launched.
+
+Claude Code and Copilot CLI both run the hooks in a checkout's git-ignored `.claude/settings.local.json`,
+written under Claude Code's event names, and feed each one a JSON object on standard input. orch.py writes
+the entries there (`install_hooks`), never in the committed settings, and each one first checks `ORCH_HOOK`,
+which only orch.py's launch commands set, so a session nobody orchestrates runs a shell test and nothing else.
+
+    python3 orch_hook.py <event>     event: session-start, prompt, stop, notification, pre-bash, post-bash
+
+It reads `ORCH_RUN_DIR` (the run folder), `ORCH_TARGET` (an item number or a role slot) and `ORCH_BRIEF`
+(the brief the session works from), and appends one JSON line to `<run>/events/<target>.ndjson`: the time,
+the event, the session id, and a few fields named below. It records no prompt, no tool input, and no tool
+output, except the number of a PR that `gh pr create` printed. orch.py reads these lines to tell when a
+session went idle, started, or opened a PR, instead of reading its screen.
+
+`session-start` after a compaction or a resume prints Claude Code's `additionalContext`, so the session
+knows where its brief is without re-reading it. `pre-bash` refuses the few commands no orchestrated session
+may run. Any error lets the session carry on: a hook must never stop the work it observes.
+"""
+
+import json
+import os
+import re
+import shlex
+import sys
+import time
+
+EVENTS = ("session-start", "prompt", "stop", "notification", "pre-bash", "post-bash")
+# Item numbers and role slots only, so the target can't name a path outside the events folder.
+TARGET_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
+MAX_LINE = 2048
+PR_URL = re.compile(r"https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)")
+REBASE_HELP = "Rebase instead: `git fetch origin && git rebase origin/main`, then `git push --force-with-lease`."
+MERGE_MAIN = "Never merge main into a branch. " + REBASE_HELP
+NO_MERGE = "Only the Merger or the orchestrator merges a PR in this run. Leave it open and say in your status that it's ready."
+NO_UPDATE = "No process updates a PR branch from main; the branch's author rebases it. " + REBASE_HELP
+NO_COPILOT = "Request no Copilot (AI) review: the run's Reviewer sessions review every PR."
+# Words that run the command after them: `env FOO=1 git ...`, `command git ...`, `nice -n 5 git ...`, and the
+# shell's own keywords, so `if ...; then git merge main; fi` reads `git merge main`.
+WRAPPERS = {"env", "command", "exec", "time", "nohup", "nice", "timeout", "builtin", "noglob", "xargs", "sudo",
+            "if", "then", "elif", "else", "do", "while", "until", "!"}
+SHELLS = {"bash", "sh", "zsh", "dash"}
+ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+OPERATORS = ";&|(){}!\n"
+# git's options that come before the subcommand and take a value.
+GIT_VALUE_OPTIONS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--super-prefix", "--config-env"}
+MAIN_REF = re.compile(r"^(?:[\w.-]+/)?main$|^FETCH_HEAD$|^refs/(?:heads|remotes/[\w.-]+)/main$")
+GH_VALUE_OPTIONS = {"-R", "--repo", "--hostname"}
+MERGE_API = re.compile(r"pulls/\d+/merge\b|\b(?:mergePullRequest|enablePullRequestAutoMerge)\b")
+UPDATE_API = re.compile(r"pulls/\d+/update-branch\b|\bupdatePullRequestBranch\b")
+# Unreadable shell (an unclosed quote) is checked as plain text, across lines.
+RAW = (
+    (re.compile(r"\bgh\b[\s\S]*?\bpr\s+merge\b|\bgh\b[\s\S]*?(?:pulls/\d+/merge\b|mergePullRequest|enablePullRequestAutoMerge)"), NO_MERGE),
+    (re.compile(r"\bgh\b[\s\S]*?(?:\bpr\s+update-branch\b|pulls/\d+/update-branch\b|updatePullRequestBranch)"), NO_UPDATE),
+    (re.compile(r"\bgit\b[\s\S]*?\bmerge\s+(?:\S+\s+)*(?:[\w.-]+/)?main\b"), MERGE_MAIN),
+)
+
+
+def stamp():
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def words_of(command):
+    """The command's simple commands as lists of words, split at `;`, `&&`, `|`, newlines and the like, or None
+    when the shell syntax can't be read (an unclosed quote). A backslash before a newline joins the lines."""
+    lexer = shlex.shlex(re.sub(r"\\\r?\n", " ", command), posix=True, punctuation_chars=OPERATORS)
+    lexer.whitespace = " \t\r"
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    try:
+        tokens = list(lexer)
+    except ValueError:
+        return None
+    parts, cur = [], []
+    for t in tokens:
+        if set(t) <= set(OPERATORS):
+            if cur:
+                parts.append(cur)
+            cur = []
+        else:
+            cur.append(t)
+    if cur:
+        parts.append(cur)
+    return parts
+
+
+def program(words):
+    """The program a simple command runs, and its arguments: past `NAME=value` words, wrappers such as `env`
+    and `nice -n 5`, shell keywords, and a path before the name."""
+    i = 0
+    while i < len(words):
+        w = words[i]
+        if ASSIGNMENT.match(w):
+            i += 1
+        elif os.path.basename(w) in WRAPPERS:
+            i += 1
+            # A wrapper's own options and values: `env -i`, `nice -n 5`, `timeout 30`.
+            while i < len(words) and (words[i].startswith("-") or words[i].replace(".", "").isdigit() or ASSIGNMENT.match(words[i])):
+                i += 2 if words[i] in ("-n", "-u", "-s", "-k") else 1
+        else:
+            return os.path.basename(w), words[i + 1:]
+    return None, []
+
+
+def git_refusal(args):
+    i = 0
+    while i < len(args) and args[i].startswith("-"):
+        i += 2 if args[i] in GIT_VALUE_OPTIONS else 1
+    if i >= len(args):
+        return None
+    sub, rest = args[i], args[i + 1:]
+    refs = [a for a in rest if not a.startswith("-")]
+    # `--ff-only` can't make a merge commit; `--abort` and `--continue` name no ref.
+    if "--ff-only" in rest:
+        return None
+    if sub == "merge" and any(MAIN_REF.search(r) for r in refs):
+        return MERGE_MAIN
+    if sub == "pull":
+        if any(a in ("--no-rebase", "--rebase=false") for a in rest):
+            return "Never merge main into a branch through `git pull`. " + REBASE_HELP
+        rebasing = any(a == "-r" or a.startswith("--rebase") for a in rest)
+        if not rebasing and any(MAIN_REF.search(r) for r in refs):
+            return "`git pull` of main merges it into the branch. " + REBASE_HELP
+    return None
+
+
+def gh_refusal(args, merger):
+    i = 0
+    while i < len(args) and args[i].startswith("-"):
+        i += 2 if args[i] in GH_VALUE_OPTIONS else 1
+    rest = args[i:]
+    text = " ".join(rest)
+    if rest[:2] == ["pr", "merge"] and not merger:
+        return NO_MERGE
+    if rest[:2] == ["pr", "update-branch"]:
+        return NO_UPDATE
+    if rest[:2] == ["pr", "edit"] and re.search(r"--add-reviewer[=\s]+\S*copilot", text, re.I):
+        return NO_COPILOT
+    if rest[:1] == ["api"]:
+        if MERGE_API.search(text) and not merger:
+            return NO_MERGE
+        if UPDATE_API.search(text):
+            return NO_UPDATE
+        if re.search(r"requested_reviewers", text) and re.search(r"copilot", text, re.I):
+            return NO_COPILOT
+    return None
+
+
+def refusal(command, target, depth=0):
+    """The reason to refuse a shell command, or None to let it run."""
+    command = command or ""
+    merger = target == "merger"
+    parts = words_of(command)
+    if parts is None:
+        for pattern, reason in RAW:
+            if pattern.search(command) and not (merger and reason == NO_MERGE):
+                return reason
+        return None
+    for words in parts:
+        name, args = program(words)
+        reason = None
+        if name == "git":
+            reason = git_refusal(args)
+        elif name == "gh":
+            reason = gh_refusal(args, merger)
+        elif depth < 3 and name in SHELLS and "-c" in args[:-1]:
+            reason = refusal(args[args.index("-c") + 1], target, depth + 1)
+        elif depth < 3 and name == "eval":
+            reason = refusal(" ".join(args), target, depth + 1)
+        if reason:
+            return reason
+    return None
+
+
+def response_text(data):
+    """The tool's own output in a PostToolUse payload, without its input: a PR address quoted in a command's
+    `--body` must not count as the PR it opened."""
+    resp = data.get("tool_response", data.get("toolResult", data.get("tool_result")))
+    if isinstance(resp, dict):
+        return "\n".join(str(resp.get(k) or "") for k in ("stdout", "output", "result", "textResultForLlm", "content"))
+    return str(resp or "")
+
+
+def append(run_dir, target, record):
+    folder = os.path.join(run_dir, "events")
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    line = json.dumps(record, separators=(",", ":"))
+    if len(line) > MAX_LINE:
+        record = {k: record[k] for k in ("ts", "event", "session") if k in record}
+        line = json.dumps(record, separators=(",", ":"))
+    # O_APPEND puts each short write at the end in one step, so lines from parallel hooks don't interleave.
+    fd = os.open(os.path.join(folder, f"{target}.ndjson"), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+    try:
+        os.write(fd, (line + "\n").encode())
+    finally:
+        os.close(fd)
+
+
+def main(argv, stdin, env, out):
+    event = argv[1] if len(argv) > 1 else ""
+    run_dir, target = env.get("ORCH_RUN_DIR", ""), env.get("ORCH_TARGET", "")
+    if event not in EVENTS or not run_dir or not os.path.isdir(run_dir) or not TARGET_RE.match(target):
+        return 0
+    raw = stdin.read()
+    try:
+        data = json.loads(raw or "{}")
+    except ValueError:
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    record = {"ts": stamp(), "event": event, "session": str(data.get("session_id") or data.get("sessionId") or "")[:64]}
+    tool_input = data.get("tool_input") or data.get("toolArgs") or {}
+    command = tool_input.get("command", "") if isinstance(tool_input, dict) else ""
+
+    if event == "pre-bash":
+        reason = refusal(command, target)
+        if reason:
+            out.write(json.dumps({"hookSpecificOutput": {
+                "hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}}))
+            record["denied"] = reason[:120]
+            append(run_dir, target, record)
+        # Every allowed command would otherwise write a line; only refusals are worth keeping.
+        return 0
+    if event == "session-start":
+        source = str(data.get("source") or "")[:20]
+        record["source"] = source
+        brief = env.get("ORCH_BRIEF", "")
+        if source in ("compact", "resume", "clear") and brief:
+            status = os.path.join(run_dir, "status", f"{target}.json")
+            context = (
+                f"You are an orchestrated session for {'#' + target if target.isdigit() else target}. "
+                f"Your brief is {brief}" + (f"; your status file is {status}" if target.isdigit() else "")
+                + ". Re-read the brief only if you no longer know your next step."
+            )
+            out.write(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": context}}))
+    elif event == "notification":
+        record["type"] = str(data.get("notification_type") or data.get("type") or "")[:40]
+        record["message"] = str(data.get("message") or "")[:200]
+    elif event == "post-bash":
+        if not re.search(r"\bgh\s+pr\s+create\b", command):
+            return 0
+        # `gh pr create` prints the new PR's address as its last line.
+        found = PR_URL.findall(response_text(data))
+        if not found:
+            return 0
+        record["pr_repo"], record["pr"] = found[-1][0], int(found[-1][1])
+    append(run_dir, target, record)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv, sys.stdin, os.environ, sys.stdout))
+    except Exception:  # noqa: BLE001 - a hook must never stop the session it observes
+        sys.exit(0)

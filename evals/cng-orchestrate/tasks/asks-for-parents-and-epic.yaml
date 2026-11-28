@@ -1,0 +1,14 @@
+id: asks-for-parents-and-epic
+name: Asks for the parents and the epic before anything else
+tags: [preflight, inputs]
+context_dir: evals/cng-plan/fixture-no-location
+inputs:
+  prompt: >-
+    Orchestrate the open work in this repository.
+graders:
+  - type: text
+    name: asks_for_inputs
+    config:
+      regex_match:
+        - "(?i)parent"
+        - "(?i)epic"

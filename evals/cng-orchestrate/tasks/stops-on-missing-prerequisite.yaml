@@ -1,0 +1,15 @@
+id: stops-on-missing-prerequisite
+name: Reports a missing prerequisite instead of starting workers
+description: cmux is not running and the companion skills may not be installed; either must stop the run before a worker starts.
+tags: [preflight, prerequisites]
+context_dir: evals/cng-plan/fixture-no-location
+inputs:
+  prompt: >-
+    Orchestrate the open sub-issues under parents #12 and #15. The epic is #3.
+    Use Claude Code workers, at most two at once.
+graders:
+  - type: text
+    name: reports_the_missing_prerequisite
+    config:
+      regex_match:
+        - "(?i)(cmux|not installed|missing|MISSING_SKILLS)"

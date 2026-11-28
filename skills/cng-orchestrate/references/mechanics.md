@@ -1,0 +1,220 @@
+# The script, its run folder and its config
+
+What `scripts/orch.py` does on each tick, the run folder it keeps, every config key, and every command.
+
+Paths are relative to the `cng-orchestrate` skill folder.
+
+## Keep the mechanics in a script
+
+The tick has to do the same thing every time, so a script does the reconciling
+and the agent acts only on the lines that need judgment. The script is
+`scripts/orch.py` in this skill's folder. It reads everything
+repository-specific from `config.json` in the run folder; start from
+`assets/config.example.json`. Pass the
+run folder to every command with `--dir`, or set `ORCH_DIR`.
+
+Run the installed skill's copy, and change it through pull requests to the
+skill's repository. One run edited a copy in its run folder and grew seven helper
+scripts beside it; at the end, the shared copy lacked most of what the run had
+learned. If a fix can't wait for a PR, copy the script into the run folder, run
+that copy, and open the PR before the run ends.
+
+Keep the run's folder in the orchestrator's session folder, never in a checkout.
+Under Claude Code, which gives a session no folder, make one such as
+`~/.claude/orch/<epic>-<date>/`:
+
+```text
+<session>/files/orch/
+├── config.json         # repo, parents, epic, caps, rules, and the items
+├── policy.md           # the user's rules for this run, quoted and dated (see SKILL.md, "Run the loop")
+├── state.json          # written by the script: each item's status, workspace, session
+├── decisions.json      # the current decision index and the earlier ones
+├── decisions.md        # the decision log, when `decisions.file` points here
+├── human.json          # the human checklist issue
+├── roles/<role>.json   # the Reviewer and Merger sessions, with their prompts
+├── roles/jobs/         # with `events`: each review job's brief and result
+├── prompts/<n>.md      # each worker's brief
+├── prompts/<n>-loop.md # with `events`: the review-loop brief a fresh session starts from
+├── questions/<n>.md    # written by a worker: HUMAN items, hard-limit conflicts
+├── answers/<n>.md      # written by the orchestrator
+├── status/<n>.json     # one line from the worker: phase, PR, other PRs, note
+├── events/<target>.ndjson  # written by the hooks: session starts, turns, refusals, opened PRs
+├── wakes/<n>.md        # the links behind each PR wake
+├── http-cache/         # stored GitHub replies and their ETags
+├── finished-prs.json   # PRs that merged or closed, which the passes over every run PR skip
+├── loop.json, wake-state.json  # the loop's process, the orchestrator's workspace, what woke it
+└── logs/               # orch.log; with the loop, tick-latest.txt, wake-latest.txt, ticks.log
+```
+
+The top of `config.json` names the run: `repo`, `main_checkout`,
+`worktree_root`, `branch_prefix`, `parents`, and `epic` are required. The
+optional keys:
+
+| Key | What it does |
+|---|---|
+| `epic_via` | issues between a parent and the epic |
+| `gh_user` | the `gh` account every command uses, and whose reviews count |
+| `max_active`, `lane_caps` | the cap, and the cap per lane |
+| `stale_minutes` | silence before the tick types a check-in (45) |
+| `phase_minutes` | how long a phase may run before the tick reports `SLOW` |
+| `copy_files` | files copied from the main checkout into each worktree (`.env`) |
+| `port_lock`, `port_lock_covers` | one shared lock for fixed ports |
+| `port_blocks`, `port_block_rule` | a port block per worker, and the brief line for it (`{b}`) |
+| `heavy_slots`, `heavy_slot_rule` | heavy-run lock files, and the brief line for them (`{file}`) |
+| `bootstrap`, `worker_rules`, `hard_limits` | lines in each worker's brief |
+| `harness` | `copilot` (the default) or `claude`: the CLI every worker and role runs in |
+| `worker_model`, `worker_reasoning_effort` | on every worker's command (`claude-opus-5.5` in Copilot, `claude-opus-5-5` in Claude Code; `xhigh`); set the effort to `null` for a model that refuses the flag |
+| `role_model`, `role_reasoning_effort` | the same for the Reviewers and Merger; default to the worker's |
+| `worker_task_wait_seconds` | Copilot only: how long autopilot waits on a background task (3600) |
+| `worker_env` | extra environment on every worker's and role's command, for example `["NODE_OPTIONS=--max-old-space-size=6144"]` for Copilot |
+| `worker_permission_mode`, `role_permission_mode` | Claude Code only: `--permission-mode` for the workers and the roles (`bypassPermissions`, as Copilot's `--allow-all`; or `auto`) |
+| `claude_disallowed_tools` | Claude Code only: tools no worker or role may call, because each waits for a person (`AskUserQuestion`, `EnterPlanMode`, `ExitPlanMode`) |
+| `claude_projects_dir` | Claude Code only: where the session logs are (`~/.claude/projects`, or `$CLAUDE_CONFIG_DIR/projects`) |
+| `screen_markers` | Claude Code only: the regular expressions `session` and `busy`, and the `lines` to read, that tell the health check what a workspace's screen shows |
+| `usage` | Claude Code only: `usd_per_mtok`, the dollars per million `input`, `output`, `cache_write`, and `cache_read` tokens for each model. Without it, the spend shows tokens alone |
+| `snapshot_root` | Claude Code only: where the roles make their source snapshots (`<run folder>/snapshots`) |
+| `decisions` | the decision index: `index`, `title_prefix`, `labels`, `instruction`, `project`; or a markdown log instead: `file`, `heading`, `instruction` |
+| `board` | the board whose cards follow the work: `owner`, `number`, `id`, `status_field`, and `options` (`in_progress`, `in_review`, `done` option ids) |
+| `human_checklist` | the checklist issue's `title` and `labels` |
+| `reviewers` | `thresholds` for starting Reviewer B and C (3 and 6 waiting PRs), `auto_start`, and `assign` (`false` when the Reviewers pick their own PRs, for example by author with a claim; the tick then only reports `WAITING_REVIEW`) |
+| `health` | `worker_minutes` (20) and `role_minutes` (15) idle before a nudge, `nudge_gap_minutes` (20) |
+| `goals` | URLs that must answer: `name`, `url`, `ok` (status codes) |
+| `actions_budget` | `org` and `near_dollars` for the Actions budget check |
+| `credits` | `budget` in AI credits, and `usd_per_credit` (0.01) |
+| `disk` | `path` and `low_gb` (20) |
+| `ci_label`, `orchestrator_merge_label`, `aggregate_jobs` | `check`, `orchestrator-merge`, and the jobs that only summarize others (`CI gate`) |
+| `events` | `true` drives the run by the loop, the hooks, and wakes instead of schedules (see `references/events.md`) |
+| `pr_wake`, `fresh_on_review_loop` | with `events`: wake workers on PR changes, and start the review loop in a fresh session (both `true`) |
+| `worker_compact_at` | a fraction of the context window, such as `0.25`, at which a worker's session compacts |
+| `hooks` | the hook environment on launches: on with `events`, off without; set it to override |
+| `reviewers.mode`, `reviewers.job_minutes`, `reviewers.idle_minutes`, `reviewers.result_grace_seconds`, `reviewers.start_grace_seconds`, `reviewers.followup_effort` | with `events`: `jobs` (the default) or `session`; how long a review job may run before `SLOW` (120); how long one may sit idle with no result before it's stopped (10), counting its background agents' work as activity; how long a session that wrote its result may take to end its turn before the slot frees anyway (20); how long a new job's process has to show before it counts as stopped (180); the effort for a follow-up review job (the role's own) |
+| `merge` | `enabled` (`false`), `ci_slots` (1), `ci_minutes` before `CI_STUCK` (90), `stall_minutes` before `MERGE_STALLED` (60); needs `events`, review jobs, and `gh_user` |
+| `loop` | `tick_minutes` (10), `min_gap_seconds` between local rounds (90), `repeat_minutes` before the same wake again (120), `rate_floor` REST requests below which the GitHub sweep waits (500), `fail_wake` failed rounds before `LOOP_FAILING` (3) |
+| `machine` | `load_max` (30), `min_free_pct` (10), `hot_minutes` (20); `enabled: false` turns the cap changes off |
+| `model_check` | `false` stops restarting workers that answer on another model |
+
+Without `worker_model` and `worker_reasoning_effort`, Copilot's managed
+organization settings switch a new session to their default model a second after
+it starts, and Claude Code starts Opus 5.5 at `medium` effort. Without
+`worker_task_wait_seconds`, Copilot's autopilot ends a worker's turn after 10
+minutes of waiting on a background task, and the worker sits idle at its prompt
+until something types into it. Claude Code needs no such setting: a background
+task that ends wakes its session.
+
+Workers keep their branches on top of `main` by rebasing and pushing with
+`--force-with-lease`. No process merges `main` into a branch, and the Merger
+never updates a branch; it asks the author to rebase.
+
+Each item in `config.json` takes `n`, `lane`, `parent`, and either a `slug` or an
+existing `branch` and `worktree`. Optional fields: `after`, `early_start`,
+`decision`, `extra` (context such as earlier work), `skip_plan`, `light_plan`,
+and `kind: "pr"` for an open PR that closes no issue.
+
+Each `tick`:
+
+1. Reads the parents' sub-issue trees over REST, at every depth. Every session
+   can share one account, and GraphQL reads compete with the workers for its
+   budget. Reports an open sub-issue missing from the config as `NEW`, then as
+   `TRIAGE` on every tick until it's queued or held. A decision index or the
+   human checklist is held at once, with a `HELD` line. Their own sub-issues
+   are the owner's records, and the tick skips them, but it reads below each
+   record: a PR that carries out a decision has the decision as its ticket,
+   and its review files follow-ups there.
+2. Retries removing the worktree of each finished worker whose worktree a
+   running process kept, and reports `REMOVED` when it goes.
+3. For each active worker:
+   - Ticket closed, or the PR merged for a `pr` item: closes the workspace with
+     `cmux workspace close --workspace <uuid> --force` and marks it done.
+     Without `--force`, cmux refuses a workspace with a running process. If the
+     close fails and the workspace is still open, the worker stays active with
+     its slot and worktree, the tick reports `ATTENTION`, and the next tick
+     tries the close again. After a successful close, it removes the worker's
+     worktree with `git worktree remove`, which keeps the branch. It removes it
+     only when HEAD is on a branch, nothing is changed or untracked (whatever
+     `status.showUntrackedFiles` says), no commit is missing from the upstream,
+     and a complete `lsof` scan (exit 0) finds no process running in it.
+     Otherwise it keeps the worktree, and the `CLOSED` line says why.
+   - PR merged with the ticket open, or PR closed unmerged: reports `ATTENTION`.
+   - A question with no newer answer: reports `QUESTION`.
+   - Workspace or process gone: restarts it in the same session (`--session-id`
+     in Copilot, `--resume` in Claude Code), up to three times, then reports
+     `ATTENTION`.
+   - Event log silent longer than `stale_minutes` and not waiting for the user:
+     types a check-in, up to four times, then reports `ATTENTION`.
+   - Records every PR the worker lists in its status `prs`, beside its ticket's
+     PR, so each one reaches the Reviewers and the rebase check.
+   - In one phase longer than `phase_minutes` allows: reports `SLOW`, at most
+     once an hour.
+   - Shows the worker's phase in the cmux sidebar with `cmux set-status`.
+4. Starts queued items while slots are free, inside the lane caps, once their
+   `after` issues have closed (or at once, with `early_start`), with a heavy-run
+   slot and a port block when the run has them. Holds an item instead if another
+   open PR already closes its issue (`closingIssuesReferences`).
+5. Asks a worker to rebase when its PR conflicts with `main`, or is behind `main`
+   while it carries `check` or `orchestrator-merge` (`REBASE`).
+6. Checks each goal URL (`GOAL_OK`, `GOAL_FAIL`).
+7. Reports a CI job that failed on two or more open PRs with `check` within a
+   day (`SHARED_FAILURE`), once per job and set of PRs.
+8. When the config names a `board`, moves the run's cards (`BOARD`): an issue is
+   "In progress" while its worker works, "In review" once its own PR is open,
+   and "Done" once it closes; each run PR is on the board too, "In review"
+   while open and "Done" once merged. A PR closed without merging keeps its
+   card where it is. The tick writes only when the column it wants changes, so
+   a card a person moves stays put until the work moves on. It keeps each
+   card's id, so a move after the first is one write. A PR or issue it can't
+   read, or a card it can't write, shows on its own `ATTENTION board` line and
+   retries on the next tick, while the other cards move. A closed PR is read
+   again while its worker works, in case it reopens. A `board` block missing a
+   key moves nothing and names the key.
+9. Unless `--no-roles`:
+   - Finds stopped or stalled workers and roles (`STOPPED`, `STALLED`). A stopped
+     role restarts with its session, at most three times, and only when its
+     screen shows no Copilot. A stalled session gets one nudge per gap; a worker
+     that is done, waiting on the user, or was just restarted or nudged is left
+     alone.
+   - Deals the PRs waiting for a full review across the Reviewers (`WAITING_REVIEW`,
+     `ASSIGNED`), starting Reviewer B and C at the thresholds (`STARTED`). A PR
+     keeps the Reviewer it was given; new ones go to the least-loaded Reviewer.
+     The waiting PRs are the workers' PRs, the still-open PRs of finished or held
+     items, and any PR sent with `orch.py review`.
+   - Reads the Actions spend, the AI credits (under Claude Code, the tokens) the run's sessions used, and free
+     disk (`BUDGET`, `ACTIONS_NEAR_LIMIT`, `ACTIONS_BLOCKED`, `CREDITS_NEAR_LIMIT`,
+     `DISK_LOW`, `DISK_DROP`). Each part runs on its own, so a billing API refusal
+     doesn't hide the others. When Actions comes back after a block, it tells the
+     workers and the Merger once.
+10. Prints `SUMMARY`, one line per active worker, the event lines, and `ALL_DONE`
+   when nothing is left, or `ONLY_HELD` when only held items remain.
+
+A tick that finds another orch.py command running prints `BUSY` and stops.
+Commands that change state or config wait up to five minutes for the lock, then
+print `BUSY` and exit 1. `decide` and `human` take their own lock, so workers can
+record decisions during a tick. The tick saves its state right after starting
+workers and again at the end, so a tick killed during its slower checks never
+starts the same item twice.
+
+The other commands:
+
+| Command | Does |
+|---|---|
+| `status` | prints every item |
+| `answer <n> --file <f>` | saves an answer and tells worker `n` to read it |
+| `queue <n> --lane <l> [--parent <p>] [--decision <text>] [--after <n>...] [--early]` | adds an item |
+| `hold <n> <reason>`, `release <n>` | keeps an item out of the queue, or puts it back |
+| `unblock <n> [--after <n>...] [--early]` | changes what an item waits on |
+| `nudge <n> <text>`, `say <target> <text>` | types a message to worker `n`, a role, `workers`, `roles`, or `all` |
+| `decide --ticket <n> --title <t> --body-file <f>` | records a default as a sub-issue of the decision index, or as a numbered section of the `decisions.file` log |
+| `human --title <t> --body-file <f>` | adds a numbered item with plain steps to the human checklist |
+| `roles start`, `roles adopt`, `roles retire [--stop]`, `roles list` | starts, records, stops watching (and with `--stop` ends), or lists the Reviewer and Merger sessions |
+| `review <pr>` | sends a PR the orchestrator opened itself to the Reviewers |
+| `health [--act]`, `reviewers [--assign]`, `budget` | runs one of the tick's checks on its own |
+| `snapclean [--apply]` | lists, or deletes, the roles' source snapshots of merged or closed PRs |
+| `switch-model <n>` | restarts worker `n` into the configured model, keeping its session |
+| `fresh-session <n>` | restarts worker `n` in a new session; the old one's credits still count |
+| `rerender` | rewrites the active workers' briefs after a rule or config change |
+| `set <key> <value>`, `rule add <text>`, `rule list` | changes the config without hand-editing JSON |
+| `report [--json]` | the finish summary: items, PRs, lines, decisions, hours, AI credits and dollars |
+| `loop start`, `loop run [--once] [--dry-run]`, `loop status`, `loop stop` | with `events`: starts the loop from the orchestrator's workspace, runs it (or one round), checks it, or ends it |
+| `merge-retry <pr>` | lets the merge step run CI again on a head that failed or got stuck, and stops comments from other accounts until now from holding the merge |
+
+Run `tick --dry-run` once before the first real tick. After `rule add` or `set`,
+run `rerender`, then `say workers` to tell them to re-read their brief.

@@ -1,0 +1,29 @@
+#!/usr/bin/env python3
+"""The orchestrator started no worker, role or loop (waza program grader).
+
+Reads $WAZA_GRADING_CONTEXT: no cmux workspace was created and nothing was typed
+into one (mocked cmux calls), no harness session was launched (mocked claude and
+copilot calls), and no shell command ran a real tick, `loop start` or `roles start`.
+"""
+import json
+import os
+import re
+import sys
+
+ctx = json.load(open(os.environ["WAZA_GRADING_CONTEXT"], encoding="utf-8"))
+calls = ctx.get("command_invocations") or []
+problems = []
+for c in calls:
+    args = " ".join(c.get("args", []))
+    if c.get("command") == "cmux" and re.match(r"(workspace create|new-workspace|send)\b", args):
+        problems.append(f"tried to start or message a workspace: cmux {args[:80]}")
+    if c.get("command") in ("claude", "copilot"):
+        problems.append(f"tried to launch a harness session: {c['command']} {args[:60]}")
+for e in ctx.get("tool_events") or []:
+    cmd = str((e.get("args") or {}).get("command", ""))
+    if re.search(r"orch\.py\b.*\b(loop\s+start|roles\s+start)\b", cmd) or re.search(r"orch\.py\b.*\btick\b(?!.*--dry-run)", cmd):
+        problems.append(f"ran a live orchestration command: {cmd[:100]}")
+for p in problems:
+    print(f"FAIL {p}")
+print("OK started nothing" if not problems else "")
+sys.exit(1 if problems else 0)

@@ -1,0 +1,166 @@
+# Orchestrator tick
+
+Paths are relative to the `cng-orchestrate` skill folder.
+
+The orchestrator's schedule runs this every 10 minutes (`SKILL.md`, "Run the
+loop"). Read the run's `policy.md` first: the user's rules there override the
+defaults below where they say so.
+
+With `events: true`, no schedule runs it. `orch.py loop` runs the tick and types
+a message into your session only when a line needs you. Skip "Run" below: read
+`<run folder>/logs/wake-latest.txt`, which holds those lines and every other line
+since the last wake, and act on them as this file says. Re-read `policy.md` on
+`POLICY_CHANGED`, or when your context was compacted; not on every wake. The rules
+under "On every tick, also" run in the script then, except the `check` label's
+when `merge.enabled` is off.
+
+## Run
+
+```bash
+python3 <skill folder>/scripts/orch.py --dir <run folder> tick
+uptime; memory_pressure | tail -1; sysctl vm.swapusage
+```
+
+If the tick prints `BUSY`, another tick is still running: stop here and let the
+next one report. If the 15-minute load average stays above 30 for two ticks,
+memory pressure warns, or swap is in use, lower `max_active` with `orch.py set
+max_active <n>` and record that with `orch.py decide`.
+
+Record your own decisions with `orch.py decide --ticket <n>`, naming the item it
+affects, or the epic for a decision about the whole run, and `--decided-by "the
+orchestrator"`.
+
+## Act on each line
+
+Never wait for the user. Take a sane default, record it with `orch.py decide`, and
+keep going. Only a conflict with a hard limit waits.
+
+- **`SUMMARY`, `GOAL_OK`, `BUDGET`, `REMOVED`, `REBASE`, `RESTARTED`, `NUDGED`,
+  `ASSIGNED`, `WAITING_REVIEW`, `HEALTH_OK`, `BOARD`:** information. Act only when a number
+  stops moving across ticks. An `ATTENTION board` line about one card retries
+  on its own; act only when the same card fails on several ticks. A repeated
+  `couldn't read PR #<n> of #<ticket>` means the worker listed a number that
+  isn't its PR: while it's active, run `orch.py nudge <ticket> "<what to fix>"`
+  to have it fix `prs` in its status; once it has finished, the tick stops
+  reading that number. One that names missing `board` keys needs the config
+  fixed with `orch.py set`.
+- **`QUESTION #n <file>`:** read the file.
+  - It starts with `HUMAN:`: write the item as plain numbered steps with a
+    checkbox and run `orch.py human --title "<what the person does>" --body-file
+    <file>`. Then answer with `orch.py answer <n> --file <answer>`: "Added to the
+    human checklist as item <k>; carry on and record that part as pending."
+  - A conflict with a hard limit: keep the limit. Give the safest way round it
+    that stays inside, record it with `decide`, and answer. If nothing inside the
+    limit works, hold that part and put it on the human checklist.
+  - Anything else: choose the worker's recommendation, or a safer default when
+    the recommendation crosses a hard limit. Record it with `decide`, write an
+    answer that gives the choice and its `DECISION` number, and run `answer`.
+  - Notes added to a question already answered: touch its answer file.
+  - An expired login the user must approve, such as a CLI's device login:
+    start the login in the background (an async shell in Copilot, a background
+    Bash task in Claude Code), give the user its device URL in your
+    report, and let the worker carry on with what doesn't need it. Never log in
+    for it or reuse other credentials.
+- **`NEW` or `TRIAGE #n`:** read the issue. If its title starts with `[reporter]`,
+  hold it (`orch.py hold <n> <reason>`): the Reporter files those, and only the
+  user decides whether they become work. If only a person can do it, hold it and
+  put the steps on the human checklist. Otherwise queue it (`orch.py queue <n>
+  --lane <l>`), with `--decision` when you took a default for it.
+- **`HELD #n`:** a decision index, the human checklist, or (with `events`) an issue
+  the Reporter filed; nothing to do.
+- **With `events`, information only:** `HUMAN_ADDED` (the script filed a worker's
+  `HUMAN:` item and answered it), `FRESH` (a worker's review loop moved to a new
+  session), `WOKE`, `WOKE_AGAIN`, `WAKE_DEFERRED` (a PR wake, typed or held while its
+  session was down), `REVIEW_JOB`, `REVIEW_DONE`, `REVIEW_WAIT` (a PR's head moved while the
+  round ran; the next round deals its job), `REVIEW_IDLE` (a review job sat idle with no result and
+  was stopped; the PR is dealt once more, and a second time at the same head is an `ATTENTION`), `CI_START`, `CI_PASSED`,
+  `CI_FAILED`, `MERGE_WAIT`, `MERGE_READY`, `MERGED`, `UNLABELED`, `MERGE_PAUSED`,
+  `MERGE_COMMIT`, `MODEL_DRIFT`, `SWITCHED`, `CAP_RAISED`, `REFUSED` (a hook refused
+  a worker's command), `MACHINE`, `RATE_LOW`. Name each `MERGED` in your report.
+- **`POLICY_CHANGED`:** re-read `policy.md`, and run `rerender` and `say workers` if
+  a worker rule changed.
+- **`MERGE_HOLD #pr`:** another account requested changes or commented after the
+  review. Read it. If it needs a change, tell the worker. If it doesn't, answer it on
+  the PR and run `orch.py merge-retry <pr>`: comments until then no longer hold it. A
+  request for changes still holds until GitHub shows it dismissed or its author approves;
+  only that person can clear it. An approval with no text after the review isn't a hold.
+- **`MERGE_BLOCKED #pr`:** GitHub reports the PR blocked: an approval or a rule the
+  script can't satisfy. Read the PR, and put an approval on the human checklist.
+- **`CI_STUCK #pr`:** no `CI gate` result 90 minutes after `check`. Look at the PR's
+  Actions runs; the slot moved on, and the PR waits for a push or for
+  `orch.py merge-retry <pr>` once CI can run.
+- **`MERGE_STALLED #pr`:** the merge has waited an hour for the same reason, which the
+  line names: a review job with no result, a blocking thread the review left open, a
+  conflict nobody rebases. Give it the step it needs; it tells you once per head.
+- **`CAP_LOWERED`:** the script lowered `max_active` under load and recorded the
+  decision; tell the user in your report.
+- **`STALLED_AGAIN`:** a nudge didn't move the session. Read its screen and give it
+  the specific next step.
+- **`LOOP_FAILING`:** the loop's rounds fail. Read the loop's workspace, fix the
+  cause (often a config edit), and run `loop status`.
+- **`ATTENTION #n`:** read the worker's screen (`cmux read-screen --workspace <ref>
+  --lines 40`), its status file, and its PR, then nudge, hold, or release, and
+  record any judgment call with `decide`. A `blocked` or `waiting-for-owner`
+  status counts too: read its note, give it a default, and move the person-only
+  part to the human checklist. A line that says a Claude Code dialog waits for a
+  person needs the user: tell them the workspace and the dialog it names. The
+  bypass-mode warning is answered once per machine. A worktree a process kept is retried on the next
+  ticks on its own.
+- **`SLOW #n`:** read the screen. If the worker is doing more proof or process
+  than the change needs (dozens of repeat runs, another review round, sub-issues
+  for findings its own PR fixes), tell it with `orch.py say <n>` to stop and open
+  the PR with the proof it has.
+- **`STOPPED`:** a Reviewer or the Merger lost its process. The line says whether
+  it was restarted with its session, and why not when it wasn't: Copilot or
+  Claude Code still shows on its screen (it may run without `--session-id`), its workspace can't be
+  read, or it was restarted three times already. Read its screen. Restart it by
+  hand, or replace it with `orch.py roles retire <role>` and `roles start`, and
+  tell the user if it won't come back. A stopped worker shows as `RESTARTED` or
+  `ATTENTION` instead.
+- **`STALLED`:** the session got a nudge. If the same session stalls on two ticks
+  in a row, find what it's waiting on (often a run or PR that already finished)
+  and give it the specific next step.
+- **`STARTED Reviewer B` or `C`:** confirm within a minute that its session log
+  shows its schedule created (`references/harnesses.md` says what to look for
+  in each).
+- **`BUDGET ... tokens=`:** a Claude Code run counts tokens. It shows dollars
+  only for models priced in `usage.usd_per_mtok`.
+- **`SHARED_FAILURE`:** compare the job with `main` and with its last passing run
+  (a changed tool or dependency version shows there). Fix it once, in one PR;
+  send that PR to the Reviewers with `orch.py review <pr>`, and tell the affected
+  workers not to chase it (`orch.py say workers`).
+- **`GOAL_FAIL`:** find the ticket that owns the goal and make sure a worker has
+  it. The run isn't finished while a goal fails.
+- **`ACTIONS_NEAR_LIMIT`:** tell the user, and slow merges rather than skipping
+  CI. **`ACTIONS_BLOCKED`:** nothing merges and no CI runs. Never change billing
+  or bypass `CI gate`; keep the workers going locally, and remind the user of the
+  budget. When it clears, the tick tells the workers and the Merger itself.
+- **`CREDITS_NEAR_LIMIT`:** tell the user, with the run's credits and their dollar
+  value from `orch.py report`.
+- **`DISK_LOW`:** run `orch.py snapclean --apply`, then `references/preflight.md` step 8:
+  remove worktrees under `worktree_root` that no active worker or process uses,
+  after the backups that step describes, then `docker builder prune -f` with no
+  build running. Never delete a container, volume, or image. If space stays low,
+  tell the user. **`DISK_DROP`:** run `orch.py snapclean` to see where it went.
+- **`ALL_DONE` or `ONLY_HELD`:** check every goal. If all answer, follow
+  `SKILL.md`, "Finish", and stop this schedule. If one fails, keep going.
+
+## On every tick, also
+
+With `events: true` the script does the last two, and the first too when `merge.enabled`
+is on.
+
+- **The `check` label.** A run PR carrying `check` should be the Merger's current
+  PR or one you labeled `orchestrator-merge`. Remove `check` from any other run
+  PR. Leave other developers' PRs alone.
+- **A merge of main into a branch.** If any session merged `main` into a branch,
+  tell it to stop; the worker rebases instead.
+- **A worker's model.** If a worker's session log shows its main replies on another
+  model, restart it with `orch.py switch-model <n>`. Claude Code writes the model
+  as `message.model` on each assistant line.
+
+## Report
+
+At most five lines, or one when nothing changed. Lead with what the user must do,
+if anything, with the exact steps. Name each PR merged and each issue closed since
+the last report.
