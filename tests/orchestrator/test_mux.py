@@ -549,9 +549,16 @@ class LiveTmux(unittest.TestCase):
 
     def setUp(self):
         self.sock = f"cng-test-{os.getpid()}-{self.id().rsplit('.', 1)[-1][:20]}"
-        self.addCleanup(subprocess.run, ["tmux", "-L", self.sock, "kill-server"], capture_output=True)
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
+        # The socket lives in a folder removed after the test (a socket path must stay under about 104
+        # bytes on macOS, so not in the long default temp folder).
+        sockets = tempfile.TemporaryDirectory(prefix="cngt", dir="/tmp" if os.path.isdir("/tmp") else None)
+        self.addCleanup(sockets.cleanup)
+        env = mock.patch.dict(os.environ, {"TMUX_TMPDIR": sockets.name})
+        env.start()
+        self.addCleanup(env.stop)
+        self.addCleanup(subprocess.run, ["tmux", "-L", self.sock, "kill-server"], capture_output=True)
         self.m = mux.Tmux(cfg={"tmux_socket": self.sock, "tmux_session": "cng-test"})
 
     def tmux(self, *args):
