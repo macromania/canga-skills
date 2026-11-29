@@ -213,10 +213,16 @@ def cmux(*args, check=True):
 
 
 def _mux_run(cmd, check=True, input=None):
-    """How a multiplexer adapter runs its CLI. cmux calls go through cmux(), the one place tests stub."""
-    if cmd[0] == "cmux" and input is None:
-        return cmux(*cmd[1:], check=check)
-    return run(cmd, check=check, input=input)
+    """How a multiplexer adapter runs its CLI. cmux calls go through cmux(), the one place tests stub. A failure
+    is a MuxError (still a RuntimeError), which the adapters' guarded calls and the probe catch."""
+    try:
+        if cmd[0] == "cmux" and input is None:
+            return cmux(*cmd[1:], check=check)
+        return run(cmd, check=check, input=input)
+    except muxlib.MuxError:
+        raise
+    except RuntimeError as e:
+        raise muxlib.MuxError(str(e)) from e
 
 
 MUX_KEYS = ("epic", "tmux_session", "tmux_socket", "herdr_session", "multiplexer_sha256")
@@ -231,6 +237,7 @@ def mx():
     if key not in _MUX:
         _MUX.clear()
         _MUX[key] = muxlib.load(spec, run=_mux_run, cfg=CFG, run_dir=DIR)
+    _MUX[key].cfg = CFG  # configure() replaces CFG each loop round; an adapter's own keys follow it
     return _MUX[key]
 
 
@@ -317,7 +324,8 @@ def cmd_mux(action, adapter=None, target=None, lines=40, have_dir=False):
             sys.exit(1)
         return
     if action == "check":
-        spec = adapter or (CFG.get("multiplexer") if have_dir else None) or muxlib.detect()[0]
+        # With a run folder, the multiplexer the run would use: the config's, or cmux as mx() defaults.
+        spec = adapter or ((CFG.get("multiplexer") or "cmux") if have_dir else muxlib.detect()[0])
         if not spec:
             sys.exit("MUX none: no supported multiplexer found; install tmux, herdr, or cmux on macOS")
         cfg = CFG if have_dir else {"tmux_session": f"cng-probe-{os.getpid()}"}
@@ -326,6 +334,14 @@ def cmd_mux(action, adapter=None, target=None, lines=40, have_dir=False):
         except muxlib.MuxError as e:
             sys.exit(str(e))
         ok, out = muxlib.probe(m, DIR if have_dir else pathlib.Path.cwd())
+        if have_dir and events_on():
+            me = m.self_id()
+            good = bool(me) and m.reachable(me)
+            ok = ok and good
+            out.append(f"{'OK' if good else 'FAILED'} events: " + (
+                f"the loop will wake {me}" if good else
+                f"`loop start` wakes the pane it runs in, so run the orchestrator inside {m.name}"
+                + (" on the run's tmux server (no tmux_socket)" if m.name == "tmux" else "")))
         print(f"PROBE {m.name}: {'passed' if ok else 'FAILED'}")
         print("\n".join(f"  {line}" for line in out))
         if ok and spec not in muxlib.ADAPTERS:
@@ -599,9 +615,27 @@ def send(ws_uuid, text):
     mx().target(ws_uuid)
     if DRY:
         return
+    if mx().name != "cmux":
+        # cmux refuses to type into a dialog by itself; tmux and herdr would, and an Enter there can accept a
+        # trust prompt or answer the bypass-mode warning for nobody.
+        dialog = dialog_on_screen(read_screen(ws_uuid, 30))
+        if dialog:
+            raise RuntimeError(f"a dialog waits for a person: {dialog}")
     # Pasted, not typed: typed text turns `\n` and `\r` into Enter, so a title or path could submit early or
     # run a second command. One line, and the only Enter is ours.
     mx().send_line(ws_uuid, text)
+
+
+def launch(ws_uuid, command, name):
+    """Start a harness by typing a short `sh <file>`, never the command itself. A shell that hasn't drawn its
+    prompt yet (a new workspace, or the moment a command ends) reads in line mode, where macOS keeps 1,024
+    bytes of a line and drops the rest; a Claude Code worker's restart command alone comes near that."""
+    path = DIR / "launch" / f"{re.sub(r'[^A-Za-z0-9_.-]', '-', str(name))}.sh"
+    if not DRY:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"#!/bin/sh\n{command}\n")
+        path.chmod(0o700)
+    send(ws_uuid, f"sh {shlex.quote(str(path))}")
 
 
 def send_message(ws_uuid, sid, text):
@@ -1149,7 +1183,7 @@ def open_workspace(it, rt, first):
     ref, ws_uuid = new_workspace(f"#{it['n']} {title}", f"Orchestrated worker for #{it['n']}", it["worktree"])
     rt["ws_ref"], rt["ws_uuid"] = ref, ws_uuid
     time.sleep(2)
-    send(rt["ws_uuid"], worker_cmd(it, rt, first))
+    launch(rt["ws_uuid"], worker_cmd(it, rt, first), it["n"])
 
 
 _REPO_PUBLIC = None
@@ -1394,6 +1428,14 @@ def check_worker(it, rt, wss, procs, out, attention):
     ws_alive = rt.get("ws_uuid") in wss
     proc_alive = rt.get("session", "?") in procs
     age = events_age_minutes(rt["session"])
+    if not ws_alive and proc_alive:
+        # The session still runs, so its workspace isn't really gone: the multiplexer's list failed, or
+        # `multiplexer` changed mid-run. A new workspace would resume the same session a second time.
+        why = (f"its workspace id {rt.get('ws_uuid')!r} isn't a {mx().name} id; was `multiplexer` changed mid-run?"
+               if rt.get("ws_uuid") and not mx().valid(rt["ws_uuid"])
+               else f"its workspace isn't in {mx().name}'s list, but its session still runs")
+        attention.append(f"ATTENTION #{n}: {why} Not reopened.")
+        return
     if not ws_alive or not proc_alive:
         if rt.get("restarts", 0) >= MAX_RESTARTS:
             attention.append(
@@ -1406,7 +1448,7 @@ def check_worker(it, rt, wss, procs, out, attention):
             if not DRY:
                 ensure_hooks(it["worktree"], attention, f"#{n}")
                 if ws_alive:
-                    send(rt["ws_uuid"], worker_cmd(it, rt, first=False))
+                    launch(rt["ws_uuid"], worker_cmd(it, rt, first=False), n)
                 else:
                     open_workspace(it, rt, first=False)
             rt["touched_at"] = time.time()
@@ -2338,7 +2380,7 @@ def restart_session(it, rt, fresh, first=False, force=False):
         rt["session"] = str(uuid.uuid4())
         rt["restarts"] = 0
     ensure_hooks(it["worktree"], who=f"#{it['n']}")
-    send(ws, worker_cmd(it, rt, first=first))
+    launch(ws, worker_cmd(it, rt, first=first), it["n"])
     rt["touched_at"] = time.time()
     return rt
 
@@ -2517,8 +2559,8 @@ def start_review_job(st, slot, p, head, rec):
     if new_ws:
         time.sleep(2)
     effort = (CFG.get("reviewers") or {}).get("followup_effort") if earlier else None
-    send(ws, role_cmd(slot, {"session": sid}, True, shlex.quote(f"Read {brief} and do what it says. It is your whole brief."),
-                      brief=str(brief), effort=effort))
+    launch(ws, role_cmd(slot, {"session": sid}, True, shlex.quote(f"Read {brief} and do what it says. It is your whole brief."),
+                      brief=str(brief), effort=effort), f"review-{p}")
     return f"REVIEW_JOB #{p}: {ROLE_LABELS[slot]} reviews head {head[:9]}{' (follow-up)' if earlier else ''} (session {sid})"
 
 
@@ -2623,8 +2665,9 @@ def review_jobs(st, out, attention, deep=True, deal=True):
                 continue
             if not DRY:
                 try:
-                    send(ws, role_cmd(slot, {"session": job["session"]}, False,
-                                      shlex.quote(f"You were restarted. Continue the job in {job['brief']}."), brief=job["brief"]))
+                    launch(ws, role_cmd(slot, {"session": job["session"]}, False,
+                                      shlex.quote(f"You were restarted. Continue the job in {job['brief']}."), brief=job["brief"]),
+                           f"review-{pr_n}")
                     job["resumes"] = 1
                     job["restarted_at"] = stamp()
                     save_json(role_file(slot), rec)
@@ -3250,8 +3293,9 @@ def cmd_loop(action, once=False, dry=False, local=False):
     alive = bool(ls.get("pid")) and pid_alive(ls["pid"])
     if action == "start":
         me = wsid(mx().self_id())
-        if not mx().valid(me):
-            sys.exit(f"run `loop start` from the orchestrator's own {mx().name} pane: the loop wakes the pane that started it")
+        if not mx().valid(me) or not mx().reachable(me):
+            sys.exit(f"run `loop start` from the orchestrator's own {mx().name} pane, on the server the run uses: "
+                     "the loop wakes the pane that started it")
         if alive:
             sys.exit(f"LOOP already running (pid {ls['pid']}, {ls.get('ref')})")
         ref, ws = new_workspace(f"Orchestrator loop · {DIR.name}", f"The tick loop for epic #{CFG['epic']}", CFG["main_checkout"])
@@ -3362,7 +3406,7 @@ def start_role(role, prompt_file, name=None):
     save_json(role_file(role), rec)
     ensure_hooks(CFG["main_checkout"], who=ROLE_LABELS[role])
     time.sleep(2)
-    send(ws, role_cmd(role, rec, True, f'"$(cat {shlex.quote(str(prompt))})"'))
+    launch(ws, role_cmd(role, rec, True, f'"$(cat {shlex.quote(str(prompt))})"'), role)
     return rec
 
 
@@ -3476,6 +3520,19 @@ def screen_busy(screen):
     if not is_claude():
         return "interrupt" in (screen or "")
     return bool(re.search(claude_screen()["busy"], screen or "", flags=re.M))
+
+
+SELECT_DIALOG = re.compile(r"enter to (?:select|confirm) · esc to cancel", re.IGNORECASE)
+
+
+def dialog_on_screen(screen):
+    """A dialog waiting for a person on either harness's screen, or None: Claude Code's by its footer, and a
+    selection list (Copilot's folder trust, for one) by `enter to select · esc to cancel`."""
+    found = screen_dialog(screen)
+    if found:
+        return found
+    hit = next((ln.strip() for ln in (screen or "").splitlines() if SELECT_DIALOG.search(ln)), None)
+    return hit[:120] if hit else None
 
 
 def screen_dialog(screen):
@@ -3685,7 +3742,7 @@ def health_check(st, act, out, attention, report_ok=False):
                     "and run your workflow now."
                 )
                 try:
-                    send(s["ws"], role_cmd(s["kind"], s["rec"], False, resume))
+                    launch(s["ws"], role_cmd(s["kind"], s["rec"], False, resume), s["kind"])
                     restarts[sid] = count + 1
                     line += f"; restarted with the same session (restart {count + 1})"
                 except RuntimeError as e:

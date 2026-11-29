@@ -17,10 +17,16 @@ Paths are relative to the `cng-orchestrate` skill folder.
 A config with no `multiplexer` uses cmux, as every run did before there was a
 choice.
 
-- **tmux** works detached, so the orchestrator itself needn't run inside tmux,
-  and a run can live on a machine you reach over SSH. It needs tmux 3.1 or
-  later. `tmux_session` names the session, and `tmux_socket` runs on a
-  separate server (`tmux -L <socket>`).
+- **tmux** works detached, so in schedule mode the orchestrator itself needn't
+  run inside tmux, and a run can live on a machine you reach over SSH. With
+  `events: true` it must: the loop wakes the pane it was started from, on the
+  run's own tmux server. It needs tmux 3.1 or later. `tmux_session` names the
+  session (letters, digits, `-` and `_` only: tmux expands anything else), and
+  `tmux_socket` runs it on a separate server (`tmux -L <socket>`), which the
+  orchestrator then can't run inside.
+  A tmux id is the pane and its server's pid, such as `%12@4242`. tmux numbers
+  panes from `%0` again on every new server, so an id from before a restart
+  reaches nothing instead of someone else's pane.
 - **herdr** needs its server running: start `herdr`, or `herdr server` for a
   headless one. `herdr_session` names a session other than the default, for an
   orchestrator that runs outside herdr. Its sidebar shows each agent as
@@ -32,8 +38,13 @@ Preflight step 7 runs `orch.py mux detect`, which names the multiplexer to use
 and why:
 
 1. the one the orchestrator runs inside (`HERDR_ENV`, then `TMUX`, then
-   `CMUX_WORKSPACE_ID`);
+   `CMUX_WORKSPACE_ID`). Inside both herdr and tmux, it names neither, because
+   it can't tell which is inside the other: ask the user;
 2. otherwise the first one installed: tmux, then herdr, then cmux.
+
+Choose it for a new run only. Changing `multiplexer` while workers run leaves
+their workspaces unreachable; the tick reports each one with `ATTENTION`
+instead of starting a second copy of its session.
 
 Take that default unless the user named another. If none is found, stop and
 report it as a missing prerequisite. Write it as `multiplexer` in the config,
@@ -83,6 +94,19 @@ The guards live in `Mux` itself, so an adapter can't skip them:
 - It strips control characters, so a newline in an issue title can't press
   Enter early.
 - It presses Enter exactly once.
+- It won't close the orchestrator's own pane.
+
+`orch.py` adds two more. Outside cmux, which refuses by itself, it reads the
+screen before typing and won't type into a dialog that waits for a person
+(Claude Code's bypass-mode warning, a folder-trust prompt). And it starts a
+session by typing a short `sh <run folder>/launch/<name>.sh`, never the long
+launch command, which a shell that hasn't drawn its prompt yet would cut at
+1,024 bytes on macOS.
+
+Names and descriptions come from issue titles, which other people write.
+An adapter must keep them as plain text: tmux expands `#{...}` and runs
+`#(...)` in window names and start folders, so the tmux adapter doubles every
+`#`.
 
 An adapter that can paste and press Enter in one call overrides `submit`, as
 the herdr adapter does with `pane run`.

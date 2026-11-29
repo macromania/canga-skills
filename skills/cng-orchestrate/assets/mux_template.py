@@ -7,6 +7,11 @@ in the preflight question (references/preflight.md step 10); only then do `multi
 
 Rules every method keeps:
 - Pass every value as its own argv item through `self.run([...])`; never build a shell string.
+- `name` and `description` come from issue titles, which other people write. If <NAME> expands
+  formats or runs commands in names, folders or labels (tmux runs `#(...)`), escape them so they stay
+  plain text.
+- An id must name the same target for the whole run. If <NAME> reuses ids after a restart, add what
+  tells two of its servers apart to the id, as the tmux adapter adds the server's pid.
 - `paste` sends the text as one paste, bracketed if the multiplexer can, with no Enter. If <NAME> can paste
   and press Enter in one call, override `submit` instead, as the herdr adapter does.
 - `list` raises when <NAME> can't be read, and returns {} only when no target is alive.

@@ -16,7 +16,6 @@ assets/mux_template.py. Standard library only, like orch.py.
 from __future__ import annotations
 
 import hashlib
-import importlib.util
 import json
 import os
 import pathlib
@@ -24,6 +23,7 @@ import re
 import shutil
 import subprocess
 import time
+import types
 
 CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]+")
 KEYS = ("Enter", "Escape")
@@ -101,6 +101,10 @@ class Mux:
     def label(self, target, text):
         """Show a short status on the target. Cosmetic: may do nothing."""
 
+    def reachable(self, target):
+        """Whether `target` lives where this adapter's calls go. tmux overrides it: its ids are per server."""
+        return self.valid(target)
+
     def cleanup(self):
         """After the probe: remove anything the adapter set up that no target uses any more. May do nothing."""
 
@@ -134,12 +138,15 @@ class Mux:
             return None
         try:
             return self.capture(self.norm(target), int(lines))
-        except (MuxError, OSError, ValueError):
+        except Exception:  # noqa: BLE001  an adapter the orchestrator wrote may raise anything; unreadable is None
             return None
 
     def close(self, target):
         if not self.valid(target):
             return False, f"not a {self.name} target: {target!r}"
+        me = self.self_id()
+        if me and self.norm(target) == self.norm(me):
+            return False, "refusing to close the orchestrator's own workspace"
         return self.close_target(self.norm(target))
 
     def status(self, target, text):
@@ -147,7 +154,7 @@ class Mux:
             return
         try:
             self.label(self.norm(target), text[:80])
-        except (MuxError, OSError):
+        except Exception:  # noqa: BLE001, S110  cosmetic
             pass
 
 
@@ -227,23 +234,60 @@ class Cmux(Mux):
 
 class Tmux(Mux):
     """tmux on macOS, Linux or WSL. The run gets its own session, `cng-<epic>` unless `tmux_session` says
-    otherwise, with one window per target; targets are pane ids such as `%12`. It works detached, so the
-    orchestrator itself needn't run inside tmux. Watch with `tmux attach -t cng-<epic>`."""
+    otherwise, with one window per target. It works detached, so in schedule mode the orchestrator needn't run
+    inside tmux. Watch with `tmux attach -t cng-<epic>`.
+
+    tmux numbers panes from %0 again on every new server (a reboot, `kill-server`, or the last session
+    ending), so a bare `%12` stored before a restart could name someone else's pane. An id here is the pane
+    and its server's pid, `%12@4242`, and every call checks that server is the one running now.
+
+    tmux expands formats, `#(shell command)` included, in window names, start folders and session names. Names
+    come from issue titles, so every `#` in a name or folder is doubled, and session names are checked."""
 
     name = "tmux"
     binary = "tmux"
-    id_re = re.compile(r"%\d+")
+    id_re = re.compile(r"%\d+@\d+")
     HOME_WINDOW = "cng-home"
+    SESSION_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+    @staticmethod
+    def literal(text):
+        """Text that tmux keeps as it is where it would expand formats."""
+        return str(text).replace("#", "##")
 
     def session(self):
-        return str(self.cfg.get("tmux_session") or f"cng-{self.cfg.get('epic', 'run')}")
+        sess = str(self.cfg.get("tmux_session") or f"cng-{self.cfg.get('epic', 'run')}")
+        if not self.SESSION_RE.fullmatch(sess):
+            raise MuxError(f"tmux_session {sess!r} may use only letters, digits, - and _ (tmux expands the rest)")
+        return sess
 
     def cli(self, *args, check=True, input=None):
         sock = self.cfg.get("tmux_socket")
         return self.run(["tmux", *(["-L", str(sock)] if sock else []), *args], check=check, input=input)
 
+    def server_pid(self):
+        r = self.cli("display-message", "-p", "#{pid}", check=False)
+        pid = (r.stdout or "").strip()
+        return pid if r.returncode == 0 and pid.isdigit() else None
+
+    def pane(self, target):
+        """The bare pane id, once the id's server is the one running now."""
+        pane, _, pid = target.partition("@")
+        if not pid or pid != self.server_pid():
+            raise MuxError(f"{target} belongs to a tmux server that isn't the one running now")
+        return pane
+
+    def reachable(self, target):
+        try:
+            self.pane(self.norm(target))
+            return True
+        except MuxError:
+            return False
+
     def self_id(self):
-        return os.environ.get("TMUX_PANE") or None
+        """The orchestrator's pane, qualified by the pid of the server it runs on ($TMUX is `socket,pid,index`)."""
+        pane, parts = os.environ.get("TMUX_PANE"), os.environ.get("TMUX", "").split(",")
+        return f"{pane}@{parts[1]}" if pane and len(parts) >= 2 and parts[1].isdigit() else None
 
     def available(self):
         if not shutil.which("tmux"):
@@ -252,37 +296,52 @@ class Tmux(Mux):
         m = re.search(r"(\d+)\.(\d+)", r.stdout or "")
         if not m or (int(m.group(1)), int(m.group(2))) < (3, 1):
             return False, f"tmux 3.1 or later is needed for pane options; found {(r.stdout or '').strip() or 'unknown'}"
+        try:
+            self.session()
+        except MuxError as e:
+            return False, str(e)
         return True, (r.stdout or "").strip()
 
-    def ensure_session(self, cwd):
-        """Create the run's session on first use, with a home window that keeps it alive when every worker's
-        window has closed."""
+    @staticmethod
+    def no_server(err):
+        """Whether tmux failed only because no server runs: then no target is alive. Any other failure to
+        connect (permission denied, too many files) says nothing about the targets, so it raises."""
+        err = err.lower()
+        return "no server running" in err or ("error connecting" in err and (
+            "no such file or directory" in err or "connection refused" in err))
+
+    def ensure_session(self):
+        """Create the run's session on first use, with a home window, started in the home folder so it holds no
+        worktree, that keeps the session alive when every worker's window has closed."""
         if self.cli("has-session", "-t", f"={self.session()}", check=False).returncode != 0:
-            self.cli("new-session", "-d", "-s", self.session(), "-n", self.HOME_WINDOW, "-c", cwd)
+            self.cli("new-session", "-d", "-s", self.session(), "-n", self.HOME_WINDOW,
+                     "-c", self.literal(os.path.expanduser("~")))
 
     def list(self):
-        r = self.cli("list-panes", "-s", "-t", f"={self.session()}", "-F",
-                     "#{pane_id}\t#{session_name}:#{window_index}\t#{window_name}", check=False)
+        """Every pane of the run's session. `list-panes -a`, filtered here, because `-s -t` on a server without
+        the run's session fails ("can't find window"), which would read as an error, not as no targets."""
+        r = self.cli("list-panes", "-a", "-F",
+                     "#{session_name}\t#{pane_id}@#{pid}\t#{session_name}:#{window_index}\t#{window_name}", check=False)
         if r.returncode != 0:
-            err = (r.stderr or r.stdout or "").lower()
-            if "no server running" in err or "can't find session" in err or "error connecting" in err:
-                return {}  # no session yet, or it ended: no target is alive
-            raise MuxError(f"tmux list-panes -> {r.returncode}: {err.strip()[:160]}")
-        found = {}
+            err = (r.stderr or r.stdout or "").strip()
+            if self.no_server(err):
+                return {}
+            raise MuxError(f"tmux list-panes -> {r.returncode}: {err[:160]}")
+        found, sess = {}, self.session()
         for line in r.stdout.splitlines():
-            parts = line.split("\t", 2)
-            if len(parts) == 3 and self.id_re.fullmatch(parts[0]):
-                found[parts[0]] = {"ref": parts[1], "name": parts[2]}
+            parts = line.split("\t", 3)
+            if len(parts) == 4 and parts[0] == sess and self.id_re.fullmatch(parts[1]):
+                found[parts[1]] = {"ref": parts[2], "name": parts[3]}
         return found
 
     def create(self, name, description, cwd):
-        self.ensure_session(cwd)
-        out = self.cli("new-window", "-d", "-P", "-F", "#{pane_id}\t#{session_name}:#{window_index}",
-                       "-t", f"={self.session()}:", "-n", name, "-c", cwd).stdout.strip()
+        self.ensure_session()
+        out = self.cli("new-window", "-d", "-P", "-F", "#{pane_id}@#{pid}\t#{session_name}:#{window_index}",
+                       "-t", f"={self.session()}:", "-n", self.literal(name), "-c", self.literal(cwd)).stdout.strip()
         parts = out.split("\t")
         if len(parts) != 2 or not self.id_re.fullmatch(parts[0]):
             raise MuxError(f"could not read the new window from: {out!r}")
-        self.cli("set-option", "-p", "-t", parts[0], "@cng_description", description, check=False)
+        self.cli("set-option", "-p", "-t", parts[0].partition("@")[0], "@cng_description", description, check=False)
         return parts[1], parts[0]
 
     def cleanup(self):
@@ -291,26 +350,31 @@ class Tmux(Mux):
             self.cli("kill-session", "-t", f"={self.session()}", check=False)
 
     def close_target(self, target):
-        r = self.cli("kill-window", "-t", target, check=False)
+        try:
+            pane = self.pane(target)
+        except MuxError as e:
+            return False, str(e)
+        r = self.cli("kill-window", "-t", pane, check=False)
         return r.returncode == 0, (r.stderr or r.stdout or "").strip()
 
     def paste(self, target, text):
         """Through a named buffer, from stdin, so nothing in the text is read as a tmux key name; `-p` pastes
         it bracketed when the program asked for that, and `-d` deletes the buffer. The name is unique per call:
         the tick and the loop can paste at the same moment."""
+        pane = self.pane(target)
         buf = f"cng-{os.getpid()}-{time.time_ns()}"
         self.cli("load-buffer", "-b", buf, "-", input=text)
-        self.cli("paste-buffer", "-p", "-d", "-b", buf, "-t", target)
+        self.cli("paste-buffer", "-p", "-d", "-b", buf, "-t", pane)
 
     def press(self, target, key, check=True):
-        self.cli("send-keys", "-t", target, key, check=check)
+        self.cli("send-keys", "-t", self.pane(target), key, check=check)
 
     def capture(self, target, lines):
-        r = self.cli("capture-pane", "-p", "-J", "-t", target, "-S", f"-{lines}", check=False)
+        r = self.cli("capture-pane", "-p", "-J", "-t", self.pane(target), "-S", f"-{lines}", check=False)
         return last_lines(r.stdout, lines) if r.returncode == 0 else None
 
     def label(self, target, text):
-        self.cli("set-option", "-p", "-t", target, "@cng_status", text, check=False)
+        self.cli("set-option", "-p", "-t", self.pane(target), "@cng_status", text, check=False)
 
 
 class Herdr(Mux):
@@ -393,6 +457,10 @@ def detect(env=None, which=shutil.which):
     """(name, why): the multiplexer a new run should use when its config names none. The one the orchestrator
     runs inside wins, innermost first; then the first one installed."""
     env = os.environ if env is None else env
+    if env.get("HERDR_ENV") == "1" and env.get("TMUX"):
+        # Panes of a tmux started inside herdr inherit herdr's variables, and the other way round: which one
+        # is inside can't be told, and the wrong one would wake the wrong pane.
+        return None, "the orchestrator runs inside both herdr and tmux; name the one to use with `multiplexer`"
     if env.get("HERDR_ENV") == "1":
         return "herdr", "the orchestrator runs inside herdr"
     if env.get("TMUX"):
@@ -425,13 +493,14 @@ def load(spec, run=default_run, cfg=None, run_dir=None, approved_only=True):
     path = (path if path.is_absolute() else root / path).resolve()
     if root not in path.parents or not path.is_file():
         raise MuxError(f"MUX_NOT_FOUND: an adapter file must exist inside the run folder {root}; got {spec!r}")
-    digest = sha256(path)
+    data = path.read_bytes()  # hashed and run from the same bytes: the file can't change in between
+    digest = hashlib.sha256(data).hexdigest()
     if approved_only and cfg.get("multiplexer_sha256") != digest:
         raise MuxError(f"MUX_NOT_APPROVED: {path.name} (sha256 {digest}) isn't the adapter the user approved. Ask the "
                        "user (references/preflight.md step 10) and wait; don't set multiplexer_sha256 yourself.")
-    mod_spec = importlib.util.spec_from_file_location(f"cng_mux_{digest[:12]}", path)
-    mod = importlib.util.module_from_spec(mod_spec)
-    mod_spec.loader.exec_module(mod)
+    mod = types.ModuleType(f"cng_mux_{digest[:12]}")
+    mod.__file__ = str(path)
+    exec(compile(data, str(path), "exec"), mod.__dict__)  # no import machinery, so no cached .pyc in its place
     cls = getattr(mod, "Adapter", None)
     if not (isinstance(cls, type) and issubclass(cls, Mux)):
         raise MuxError(f"{path.name} defines no `class Adapter(Mux)`")
@@ -440,20 +509,24 @@ def load(spec, run=default_run, cfg=None, run_dir=None, approved_only=True):
 
 def probe(m, cwd, timeout=20):
     """Prove an adapter works before any worker depends on it: create a scratch target, run a command through
-    it, read the result back, press Escape, close it, and check it is gone. Returns (ok, lines).
+    it and read the result back, press Escape, close it, and check it is gone. Returns (ok, lines).
 
     The command prints 6*7 worked out by the shell, so the marker shows only if the command ran, not merely
-    because the typed text echoed."""
+    because the typed text echoed. Any exception, from a bundled adapter or one the orchestrator wrote, is a
+    FAILED line, never a traceback."""
     lines = []
-    ok, why = m.available()
+    try:
+        ok, why = m.available()
+    except Exception as e:  # noqa: BLE001  a probe reports every failure
+        ok, why = False, f"{type(e).__name__}: {e}"
     lines.append(f"{'OK' if ok else 'FAILED'} available: {why}")
     if not ok:
         return False, lines
     marker = f"cng-probe-{os.getpid()}-{int(time.time()) % 100000}"
     try:
         ref, tid = m.create(f"cng probe {marker[-5:]}", "cng-orchestrate multiplexer probe", str(cwd))
-    except (MuxError, OSError) as e:
-        return False, [*lines, f"FAILED create: {e}"]
+    except Exception as e:  # noqa: BLE001
+        return False, [*lines, f"FAILED create: {type(e).__name__}: {e}"]
     passed = True
 
     def step(name, good, detail=""):
@@ -462,31 +535,34 @@ def probe(m, cwd, timeout=20):
         lines.append(f"{'OK' if good else 'FAILED'} {name}{': ' + detail if detail else ''}")
         return good
 
+    def ran(command, seen_marker):
+        m.send_line(tid, command)
+        deadline, seen = time.time() + timeout, ""
+        while time.time() < deadline:
+            seen = m.read(tid, 20) or ""
+            if seen_marker in seen:
+                return True, ""
+            time.sleep(0.5)
+        return False, f"last screen: {seen[-200:]!r}"
+
     try:
         if step("create", m.valid(tid), f"{ref} {tid}") and step("list", m.norm(tid) in m.list()):
             time.sleep(1)  # let the new shell reach its prompt
-            m.send_line(tid, f"echo {marker}-$((6*7))")
-            deadline, seen = time.time() + timeout, ""
-            while time.time() < deadline:
-                seen = m.read(tid, 20) or ""
-                if f"{marker}-42" in seen:
-                    break
-                time.sleep(0.5)
-            step("send and read", f"{marker}-42" in seen, "" if f"{marker}-42" in seen else f"last screen: {seen[-200:]!r}")
+            step("send and read", *ran(f"echo {marker}-$((6*7))", f"{marker}-42"))
             m.key(tid, "Escape")
             step("key", True)
-    except (MuxError, OSError) as e:
-        step("send and read", False, str(e))
+    except Exception as e:  # noqa: BLE001
+        step("send and read", False, f"{type(e).__name__}: {e}")
     finally:
-        closed, err = m.close(tid)
-        time.sleep(0.5)
         try:
+            closed, err = m.close(tid)
+            time.sleep(0.5)
             gone = m.norm(tid) not in m.list()
-        except (MuxError, OSError) as e:
-            gone, err = False, f"{err} {e}".strip()
+        except Exception as e:  # noqa: BLE001
+            closed, gone, err = False, False, f"{type(e).__name__}: {e}"
         step("close", closed and gone, err if not (closed and gone) else "")
         try:
             m.cleanup()
-        except (MuxError, OSError):
+        except Exception:  # noqa: BLE001, S110  tidying only
             pass
     return passed, lines

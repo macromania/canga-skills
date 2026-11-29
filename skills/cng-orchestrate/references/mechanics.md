@@ -35,6 +35,7 @@ Under Claude Code, which gives a session no folder, make one such as
 ├── roles/<role>.json   # the Reviewer and Merger sessions, with their prompts
 ├── roles/jobs/         # with `events`: each review job's brief and result
 ├── prompts/<n>.md      # each worker's brief
+├── launch/<target>.sh  # the last command that started each session; `orch.py` types `sh <file>`
 ├── prompts/<n>-loop.md # with `events`: the review-loop brief a fresh session starts from
 ├── questions/<n>.md    # written by a worker: HUMAN items, hard-limit conflicts
 ├── answers/<n>.md      # written by the orchestrator

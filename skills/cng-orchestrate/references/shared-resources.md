@@ -8,7 +8,8 @@ Paths are relative to the `cng-orchestrate` skill folder.
 
 - **Fixed ports.** Serialize every server on a fixed port with one lock per port
   group, for example
-  `lockf -k -t 10800 /tmp/<repo>-<group>.lock <command>`, or give each worker a
+  `lockf -k -t 10800 /tmp/<repo>-<group>.lock <command>` (on Linux,
+  `flock -w 10800 /tmp/<repo>-<group>.lock <command>`), or give each worker a
   port block (`port_blocks`). Without the lock, a worker tests another
   worktree's server and gets a confident wrong answer.
 - **Heavy runs.** `heavy_slots` gives each worker one of a few lock files, so only

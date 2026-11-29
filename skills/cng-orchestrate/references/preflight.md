@@ -104,7 +104,11 @@ read it from.
 7. **Check the machine and the multiplexer.** Run `orch.py machine` for cores,
    memory, load and free disk. Choose the multiplexer with `orch.py mux detect`,
    write it as `multiplexer` in the config, and prove it with `orch.py --dir
-   <run folder> mux check`; a failed probe stops the run. If the user wants one
+   <run folder> mux check`; a failed probe stops the run. With `events: true`
+   the check also needs the orchestrator itself inside that multiplexer (on the
+   run's tmux server), because the loop wakes the pane it was started from.
+   This step is for a new run: never change `multiplexer` on a run whose
+   workers are running. If the user wants one
    with no adapter, write it as `references/multiplexers.md` says. Read what's
    listening with `lsof -iTCP -sTCP:LISTEN` or, on Linux, `ss -ltn` (the
    repository's docs should list its ports). List the fixed ports the
@@ -115,8 +119,10 @@ read it from.
    installed, and Docker build cache grows with every image check. On one
    run, 78 worktrees (111 GB) and 29 GB of build cache filled a 926 GB
    disk mid-run, and Docker BuildKit failed with input/output errors. Read
-   `df -h /System/Volumes/Data` and `du -sh <worktree_root>`. Remove worktrees
-   under `worktree_root` that no live session uses (`lsof -d cwd`). First save
+   `orch.py machine` (or `df -h /System/Volumes/Data` on macOS, `df -h ~` on
+   Linux) and `du -sh <worktree_root>`. Remove worktrees under `worktree_root`
+   that no live session uses (`lsof -d cwd`, or on Linux
+   `ls -l /proc/*/cwd 2>/dev/null`). First save
    each one's tracked changes with `git diff HEAD --binary` to a patch outside
    the repository, and its untracked files in one archive with
    `git -C <worktree> ls-files --others --exclude-standard -z > <list>` and

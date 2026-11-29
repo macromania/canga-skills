@@ -30,7 +30,7 @@ spec = importlib.util.spec_from_file_location("orch", SCRIPTS / "orch.py")
 orch = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(orch)
 REAL_SLEEP = orch.time.sleep
-REAL = {k: getattr(orch, k) for k in ("cmux", "gh_api", "pr_view", "send", "send_message", "find_skill", "remove_clean_worktree", "session_alive", "read_screen",
+REAL = {k: getattr(orch, k) for k in ("cmux", "gh_api", "pr_view", "send", "send_message", "launch", "find_skill", "remove_clean_worktree", "session_alive", "read_screen",
                                       "fetch_tree", "workspaces", "process_table", "issue_view", "check_worker", "spawn",
                                       "end_of_tick_checks", "actions_spend", "credits_by_model", "claude_usage_by_model", "disk_free_gb", "open_pr_closers",
                                       "session_pids", "terminate",
@@ -66,6 +66,7 @@ class RunDir(unittest.TestCase):
         (self.dir / "config.json").write_text(json.dumps(self.cfg))
         orch.configure(str(self.dir))
         orch.DRY = False
+        orch.launch = lambda ws, command, name: orch.send(ws, command)  # tests read the command; Launch covers the file
 
     def tearDown(self):
         for k, v in REAL.items():
@@ -805,6 +806,35 @@ class RunLessons(RunDir):
         self.assertEqual(rt["previous_sessions"], ["s1"])
         self.assertNotEqual(rt["session"], "s1")
         self.assertIn(f"--session-id {rt['session']}", sent[1])
+
+
+class WorkspaceGoneButSessionRuns(RunDir):
+    """A session that still runs is never resumed in a second workspace, whatever the multiplexer's list says."""
+
+    def check(self, ws):
+        for name in ("pr_for_branch", "open_workspace", "send"):
+            self.addCleanup(setattr, orch, name, getattr(orch, name))
+        opened = []
+        orch.pr_for_branch = lambda branch: None
+        orch.open_workspace = lambda *a, **k: opened.append(a)
+        orch.send = lambda *a: opened.append(a)
+        it = orch.defaults({"n": 5, "lane": "code", "parent": 1, "slug": "five", "title": "Five"}, None)
+        it["_state"] = "OPEN"
+        rt = {"status": "active", "ws_uuid": ws, "session": "sid-5", "worktree": "/w"}
+        out, attention = [], []
+        orch.check_worker(it, rt, {}, "copilot --session-id sid-5 -i go", out, attention)
+        self.assertEqual(opened, [], "nothing reopened or typed")
+        self.assertEqual(rt.get("restarts", 0), 0)
+        return attention
+
+    def test_a_list_that_misses_a_live_session_raises_attention(self):
+        attention = self.check("0A1B2C3D-0000-4000-8000-000000000005")
+        self.assertIn("isn't in cmux's list, but its session still runs", attention[0])
+
+    def test_an_id_from_another_multiplexer_raises_attention(self):
+        orch.CFG["multiplexer"] = "tmux"
+        attention = self.check("0A1B2C3D-0000-4000-8000-000000000005")
+        self.assertIn("isn't a tmux id; was `multiplexer` changed mid-run?", attention[0])
 
 
 class ConfigEdits(RunDir):

@@ -16,8 +16,11 @@ The script does this. Do it by hand the same way.
 3. **Workspace:** a new target in the run's multiplexer, named `#<n> <title>`,
    with a shell in the worktree (`references/multiplexers.md`). Its id is what
    every later message and screen read uses. `orch.py mux list` shows it.
-4. **Copilot:** wait two seconds, then type this into the workspace and press
-   Enter:
+4. **Copilot:** wait two seconds, then start this command in the workspace.
+   `orch.py` writes it to `launch/<n>.sh` in the run folder and types only
+   `sh <run folder>/launch/<n>.sh`: a shell that hasn't drawn its prompt yet
+   keeps 1,024 bytes of a typed line on macOS, and a worker's command comes
+   close to that.
 
    ```bash
    cd <worktree> && COPILOT_TASK_WAIT_TIMEOUT_SECONDS=3600 \
@@ -40,7 +43,7 @@ The script does this. Do it by hand the same way.
    `--disallowedTools` and `--add-dir` each take several values, so keep the
    session flag last, just before the prompt.
 
-   Typing it into the shell, rather than passing `--command`, leaves a shell in
+   Starting it from the shell, rather than passing `--command`, leaves a shell in
    the workspace to restart in. A restart runs the same command, with a message
    that asks the worker to check where it stopped. In Copilot it keeps the same
    `--session-id` and drops `--name`, which the CLI refuses for an existing

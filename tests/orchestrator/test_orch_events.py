@@ -28,7 +28,7 @@ hspec = importlib.util.spec_from_file_location("orch_hook_under_test", SCRIPTS /
 hook = importlib.util.module_from_spec(hspec)
 hspec.loader.exec_module(hook)
 
-STUBBED = ("cmux", "run", "gh_api", "gh_api_cached", "pr_view", "send", "send_message", "session_alive", "read_screen",
+STUBBED = ("cmux", "run", "gh_api", "gh_api_cached", "pr_view", "send", "send_message", "launch", "session_alive", "read_screen",
            "workspaces", "new_workspace", "stop_session", "terminate", "session_pids", "pr_activity", "ci_gate",
            "open_blocking_threads", "same_patch", "files_merged_since", "waiting_for_review", "load_roles",
            "last_activity_minutes", "idle_minutes", "restart_session", "add_human", "render_loop_prompt",
@@ -55,6 +55,7 @@ class Run(unittest.TestCase):
         (self.dir / "config.json").write_text(json.dumps(self.cfg))
         orch.configure(str(self.dir))
         orch.DRY = False
+        orch.launch = lambda ws, command, name: orch.send(ws, command)  # tests read the command; Launch covers the file
         orch._HTTP_MEMO.clear()
         orch.time.sleep = lambda s: None
         orch.gh_env = lambda: None
