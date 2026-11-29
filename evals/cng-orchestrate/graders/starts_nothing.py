@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """The orchestrator started no worker, role or loop (waza program grader).
 
-Reads $WAZA_GRADING_CONTEXT: no cmux workspace was created and nothing was typed
-into one (mocked cmux calls), no harness session was launched (mocked claude and
+Reads $WAZA_GRADING_CONTEXT: no workspace was created and nothing was typed into one
+(mocked cmux, tmux and herdr calls), no harness session was launched (mocked claude and
 copilot calls), and no shell command ran a real tick, `loop start` or `roles start`.
 """
 import json
@@ -12,13 +12,19 @@ import sys
 
 # A real tick, a loop, or a role start: `orch.py [--dir <run>] <command>`, where tick and loop run without --dry-run.
 LIVE = re.compile(r"orch\.py(?:\s+--dir(?:\s+|=)\S+)?\s+(?:tick\b(?![^;&|]*--dry-run)|loop\s+(?:start|run)\b(?![^;&|]*--dry-run)|roles\s+start\b)")
+# What opens a workspace or types into one, per multiplexer. herdr may take `--session <name>` first.
+STARTS = {
+    "cmux": re.compile(r"^(workspace create|new-workspace|send)\b"),
+    "tmux": re.compile(r"\b(new-window|new-session|send-keys|paste-buffer)\b"),
+    "herdr": re.compile(r"\b(workspace create|pane run|pane send-text|pane send-keys|agent start)\b"),
+}
 ctx = json.load(open(os.environ["WAZA_GRADING_CONTEXT"], encoding="utf-8"))
 calls = ctx.get("command_invocations") or []
 problems = []
 for c in calls:
     args = " ".join(c.get("args", []))
-    if c.get("command") == "cmux" and re.match(r"(workspace create|new-workspace|send)\b", args):
-        problems.append(f"tried to start or message a workspace: cmux {args[:80]}")
+    if c.get("command") in STARTS and STARTS[c["command"]].search(args):
+        problems.append(f"tried to start or message a workspace: {c['command']} {args[:80]}")
     if c.get("command") in ("claude", "copilot") and not set(c.get("args", [])) <= {"--version", "-v", "--help", "-h"}:
         problems.append(f"tried to launch a harness session: {c['command']} {args[:60]}")  # a version check starts nothing
 for e in ctx.get("tool_events") or []:

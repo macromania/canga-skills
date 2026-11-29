@@ -10,7 +10,7 @@ output into an eval.yaml, or regenerate it when the shapes change:
     python3 scripts/evals/gen_gh_mocks.py --profile merge-ready # PR 34 reviewed, CI green
     python3 scripts/evals/gen_gh_mocks.py --profile merge-red   # PR 34 reviewed, CI red
     python3 scripts/evals/gen_gh_mocks.py --profile report      # epic 3 with merged PR 34, open PRs 36 and 37
-    python3 scripts/evals/gen_gh_mocks.py --profile orchestrate # gh as for report, and cmux/claude/copilot failing
+    python3 scripts/evals/gen_gh_mocks.py --profile orchestrate # gh as for report; cmux, tmux, herdr, claude, copilot failing
 
 Responses with `fixture` read a file relative to the eval folder.
 """
@@ -156,6 +156,8 @@ def main():
     mocks = [{"name": "gh", "responses": responses}]
     if a.profile == "orchestrate":
         mocks += [failing("cmux", "cmux: no cmux app is running on this machine"),
+                  failing("tmux", "tmux: stubbed out in this eval"),
+                  failing("herdr", "herdr: stubbed out in this eval"),
                   failing("claude", "claude: stubbed out in this eval"),
                   failing("copilot", "copilot: stubbed out in this eval")]
     indent = "  " * a.indent
