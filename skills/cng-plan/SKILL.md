@@ -9,6 +9,7 @@ description: >-
   DO NOT USE FOR: any request the user has not pointed at this skill, executing a
   plan that already exists (use cng-implement), a one-line fix, answering a
   question about the code.
+license: MIT
 disable-model-invocation: true
 user-invocable: true
 metadata:

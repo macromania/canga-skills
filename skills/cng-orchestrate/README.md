@@ -126,6 +126,7 @@ At the end it reports:
 | `scripts/platform_probe.py` | Processes, load, memory and lock commands on macOS and Linux |
 | `assets/mux_template.py` | The skeleton for an adapter to a multiplexer with none |
 | `assets/config.example.json` | A starting config |
+| `LICENSE.txt` | The MIT license; it travels with every install |
 
 ## Eval status
 

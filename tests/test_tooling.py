@@ -26,6 +26,7 @@ description: >-
   Does a thing.
   USE FOR: tests.
   DO NOT USE FOR: anything else.
+license: MIT
 disable-model-invocation: {flag}
 user-invocable: true
 metadata:
@@ -49,12 +50,15 @@ class Frontmatter(unittest.TestCase):
         self.assertEqual(fm["disable-model-invocation"], "true")
 
 class CheckSkill(unittest.TestCase):
-    def make(self, root, folder, name, flag="true", readme=True):
+    def make(self, root, folder, name, flag="true", readme=True, license_copy="MIT License\n", license_key="license: MIT"):
         d = root / "skills" / folder
         d.mkdir(parents=True)
-        (d / "SKILL.md").write_text(SKILL_MD.format(name=name, flag=flag))
+        (d / "SKILL.md").write_text(SKILL_MD.format(name=name, flag=flag).replace("license: MIT", license_key))
         if readme:
             (d / "README.md").write_text("# x\n")
+        (root / "LICENSE").write_text("MIT License\n")
+        if license_copy is not None:
+            (d / "LICENSE.txt").write_text(license_copy)
         e = root / "evals" / folder
         e.mkdir(parents=True)
         (e / "eval.yaml").write_text(f"skill: {name}\n")
@@ -81,6 +85,16 @@ class CheckSkill(unittest.TestCase):
 
     def test_readme_is_required(self):
         self.assertTrue(any("README.md" in e for e in self.run_check(folder="cng-x", name="cng-x", readme=False)))
+
+    def test_license_copy_is_required(self):
+        self.assertTrue(any("missing LICENSE.txt" in e for e in self.run_check(folder="cng-x", name="cng-x", license_copy=None)))
+
+    def test_license_copy_must_match_the_root(self):
+        errs = self.run_check(folder="cng-x", name="cng-x", license_copy="Edited\n")
+        self.assertTrue(any("byte-identical copy of the root LICENSE" in e for e in errs))
+
+    def test_license_key_is_required(self):
+        self.assertTrue(any("'license' must be" in e for e in self.run_check(folder="cng-x", name="cng-x", license_key="")))
 
     def test_repository_skills_pass(self):
         self.assertEqual(check_skills.main([]), 0)

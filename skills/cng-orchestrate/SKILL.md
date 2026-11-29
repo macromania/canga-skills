@@ -12,6 +12,7 @@ description: >-
   DO NOT USE FOR: working one issue yourself (use cng-plan and cng-implement),
   reviewing one PR (use cng-review-pr), merging one PR (use cng-merge), status
   reports (use cng-report), or reviewing or editing these instructions.
+license: MIT
 disable-model-invocation: true
 user-invocable: true
 metadata:

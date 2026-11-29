@@ -73,6 +73,7 @@ A Claude Code scratchpad is temporary, so move a plan you want to keep.
 | `SKILL.md` | The workflow the agent follows |
 | `references/execplan.md` | The ExecPlan format: rules, skeleton, and where plans live |
 | `references/review-briefs.md` | Who reviews the plan and what each review looks for |
+| `LICENSE.txt` | The MIT license; it travels with every install |
 
 ## Eval status
 

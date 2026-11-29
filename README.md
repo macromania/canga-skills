@@ -69,3 +69,8 @@ They are there for research and reference.
 [`AGENTS.md`](AGENTS.md) has the rules for skills in this repository: naming,
 frontmatter, READMEs, evals, and keeping private data out. Before pushing, run
 `make check test preflight`.
+
+## License
+
+[MIT](LICENSE). Each skill folder carries its own copy as `LICENSE.txt`, so the
+license stays with every install.

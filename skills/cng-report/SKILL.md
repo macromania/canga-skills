@@ -9,6 +9,7 @@ description: >-
   names this skill, or explicitly asks for recurring reports on an epic.
   DO NOT USE FOR: a one-off status question (answer it directly), running the
   work (use cng-orchestrate), or reviewing or editing these instructions.
+license: MIT
 disable-model-invocation: true
 user-invocable: true
 metadata:

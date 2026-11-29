@@ -9,6 +9,7 @@ description: >-
   DO NOT USE FOR: writing a plan (use cng-plan), reviewing a pull request (use
   cng-review-pr), a request for a proposal or review, or reviewing or editing
   these instructions.
+license: MIT
 disable-model-invocation: true
 user-invocable: true
 metadata:

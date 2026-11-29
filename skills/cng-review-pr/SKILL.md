@@ -10,6 +10,7 @@ description: >-
   DO NOT USE FOR: fixing review comments (use cng-implement), merging (use
   cng-merge), a quick opinion on a diff, or reviewing or editing these
   instructions.
+license: MIT
 disable-model-invocation: true
 user-invocable: true
 metadata:

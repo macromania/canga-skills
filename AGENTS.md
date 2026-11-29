@@ -8,7 +8,7 @@ here exists to check, grade or explain those folders.
 
 | Path | What lives there |
 |---|---|
-| `skills/<name>/` | One skill: `SKILL.md` (for agents), `README.md` (for people on GitHub), optional `references/`, `scripts/`, `assets/` |
+| `skills/<name>/` | One skill: `SKILL.md` (for agents), `README.md` (for people on GitHub), `LICENSE.txt`, optional `references/`, `scripts/`, `assets/` |
 | `evals/<name>/` | The skill's waza eval: `eval.yaml`, `tasks/*.yaml`, fixtures, `graders/`, and published `results/` |
 | `scripts/` | Repo tooling: `check_skills.py`, `leak_scan.py`, `install-waza.sh`, and the eval runner in `scripts/evals/` |
 | `tests/` | Unit tests for `scripts/` |
@@ -47,6 +47,10 @@ fixtures and eval files never go there; `check_skills.py` enforces this.
   8. known limits.
 
   Write it for a person who found the folder on GitHub.
+- **License.** The repository is MIT licensed (`LICENSE`). An install copies
+  only the skill folder, so every skill carries `LICENSE.txt`, a byte-identical
+  copy of `LICENSE`, and says `license: MIT` in its frontmatter. Copy `LICENSE`
+  again after changing it.
 - **Reviews.** Skills that run reviews carry `references/review-briefs.md`. All
   copies are byte-identical. Edit one, then copy it to the others.
 - **Eval.** Every skill has `evals/<name>/eval.yaml`, and its `skill:` equals the name.

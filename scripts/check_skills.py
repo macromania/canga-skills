@@ -12,7 +12,9 @@ evals/<name>/eval.yaml whose `skill:` equals the name; descriptions carry
 `USE FOR:` and `DO NOT USE FOR:`; `disable-model-invocation` is a literal true;
 the SKILL.md body stays under 500 lines and about 5,000 tokens; files a SKILL.md
 points at exist; copies of references/review-briefs.md are identical; no tests or
-fixtures live inside a skill folder.
+fixtures live inside a skill folder; each skill says `license: MIT` and carries
+LICENSE.txt, a byte-identical copy of the root LICENSE, because an install copies
+only the skill folder.
 
 Exit status: 0 when every check passes, 1 otherwise.
 """
@@ -33,6 +35,7 @@ SPEC_KEYS = {"name", "description", "license", "allowed-tools", "metadata", "com
 DELIBERATE_KEYS = {"disable-model-invocation", "user-invocable"}
 MAX_BODY_LINES = 500
 MAX_BODY_TOKENS = 5000  # estimated as characters / 4
+LICENSE_ID = "MIT"  # the root LICENSE
 LINK_RE = re.compile(r"`((?:references|scripts|assets)/[^`\s]+)`|\]\(((?:references|scripts|assets)/[^)\s]+)\)")
 FORBIDDEN_IN_SKILL = re.compile(r"(^|/)(tests?|fixtures?|evals?)(/|$)|(^|/)test_[^/]*\.py$")
 
@@ -151,6 +154,14 @@ def check_skill(skill_dir: pathlib.Path) -> list[str]:
 
     if not (skill_dir / "README.md").is_file():
         errors.append(f"{rel}: missing README.md (every skill has one for people browsing GitHub)")
+
+    if fm.get("license") != LICENSE_ID:
+        errors.append(f"{rel}/SKILL.md: frontmatter 'license' must be {LICENSE_ID!r}, the root LICENSE")
+    lic, root_lic = skill_dir / "LICENSE.txt", ROOT / "LICENSE"
+    if not lic.is_file():
+        errors.append(f"{rel}: missing LICENSE.txt (an install copies only the skill folder, so the license travels in it)")
+    elif not root_lic.is_file() or lic.read_bytes() != root_lic.read_bytes():
+        errors.append(f"{rel}/LICENSE.txt: must be a byte-identical copy of the root LICENSE")
 
     for path in skill_dir.rglob("*"):
         sub = path.relative_to(skill_dir).as_posix()

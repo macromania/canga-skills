@@ -10,6 +10,7 @@ description: >-
   DO NOT USE FOR: fixing review comments or CI (use cng-implement), a one-off
   review (use cng-review-pr), a request for a proposal or review, or reviewing or
   editing these instructions.
+license: MIT
 disable-model-invocation: true
 user-invocable: true
 metadata:

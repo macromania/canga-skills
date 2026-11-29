@@ -82,6 +82,7 @@ At the end it reports:
 |---|---|
 | `SKILL.md` | The workflow the agent follows |
 | `references/review-briefs.md` | Who reviews the work and what each review looks for |
+| `LICENSE.txt` | The MIT license; it travels with every install |
 
 ## Eval status
 

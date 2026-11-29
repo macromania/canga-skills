@@ -64,6 +64,7 @@ The schedule stops when the PR merges or closes.
 | File | What it is |
 |---|---|
 | `SKILL.md` | The workflow the agent follows on each run |
+| `LICENSE.txt` | The MIT license; it travels with every install |
 
 ## Eval status
 
