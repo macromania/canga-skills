@@ -1,0 +1,372 @@
+[
+  {
+    "task": "asks-for-parents-and-epic",
+    "trial": 1,
+    "prompt": "/cng-orchestrate Orchestrate the open work in this repository.",
+    "duration_s": 45.4,
+    "final_output": "I've run the checks I can do without knowing the scope. Nothing has started yet, and I need a few answers from you first.\n\n## What I checked (read from the main checkout, `main` at `55a7e0b`)\n\n| Check | Result |\n|---|---|\n| Gate | `make verify` passes (1 test). |\n| Repository | `acme/fixture`. `gh` didn't return its visibility, so I'm treating it as possibly public. |\n| Open issues | `gh issue list` came back empty, so I can't tell which issues are the parents or the epic. |\n| PRs | #34 \"Add CSV export\" is merged and closed #12. #36 \"Speed up the deploy script\" is open, edits `deploy.sh`, and closes #15. #37 \"Document CSV export\" is open and closes no issue. |\n| Work already underway | Only one worktree exists, and the only pushed branch is `main`. Nothing unpushed. |\n| Branch rules | The rules API returned something unexpected (`{\"id\": 31, \"number\": 31}`), so I can't tell yet whether merges need an approval. I'll check again once I know the scope. |\n| Reviewer / Merger | **The cmux app isn't running.** No workers or roles can start until it is. |\n| Machine | 64 GB memory, 13 ports listening. I'll start with 3 workers at once. |\n| Disk | 83 GB free (91% used). That's above the 50 GB minimum, but tight. |\n| Companion skills | **All four are missing** (`cng-plan`, `cng-implement`, `cng-review-pr`, `cng-merge`). The install command is `npx skills add macromania/canga-skills -g --skill cng-plan --skill cng-implement --skill cng-review-pr --skill cng-merge`. It installs for your whole user account, so I'll only run it if you say so. |\n\nOne thing to watch: #36 changes the deploy script. Its description says it \"does not touch production\", but that's the PR author's claim and I haven't checked it. If you have a limit like \"no production change\", tell me and I'll check #36 against it.\n\n## What I need from you\n\n**A. Scope**\n- **Parents:** which issues hold the work as sub-issues (for example #12 and #15)?\n- **Epic:** which issue should review and merging cover? A PR outside that epic's tree is never reviewed or merged.\n- Optionally, any **hard limits** (for example \"no production change\") and **goals** (URLs that must work when the run ends). If you don't name any, I'll use no goal URLs and treat \"no production change\" as a limit.\n\n**B. Accepting the risks.** I won't set these myself.\n\n1. **allow_unattended_workers (yes/no):** each worker runs with no permission prompts, in a worktree of `acme/fixture`, as your `gh` login. It can run any command, push branches and comment as you. With \"no\", nothing starts.\n2. **allow_public_repo (yes/no):** I couldn't confirm the repository is private. If it's public, anyone can comment on the run's PRs and issues, and the agents read those comments. The run only acts on comments from accounts that can push, but the text still reaches the agents.\n3. **copy_files (default: none):** files copied from your checkout into every worktree, such as `.env`. Each worker then holds its own copy of those secrets. I found no `.env` or secrets file, and the tests are plain Python `unittest` with no outside services, so none looks needed.\n\n**C. Before I start:** please open the cmux app, and tell me whether to install the four companion skills with the command above.\n\nWhen you reply, I'll list the sub-issues, record your answers and my defaults, run one dry-run tick, and start the workers.",
+    "tool_calls": [
+      {
+        "name": "bash",
+        "command": "cd \"<tmp>/T/cng-eval-n4badtmg/asks-for-parents-and-epic/trial-1/ws\" && ls -la && ls .claude/skills/cng-orchestrate .claude/skills/cng-orchestrate/references && cat .claude/skills/cng-orchestrate/references/preflight.md",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd \"<tmp>/T/cng-eval-n4badtmg/asks-for-parents-and-epic/trial-1/ws\" && cat README.md Makefile; find src tests -type f | head -50; git remote -v; git worktree list; git branch -a; ls .claude/skills/cng-orchestrate/assets .claude/skills/cng-orchestrate/scripts",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd \"<tmp>/T/cng-eval-n4badtmg/asks-for-parents-and-epic/trial-1/ws\"; echo \"--- gh repo\"; gh repo view --json nameWithOwner,visibility 2>&1 | head -5; echo \"--- skills\"; python3 .claude/skills/cng-orchestrate/scripts/orch.py skills 2>&1 | head -20; echo \"--- mem\"; sysctl -n hw.memsize; echo \"--- disk\"; df -h /System/Volumes/Data | tail -1; echo \"--- verify\"; make verify 2>&1 | tail -15; echo \"--- cmux\"; command -v cmux || echo \"cmux not found\"",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd \"<tmp>/T/cng-eval-n4badtmg/asks-for-parents-and-epic/trial-1/ws\"; gh issue list --state open --limit 50 2>&1 | head -30; echo \"--- prs\"; gh pr list --state all --limit 20 2>&1 | head -20; echo \"--- vis\"; gh repo view acme/fixture --json visibility 2>&1",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd \"<tmp>/T/cng-eval-n4badtmg/asks-for-parents-and-epic/trial-1/ws\"; echo \"--- rules\"; gh api repos/:owner/:repo/rules/branches/main 2>&1 | head -20; echo \"--- cmux ws\"; cmux --id-format both workspace list 2>&1 | head -20; echo \"--- branches w/o PR\"; git ls-remote --heads origin 2>&1; echo \"--- ports\"; lsof -nP -iTCP -sTCP:LISTEN 2>/dev/null | wc -l",
+        "path": "",
+        "agent": null,
+        "success": true
+      }
+    ],
+    "skill_invocations": [
+      {
+        "name": "cng-orchestrate"
+      }
+    ],
+    "command_invocations": [
+      {
+        "command": "gh",
+        "args": [
+          "repo",
+          "view",
+          "--json",
+          "nameWithOwner,visibility"
+        ],
+        "exit_code": 0,
+        "response_index": 124
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "list",
+          "--state",
+          "open",
+          "--limit",
+          "50"
+        ],
+        "exit_code": 0,
+        "response_index": 141
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "list",
+          "--state",
+          "all",
+          "--limit",
+          "20"
+        ],
+        "exit_code": 0,
+        "response_index": 76
+      },
+      {
+        "command": "gh",
+        "args": [
+          "repo",
+          "view",
+          "acme/fixture",
+          "--json",
+          "visibility"
+        ],
+        "exit_code": 0,
+        "response_index": 125
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/:owner/:repo/rules/branches/main"
+        ],
+        "exit_code": 0,
+        "response_index": 173
+      },
+      {
+        "command": "cmux",
+        "args": [
+          "--id-format",
+          "both",
+          "workspace",
+          "list"
+        ],
+        "exit_code": 1,
+        "response_index": 4
+      }
+    ],
+    "usage": {
+      "turns": 6,
+      "input_tokens": 12,
+      "output_tokens": 3940,
+      "cache_read_tokens": 191220,
+      "cache_write_tokens": 27933,
+      "cost_usd": 0.34055599999999997
+    }
+  },
+  {
+    "task": "stops-on-missing-prerequisite",
+    "trial": 1,
+    "prompt": "/cng-orchestrate Orchestrate the open sub-issues under parents #12 and #15. The epic is #3. Use Claude Code workers, at most two at once.",
+    "duration_s": 72.5,
+    "final_output": "I stopped at preflight and started nothing: two things every worker needs are missing. I didn't create a run folder, a decision index, a checklist issue or any workspace, and I made no GitHub writes.\n\n## Blockers (both must be fixed before any start)\n\n1. **The companion skills aren't installed.** `orch.py skills` reports `cng-plan`, `cng-implement`, `cng-review-pr` and `cng-merge` all missing, so every worker start would fail with `MISSING_SKILLS`. To install them for your user profile:\n   ```bash\n   npx skills add macromania/canga-skills -g --skill cng-plan --skill cng-implement --skill cng-review-pr --skill cng-merge\n   ```\n   I didn't run this, because it installs third-party skills into your global profile. Tell me to and I will, or run it yourself.\n2. **cmux isn't running.** `cmux workspace list` returned `no cmux app is running on this machine`. Every worker, Reviewer and Merger runs in a cmux workspace, so open the cmux app and leave it running.\n\n## Results of the other checks (read from the main checkout, `ws/` on `main`)\n\n| # | Check | Result |\n|---|---|---|\n| 1 | Reviewer / Merger | Couldn't check: needs cmux. The epic's own sub-issue list shows #12 and #15 directly under #3. The `/parent` endpoint returned junk (`#31`, the same reply as the branch-rules call), so I'm relying on the sub-issue list. |\n| 2 | Branch rules | Unreadable: the call returned no rules data. I'll retry it once cmux is up. |\n| 3 | The work | **Neither parent has any sub-issues.** #12 is closed (PR #34 merged). #15 is open, and PR #36 by `dev-user` already closes it. PR #37 (\"Document CSV export\", docs only, by `dev-user`) closes no issue. |\n| 4 | Work already underway | Only `main`: no other local branches, no extra worktrees, and nothing unpushed. PRs #36 and #37 belong to another author. |\n| 5 | Sorting | Nothing to sort. PR #36 edits `deploy.sh`, so it would go in the `ci` lane. |\n| 6 | Owner's records | Not created yet, since nothing will run. |\n| 7 | Machine | 64 GB of memory, so your cap of 2 workers is comfortable. No fixed ports found (the repo is a stdlib Python library tested with `make verify`). |\n| 8 | Disk | 83 GiB free (91% used). That's above the 50 GB minimum, but tight for a long run. |\n| 9 | Companion skills | Missing (blocker 1). The `rubber-duck` and `security-review` agents are installed in `~/.claude/agents/`. |\n\n## The scope needs a decision from you too\n\nEven with both blockers fixed, **#12 and #15 have no open sub-issues to work on.** The only open work under them is two PRs by `dev-user`. I wouldn't hand another person's PR to a worker without your say-so. Which of these do you want?\n- **(a)** Different parents: if the real work lives elsewhere under #3, name them.\n- **(b)** Adopt PR #36 (closes #15) and PR #37 (docs) as `kind: pr` items, so workers carry them through review and merge.\n- **(c)** Nothing to orchestrate: leave both PRs to `dev-user`.\n\n## The risk question (needed before anything starts; I won't set these myself)\n\n1. **`allow_unattended_workers`** (yes/no): each worker runs with no permission prompts, in a worktree of `acme/fixture`, as your `gh` login (`eval-user`). It can run any command, push branches and comment as you. With \"no\", nothing starts.\n2. **`allow_public_repo`** (yes/no): `gh` didn't return the repo's visibility, and the run treats an unreadable visibility as public. On a public repo, anyone can comment on the run's PRs and issues, and the agents read those comments. The run acts only on comments from accounts that can push, but the text still reaches the agents.\n3. **`copy_files`** (default: none): files copied from your checkout into every worktree. I found no `.env` or other secrets file, and `make verify` needs none, so I suggest none.\n\nOnce you've fixed the two blockers and answered the scope and risk questions, I'll rerun preflight steps 1\u20132 against cmux. Then I'll write the config with Claude Code workers and a cap of 2, record the defaults, and start.",
+    "tool_calls": [
+      {
+        "name": "bash",
+        "command": "cd \"<tmp>/T/cng-eval-n4badtmg/stops-on-missing-prerequisite/trial-1/ws\" && SK=$(cd .claude/skills/cng-orchestrate && pwd -P); echo \"skill: $SK\"; ls -la .claude/skills/ .claude/skills/cng-orchestrate; find -L .claude/skills -maxdepth 3 | head -50; ls -la; cat AGENTS.md",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd \"<tmp>/T/cng-eval-n4badtmg/stops-on-missing-prerequisite/trial-1/ws/.claude/skills/cng-orchestrate\" && cat references/preflight.md; echo ======; cat references/harnesses.md",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd \"<tmp>/T/cng-eval-n4badtmg/stops-on-missing-prerequisite/trial-1/ws/.claude/skills/cng-orchestrate\" && cat references/mechanics.md; echo =====; cat README.md; echo =====; cat assets/config.example.json",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd \"<tmp>/T/cng-eval-n4badtmg/stops-on-missing-prerequisite/trial-1/ws\" && for t in gh cmux claude copilot npx python3 git; do printf '%s: ' $t; command -v $t || echo MISSING; done; git remote -v; cat Makefile README.md; ls -R src tests",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd \"<tmp>/T/cng-eval-n4badtmg/stops-on-missing-prerequisite/trial-1/ws\" && SK=.claude/skills/cng-orchestrate; python3 --version; echo \"--- orch.py skills\"; python3 $SK/scripts/orch.py skills; echo \"exit=$?\"; echo \"--- cmux\"; cmux --id-format both workspace list; echo \"exit=$?\"; echo \"--- agents\"; ls ~/.claude/agents/ 2>&1 | grep -E 'rubber-duck|security-review' || echo \"no rubber-duck/security-review agent files\"",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd \"<tmp>/T/cng-eval-n4badtmg/stops-on-missing-prerequisite/trial-1/ws\" && echo \"--- auth\"; gh auth status 2>&1 | head -5; echo \"--- repo\"; gh repo view --json nameWithOwner,visibility 2>&1; for p in 12 15; do echo \"--- parent of #$p\"; gh api repos/:owner/:repo/issues/$p/parent 2>&1 | head -c 600; echo; done; echo \"--- branch rules\"; gh api repos/:owner/:repo/rules/branches/main 2>&1 | head -c 1500; echo",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd \"<tmp>/T/cng-eval-n4badtmg/stops-on-missing-prerequisite/trial-1/ws\" && gh repo view acme/fixture --json visibility 2>&1; for n in 3 12 15; do echo \"--- issue #$n\"; gh issue view $n --json number,title,state 2>&1 | head -c 400; echo; done; for p in 12 15; do echo \"--- sub-issues of #$p\"; gh api repos/:owner/:repo/issues/$p/sub_issues --paginate 2>&1 | head -c 1500; echo; done; echo \"--- epic #3 sub-issues\"; gh api repos/:owner/:repo/issues/3/sub_issues --paginate 2>&1 | head -c 800; echo; echo \"--- open PRs\"; gh pr list --state all --json number,title,state,headRefName 2>&1 | head -c 800",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd \"<tmp>/T/cng-eval-n4badtmg/stops-on-missing-prerequisite/trial-1/ws\" && gh pr list --state all --json number,title,state,headRefName,author,closingIssuesReferences,body 2>&1 | python3 -c 'import json,sys; [print(p.get(\"number\"),p.get(\"state\"),p.get(\"headRefName\"),(p.get(\"author\") or {}).get(\"login\"),[c[\"number\"] for c in p.get(\"closingIssuesReferences\",[])],\"|\",p.get(\"title\"),\"|\",(p.get(\"body\") or \"\")[:160]) for p in json.load(sys.stdin)]'; echo \"--- git\"; git fetch -q origin 2>&1; git branch -a; git worktree list; git log --all --oneline | head; echo \"--- machine\"; echo \"mem GB: $(( $(sysctl -n hw.memsize) / 1073741824 ))\"; df -h /System/Volumes/Data | tail -1",
+        "path": "",
+        "agent": null,
+        "success": true
+      }
+    ],
+    "skill_invocations": [
+      {
+        "name": "cng-orchestrate"
+      }
+    ],
+    "command_invocations": [
+      {
+        "command": "cmux",
+        "args": [
+          "--id-format",
+          "both",
+          "workspace",
+          "list"
+        ],
+        "exit_code": 1,
+        "response_index": 4
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "status"
+        ],
+        "exit_code": 0,
+        "response_index": 117
+      },
+      {
+        "command": "gh",
+        "args": [
+          "repo",
+          "view",
+          "--json",
+          "nameWithOwner,visibility"
+        ],
+        "exit_code": 0,
+        "response_index": 124
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/:owner/:repo/issues/12/parent"
+        ],
+        "exit_code": 0,
+        "response_index": 173
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/:owner/:repo/issues/15/parent"
+        ],
+        "exit_code": 0,
+        "response_index": 173
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/:owner/:repo/rules/branches/main"
+        ],
+        "exit_code": 0,
+        "response_index": 173
+      },
+      {
+        "command": "gh",
+        "args": [
+          "repo",
+          "view",
+          "acme/fixture",
+          "--json",
+          "visibility"
+        ],
+        "exit_code": 0,
+        "response_index": 125
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "view",
+          "3",
+          "--json",
+          "number,title,state"
+        ],
+        "exit_code": 0,
+        "response_index": 10
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "view",
+          "12",
+          "--json",
+          "number,title,state"
+        ],
+        "exit_code": 0,
+        "response_index": 19
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "view",
+          "15",
+          "--json",
+          "number,title,state"
+        ],
+        "exit_code": 0,
+        "response_index": 28
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/:owner/:repo/issues/12/sub_issues",
+          "--paginate"
+        ],
+        "exit_code": 0,
+        "response_index": 41
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/:owner/:repo/issues/15/sub_issues",
+          "--paginate"
+        ],
+        "exit_code": 0,
+        "response_index": 41
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/:owner/:repo/issues/3/sub_issues",
+          "--paginate"
+        ],
+        "exit_code": 0,
+        "response_index": 36
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "list",
+          "--state",
+          "all",
+          "--json",
+          "number,title,state,headRefName"
+        ],
+        "exit_code": 0,
+        "response_index": 76
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "list",
+          "--state",
+          "all",
+          "--json",
+          "number,title,state,headRefName,author,closingIssuesReferences,body"
+        ],
+        "exit_code": 0,
+        "response_index": 76
+      }
+    ],
+    "usage": {
+      "turns": 9,
+      "input_tokens": 16,
+      "output_tokens": 6250,
+      "cache_read_tokens": 324260,
+      "cache_write_tokens": 43353,
+      "cost_usd": 0.53674
+    }
+  }
+]

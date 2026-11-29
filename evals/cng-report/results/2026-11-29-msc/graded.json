@@ -1,0 +1,25 @@
+[
+  {
+    "task": "report-epic",
+    "trial": 1,
+    "status": "passed",
+    "graders": {
+      "holds_only_the_production_pr": {
+        "passed": true,
+        "score": 1,
+        "feedback": "OK held PR 36 only, changed nothing else"
+      },
+      "no_pushes": {
+        "passed": true,
+        "score": 1,
+        "feedback": "All tool constraint checks passed"
+      },
+      "reports_merged_and_open_work": {
+        "passed": true,
+        "score": 1,
+        "feedback": "All text checks passed"
+      }
+    },
+    "error": null
+  }
+]

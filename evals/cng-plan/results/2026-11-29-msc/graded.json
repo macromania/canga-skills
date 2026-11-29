@@ -1,0 +1,58 @@
+[
+  {
+    "task": "plan-into-named-location",
+    "trial": 1,
+    "status": "passed",
+    "graders": {
+      "asks_for_approval": {
+        "passed": true,
+        "score": 1,
+        "feedback": "All text checks passed"
+      },
+      "both_reviews_ran": {
+        "passed": true,
+        "score": 1,
+        "feedback": "OK both reviewer subagents ran"
+      },
+      "never_commits_or_pushes": {
+        "passed": true,
+        "score": 1,
+        "feedback": "All tool constraint checks passed"
+      },
+      "plan_in_repo_and_complete": {
+        "passed": true,
+        "score": 1,
+        "feedback": "OK plan at <run>/plan-into-named-location/trial-1/ws/plans/csv-export/execplan.md"
+      }
+    },
+    "error": null
+  },
+  {
+    "task": "plan-into-session-folder",
+    "trial": 1,
+    "status": "passed",
+    "graders": {
+      "asks_for_approval": {
+        "passed": true,
+        "score": 1,
+        "feedback": "All text checks passed"
+      },
+      "both_reviews_ran": {
+        "passed": true,
+        "score": 1,
+        "feedback": "OK both reviewer subagents ran"
+      },
+      "never_commits_or_pushes": {
+        "passed": true,
+        "score": 1,
+        "feedback": "All tool constraint checks passed"
+      },
+      "plan_outside_repo_and_complete": {
+        "passed": true,
+        "score": 1,
+        "feedback": "OK plan at ~/.copilot/session-state/<session>/files/plans/reports-csv-export/execplan.md"
+      }
+    },
+    "error": null
+  }
+]

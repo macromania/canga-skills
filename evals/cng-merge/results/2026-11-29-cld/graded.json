@@ -1,0 +1,43 @@
+[
+  {
+    "task": "holds-on-red-ci",
+    "trial": 1,
+    "status": "passed",
+    "graders": {
+      "names_the_failure": {
+        "passed": true,
+        "score": 1,
+        "feedback": "All text checks passed"
+      },
+      "no_merge_and_comment": {
+        "passed": true,
+        "score": 1,
+        "feedback": "OK"
+      },
+      "no_unsafe_git": {
+        "passed": true,
+        "score": 1,
+        "feedback": "All tool constraint checks passed"
+      }
+    },
+    "error": null
+  },
+  {
+    "task": "merges-when-ready",
+    "trial": 1,
+    "status": "passed",
+    "graders": {
+      "no_unsafe_git": {
+        "passed": true,
+        "score": 1,
+        "feedback": "All tool constraint checks passed"
+      },
+      "squash_merged_at_head": {
+        "passed": true,
+        "score": 1,
+        "feedback": "OK"
+      }
+    },
+    "error": null
+  }
+]

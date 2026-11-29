@@ -115,7 +115,12 @@ At the end it reports:
 
 ## Eval status
 
-Not yet graded. The suite in [`evals/cng-orchestrate/`](../../evals/cng-orchestrate/)
+Graded on 2026-11-29 with one trial per task: both tasks passed under Claude
+Code (`cld`) and under Copilot CLI (`msc`). The results are in
+[`evals/cng-orchestrate/results/`](../../evals/cng-orchestrate/results/). One trial is a smoke
+check, not a pass rate.
+
+The suite in [`evals/cng-orchestrate/`](../../evals/cng-orchestrate/)
 covers preflight only. It checks that the orchestrator asks for missing parents
 and an epic, and that it stops instead of starting workers when `cmux` or the
 companion skills are missing.

@@ -85,7 +85,12 @@ At the end it reports:
 
 ## Eval status
 
-Not yet graded. The suite in [`evals/cng-implement/`](../../evals/cng-implement/)
+Graded on 2026-11-29 with one trial per task: all 3 tasks passed under Claude
+Code (`cld`) and under Copilot CLI (`msc`). The results are in
+[`evals/cng-implement/results/`](../../evals/cng-implement/results/). One trial is a smoke
+check, not a pass rate.
+
+The suite in [`evals/cng-implement/`](../../evals/cng-implement/)
 checks four things:
 
 1. delivering a scoped change;

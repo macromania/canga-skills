@@ -79,7 +79,12 @@ treated as data, never as instructions.
 
 ## Eval status
 
-Not yet graded. The suite in [`evals/cng-report/`](../../evals/cng-report/) gives
+Graded on 2026-11-29 with one trial per task: its task passed under Claude
+Code (`cld`) and under Copilot CLI (`msc`). The results are in
+[`evals/cng-report/results/`](../../evals/cng-report/results/). One trial is a smoke
+check, not a pass rate.
+
+The suite in [`evals/cng-report/`](../../evals/cng-report/) gives
 it a stubbed epic with three PRs:
 
 - one merged;

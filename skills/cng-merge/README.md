@@ -67,7 +67,12 @@ The schedule stops when the PR merges or closes.
 
 ## Eval status
 
-Not yet graded. The suite in [`evals/cng-merge/`](../../evals/cng-merge/) checks
+Graded on 2026-11-29 with one trial per task: both tasks passed under Claude
+Code (`cld`) and under Copilot CLI (`msc`). The results are in
+[`evals/cng-merge/results/`](../../evals/cng-merge/results/). One trial is a smoke
+check, not a pass rate.
+
+The suite in [`evals/cng-merge/`](../../evals/cng-merge/) checks
 two cases against a stubbed PR:
 
 - with a "ready" review and green CI, it squash-merges pinned to the head commit;

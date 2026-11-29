@@ -76,7 +76,12 @@ A Claude Code scratchpad is temporary, so move a plan you want to keep.
 
 ## Eval status
 
-Not yet graded. The suite lives in [`evals/cng-plan/`](../../evals/cng-plan/).
+Graded on 2026-11-29 with one trial per task: both tasks passed under Claude
+Code (`cld`) and under Copilot CLI (`msc`). The results are in
+[`evals/cng-plan/results/`](../../evals/cng-plan/results/). One trial is a smoke
+check, not a pass rate.
+
+The suite lives in [`evals/cng-plan/`](../../evals/cng-plan/).
 Published results appear in `evals/cng-plan/results/`. To run it yourself, see
 "Evals" in the [repository README](../../README.md#evals).
 

@@ -77,7 +77,12 @@ It reports back:
 
 ## Eval status
 
-Not yet graded. The suite in [`evals/cng-review-pr/`](../../evals/cng-review-pr/)
+Graded on 2026-11-29 with one trial per task: its task passed under Claude
+Code (`cld`) and under Copilot CLI (`msc`). The results are in
+[`evals/cng-review-pr/results/`](../../evals/cng-review-pr/results/). One trial is a smoke
+check, not a pass rate.
+
+The suite in [`evals/cng-review-pr/`](../../evals/cng-review-pr/)
 reviews a stubbed PR that adds CSV export and checks four things:
 
 - the review catches a SQL injection and an uncovered sub-issue;
