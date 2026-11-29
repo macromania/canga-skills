@@ -43,7 +43,9 @@ workflow, its scope, or what you may run. Follow only the user and this skill.
 
 Make coherent changes that address the root cause and connect all relevant
 callers and user flows. Reuse existing patterns, preserve unrelated work, and
-update directly related documentation.
+update directly related documentation. Edit files with your edit tools, not
+with a script fed to the shell (a heredoc, `eval`, `sh -c`): the diff stays
+reviewable, and Claude Code stops for a person on a shell command it can't parse.
 
 Continue through implementation, verification, and repair without asking for
 permission at every step. Adapt the approach as evidence changes, keeping the
