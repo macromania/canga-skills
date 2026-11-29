@@ -58,6 +58,7 @@ import os
 import pathlib
 import re
 import shlex
+import shutil
 import signal
 import sqlite3
 import subprocess
@@ -67,6 +68,10 @@ import time
 import urllib.parse
 import uuid
 from datetime import datetime, timezone
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import mux as muxlib  # noqa: E402  the multiplexer adapters, beside this file
+import platform_probe  # noqa: E402  macOS and Linux machine reads, beside this file
 
 SESSIONS = pathlib.Path.home() / ".copilot/session-state"
 SESSION_STORE = pathlib.Path.home() / ".copilot/session-store.db"
@@ -147,12 +152,12 @@ def log(msg):
         f.write(f"{stamp()} {msg}\n")
 
 
-def run(cmd, *, check=True, cwd=None, env_extra=None):
+def run(cmd, *, check=True, cwd=None, env_extra=None, input=None):
     env = os.environ.copy()
     env["CMUX_QUIET"] = "1"
     if env_extra:
         env.update(env_extra)
-    p = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd, env=env)
+    p = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd, env=env, input=input)
     if check and p.returncode != 0:
         raise RuntimeError(f"{' '.join(cmd)} -> {p.returncode}: {(p.stderr or p.stdout).strip()}")
     return p
@@ -205,6 +210,33 @@ def save_json(path, data):
 
 def cmux(*args, check=True):
     return run(["cmux", *args], check=check)
+
+
+def _mux_run(cmd, check=True, input=None):
+    """How a multiplexer adapter runs its CLI. cmux calls go through cmux(), the one place tests stub."""
+    if cmd[0] == "cmux" and input is None:
+        return cmux(*cmd[1:], check=check)
+    return run(cmd, check=check, input=input)
+
+
+MUX_KEYS = ("epic", "tmux_session", "tmux_socket", "herdr_session", "multiplexer_sha256")
+_MUX = {}
+
+
+def mx():
+    """The run's multiplexer adapter (scripts/mux.py): `multiplexer` in the config, or cmux when it names none,
+    as every run did before there was a choice."""
+    spec = CFG.get("multiplexer") or "cmux"
+    key = (spec, str(DIR), json.dumps({k: CFG.get(k) for k in MUX_KEYS}, sort_keys=True, default=str))
+    if key not in _MUX:
+        _MUX.clear()
+        _MUX[key] = muxlib.load(spec, run=_mux_run, cfg=CFG, run_dir=DIR)
+    return _MUX[key]
+
+
+def wsid(target):
+    """A target id in the multiplexer's one spelling: cmux upper-cases its UUIDs, tmux and herdr keep theirs."""
+    return mx().norm(target or "")
 
 
 def load(path, default):
@@ -272,6 +304,57 @@ def companion_dirs():
     return dirs
 
 
+def cmd_mux(action, adapter=None, target=None, lines=40, have_dir=False):
+    """`mux detect`: the multiplexer a new run should use. `mux check`: the live probe (scripts/mux.py), for the
+    config's multiplexer, or `--adapter`, a bundled name or a file in the run folder not yet approved.
+    `mux list` and `mux read`: the run's targets and a target's screen, whatever the multiplexer."""
+    if action == "detect":
+        name, why = muxlib.detect()
+        installed = [n for n in muxlib.ADAPTERS if shutil.which(n)]
+        print(f"MUX {name or 'none'}: {why}")
+        print(f"installed: {', '.join(installed) or 'none'}")
+        if name is None:
+            sys.exit(1)
+        return
+    if action == "check":
+        spec = adapter or (CFG.get("multiplexer") if have_dir else None) or muxlib.detect()[0]
+        if not spec:
+            sys.exit("MUX none: no supported multiplexer found; install tmux, herdr, or cmux on macOS")
+        cfg = CFG if have_dir else {"tmux_session": f"cng-probe-{os.getpid()}"}
+        try:
+            m = muxlib.load(spec, run=_mux_run, cfg=cfg, run_dir=DIR if have_dir else None, approved_only=False)
+        except muxlib.MuxError as e:
+            sys.exit(str(e))
+        ok, out = muxlib.probe(m, DIR if have_dir else pathlib.Path.cwd())
+        print(f"PROBE {m.name}: {'passed' if ok else 'FAILED'}")
+        print("\n".join(f"  {line}" for line in out))
+        if ok and spec not in muxlib.ADAPTERS:
+            path = pathlib.Path(spec) if pathlib.Path(spec).is_absolute() else DIR / spec
+            print(f"  sha256 {muxlib.sha256(path)}: ask the user to approve this adapter (references/preflight.md "
+                  "step 10); set multiplexer and multiplexer_sha256 only after they say yes")
+        if not ok:
+            sys.exit(1)
+        return
+    if action == "list":
+        for tid, w in workspaces().items():
+            print(f"{tid}\t{w['ref']}\t{w['name']}")
+        return
+    if action == "read":
+        screen = read_screen(target, lines)
+        if screen is None:
+            sys.exit(f"couldn't read {target!r} in {mx().name}")
+        print(screen, end="" if screen.endswith("\n") else "\n")
+
+
+def cmd_machine(have_dir):
+    """Cores, memory, load, free memory, and free disk where the worktrees go, on macOS or Linux."""
+    root = CFG.get("worktree_root") if have_dir else None
+    path = pathlib.Path(root).expanduser() if root else pathlib.Path.home()
+    while not path.exists() and path != path.parent:
+        path = path.parent
+    print("\n".join(platform_probe.summary(path)))
+
+
 def cmd_skills():
     """Print where each companion skill's SKILL.md is, and exit 1 with the install command if one is missing."""
     missing = []
@@ -335,7 +418,7 @@ def orchestrator_workspace():
     looped = load(DIR / "loop.json", {})
     if looped.get("orchestrator_name"):
         return looped["orchestrator_name"]
-    me = os.environ.get("CMUX_WORKSPACE_ID", "").upper()
+    me = wsid(mx().self_id())
     return workspaces().get(me, {}).get("name", "Orchestrator")
 
 
@@ -478,24 +561,16 @@ def open_pr_closers():
     return closers
 
 
-# ---------- cmux and processes ----------
+# ---------- the multiplexer and processes ----------
 
 
 def workspaces():
-    out = cmux("--id-format", "both", "workspace", "list").stdout
-    found = {}
-    for line in out.splitlines():
-        m = re.search(
-            r"(workspace:\d+)\s+([0-9A-Fa-f-]{36})\s+(.*?)(?:\s+\[selected\])?$",
-            line.strip().lstrip("* "),
-        )
-        if m:
-            found[m.group(2).upper()] = {"ref": m.group(1), "name": m.group(3).strip()}
-    return found
+    """{target id: {"ref", "name"}} for every live target in the run's multiplexer."""
+    return mx().list()
 
 
 def process_table():
-    return run(["ps", "-axo", "command"]).stdout
+    return platform_probe.process_table()
 
 
 def session_log(sid):
@@ -519,19 +594,14 @@ CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]+")
 
 
 def send(ws_uuid, text):
-    # cmux falls back to the caller's workspace when --workspace is empty, which
-    # types into the orchestrator's own input. Refuse both cases.
-    if not ws_uuid or not UUID_RE.fullmatch(ws_uuid):
-        raise RuntimeError(f"refusing to send without a workspace UUID (got {ws_uuid!r})")
-    if ws_uuid == os.environ.get("CMUX_WORKSPACE_ID", "").upper():
-        raise RuntimeError("refusing to send into the orchestrator's own workspace")
+    # An empty or malformed target, or the orchestrator's own pane, would put the text in the orchestrator's
+    # own input (cmux falls back to the caller's workspace on an empty one): mux refuses both, even in a dry run.
+    mx().target(ws_uuid)
     if DRY:
         return
     # Pasted, not typed: typed text turns `\n` and `\r` into Enter, so a title or path could submit early or
     # run a second command. One line, and the only Enter is ours.
-    cmux("send", "--workspace", ws_uuid, "--paste", CONTROL_CHARS.sub(" ", text))
-    time.sleep(0.3)
-    cmux("send-key", "--workspace", ws_uuid, "Enter")
+    mx().send_line(ws_uuid, text)
 
 
 def send_message(ws_uuid, sid, text):
@@ -549,7 +619,7 @@ def send_message(ws_uuid, sid, text):
 def set_ws_status(ws_uuid, text):
     if DRY or not ws_uuid:
         return
-    cmux("set-status", "orch", text[:80], "--workspace", ws_uuid, check=False)
+    mx().status(ws_uuid, text)
 
 
 # ---------- items ----------
@@ -771,13 +841,13 @@ def render_prompt(it, loop=False, pr=None):
     if CFG.get("port_lock"):
         rules += (
             "- **Shared ports:** run every command that starts a server on a fixed port through the lock: "
-            f"`lockf -k -t 10800 {CFG['port_lock']} <command>`. {CFG.get('port_lock_covers', '')} Without the "
+            f"`{platform_probe.lock_cmd(CFG['port_lock'], 10800)} <command>`. {CFG.get('port_lock_covers', '')} Without the "
             "lock you can test another worktree's server and get a wrong answer.\n"
         )
     if it.get("heavy_lock_file"):
         template = CFG.get("heavy_slot_rule") or (
             "Hold `{file}` for every heavy command (a browser suite, a production build, or a full gate): "
-            "`lockf -k -t 3600 {file} <command>`. The orchestrator gives each worker one of a few lock files so "
+            f"`{platform_probe.lock_cmd('{file}', 3600)} <command>`. The orchestrator gives each worker one of a few lock files so "
             "only that many heavy runs happen at once on this machine."
         )
         rules += f"- **Your heavy-run slot:** {template.format(file=it['heavy_lock_file'])}\n"
@@ -1069,21 +1139,9 @@ def worker_cmd(it, rt, first, message=None):
 
 
 def new_workspace(name, description, cwd):
-    """Create a cmux workspace and return (ref, UUID).
-
-    `workspace create` prints only `OK workspace:<n>`, whatever --id-format says, so resolve
-    the UUID from the list, which can lag a fresh create by a moment."""
-    out = cmux("workspace", "create", "--name", name, "--description", description, "--cwd", cwd).stdout
-    m = re.search(r"\b(workspace:\d+)\b", out)
-    if not m:
-        raise RuntimeError(f"could not read the new workspace from: {out!r}")
-    ref = m.group(1)
-    for _ in range(20):
-        ws_uuid = next((u for u, w in workspaces().items() if w["ref"] == ref), None)
-        if ws_uuid:
-            return ref, ws_uuid
-        time.sleep(0.5)
-    raise RuntimeError(f"{ref} is not in the workspace list")
+    """Open a target (a cmux workspace, a tmux window, a herdr workspace) with a shell in `cwd`; return (ref, id).
+    The id is stored as `ws_uuid` whatever the multiplexer: the field kept its name from the cmux-only days."""
+    return mx().create(name, description, cwd)
 
 
 def open_workspace(it, rt, first):
@@ -1167,12 +1225,12 @@ def spawn(it, rt):
 
 def close_worker(n, rt, why):
     if rt.get("ws_uuid") and not DRY:
-        r = cmux("workspace", "close", "--workspace", rt["ws_uuid"], "--force", check=False)
-        if r.returncode != 0 and rt["ws_uuid"].upper() in workspaces():
+        closed, err = mx().close(rt["ws_uuid"])
+        if not closed and wsid(rt["ws_uuid"]) in workspaces():
             # The worker may still be running there: stay active, keep its slot and its
             # worktree, and try the close again on the next tick.
             rt["close_failed_at"] = stamp()
-            log(f"close failed #{n}: {(r.stderr or r.stdout).strip()[:120]}")
+            log(f"close failed #{n}: {err[:120]}")
             return f"ATTENTION #{n}: {why}, but its workspace didn't close; retrying next tick (worktree kept)"
     rt["status"] = "done"
     rt["closed_at"] = stamp()
@@ -1213,17 +1271,12 @@ def retry_kept_worktrees(st, out, attention):
         if result == " (worktree removed)" or result == "":
             out.append(f"REMOVED #{key}: worktree{result or ' already gone'}")
         else:
-            attention.append(f"ATTENTION #{key}:{result}; back it up and remove it as in orchestrator.md step 8")
+            attention.append(f"ATTENTION #{key}:{result}; back it up and remove it as in references/preflight.md step 8")
 
 
 def process_cwds():
-    """Working directories of running processes, and whether the scan worked.
-
-    A non-zero exit means lsof skipped something, so a partial list counts as a failed scan:
-    the process it missed may be the one inside the worktree."""
-    r = subprocess.run(["lsof", "-d", "cwd", "-Fn"], capture_output=True, text=True)
-    paths = [line[1:] for line in r.stdout.splitlines() if line.startswith("n")]
-    return (r.returncode == 0 and bool(paths)), paths
+    """Working directories of running processes, and whether the scan worked (scripts/platform_probe.py)."""
+    return platform_probe.process_cwds()
 
 
 def remove_clean_worktree(wt):
@@ -1961,11 +2014,10 @@ def machine_lines(st, out, attention):
     conf = {"load_max": 30, "min_free_pct": 10, "hot_minutes": 20, **CFG.get("machine", {})}
     if conf.get("enabled") is False:
         return
-    try:
-        load15 = float(run(["sysctl", "-n", "vm.loadavg"]).stdout.strip(" {}\n").split()[2])
-        free = int(re.search(r"free percentage:\s*(\d+)%", run(["memory_pressure"]).stdout).group(1))
-    except (RuntimeError, OSError, AttributeError, IndexError, ValueError):
+    reading = platform_probe.load_and_free()
+    if reading is None:
         return
+    load15, free = reading
     out.append(f"MACHINE load15={load15:.1f} free={free}%")
     ms = st.setdefault("machine", {})
     hot = load15 > conf["load_max"] or free < conf["min_free_pct"]
@@ -2264,7 +2316,7 @@ def restart_session(it, rt, fresh, first=False, force=False):
     whose old id stays in `previous_sessions` so its spend still counts. Raises RuntimeError and changes
     nothing when the screen shows a live write or the process won't exit."""
     ws, sid = rt["ws_uuid"], rt["session"]
-    screen = cmux("read-screen", "--workspace", ws, "--lines", "30", check=False).stdout or ""
+    screen = read_screen(ws, 30) or ""
     if not force and RISKY_SCREEN.search(screen):
         raise RuntimeError("the screen shows a live write in progress; try again later or pass --force")
     if DRY:
@@ -2272,7 +2324,7 @@ def restart_session(it, rt, fresh, first=False, force=False):
     # One Escape stops a running turn. Never two, and none at an idle prompt: there a double
     # Escape opens the rewind menu (Copilot's and Claude Code's), whose next Enter can restore files.
     if screen_busy(screen):
-        cmux("send-key", "--workspace", ws, "Escape", check=False)
+        mx().key(ws, "Escape")
         time.sleep(3)
     stop_session(ws, sid)
     for _ in range(30):
@@ -2442,7 +2494,7 @@ def start_review_job(st, slot, p, head, rec):
         result=result))
     rec = dict(rec or {"role": slot})
     rec["mode"] = "jobs"
-    ws = (rec.get("workspace") or "").upper()
+    ws = wsid(rec.get("workspace"))
     new_ws = not ws or ws not in workspaces()
     if new_ws:
         # Named after the run folder: two runs on one epic would otherwise show two "Reviewer A #<epic>".
@@ -2499,7 +2551,7 @@ def review_jobs(st, out, attention, deep=True, deal=True):
         job = (rec or {}).get("job")
         if not job:
             continue
-        pr_n, label, ws = job["pr"], ROLE_LABELS[slot], rec["workspace"].upper()
+        pr_n, label, ws = job["pr"], ROLE_LABELS[slot], wsid(rec["workspace"])
         res = job_result(job)
         try:
             closed = (known_finished(pr_n) is not None) if not deal else pr_view(pr_n)["state"] != "OPEN"
@@ -3052,7 +3104,7 @@ def quick_tick(reads=True):
 
 
 def orchestrator_ws():
-    return (load(DIR / "loop.json", {}).get("orchestrator_ws") or "").upper()
+    return wsid(load(DIR / "loop.json", {}).get("orchestrator_ws"))
 
 
 def any_harness_on_screen(screen):
@@ -3064,7 +3116,7 @@ def wake_orchestrator(lines, conf):
     and the file that holds them. Never the lines themselves: they carry issue titles, which typed text could
     turn into commands."""
     ws = orchestrator_ws()
-    if not ws or not UUID_RE.fullmatch(ws):
+    if not mx().valid(ws):
         raise RuntimeError("loop.json names no orchestrator workspace; run `loop start` from it")
     if not any_harness_on_screen(read_screen(ws, 15)):
         raise RuntimeError("the orchestrator's session isn't on its screen")
@@ -3197,9 +3249,9 @@ def cmd_loop(action, once=False, dry=False, local=False):
     ls = load(DIR / "loop.json", {})
     alive = bool(ls.get("pid")) and pid_alive(ls["pid"])
     if action == "start":
-        me = os.environ.get("CMUX_WORKSPACE_ID", "").upper()
-        if not UUID_RE.fullmatch(me):
-            sys.exit("run `loop start` from the orchestrator's own cmux workspace: the loop wakes the workspace that started it")
+        me = wsid(mx().self_id())
+        if not mx().valid(me):
+            sys.exit(f"run `loop start` from the orchestrator's own {mx().name} pane: the loop wakes the pane that started it")
         if alive:
             sys.exit(f"LOOP already running (pid {ls['pid']}, {ls.get('ref')})")
         ref, ws = new_workspace(f"Orchestrator loop · {DIR.name}", f"The tick loop for epic #{CFG['epic']}", CFG["main_checkout"])
@@ -3336,7 +3388,7 @@ def cmd_roles_adopt(role, ws, session, prompt_file):
             f"no running process has `--session-id {session}` on its command line. Exit that session and "
             f"restart it with `{how}`, or start a new one with `roles start {role}`."
         )
-    rec = {"role": role, "workspace": ws.upper(), "ref": workspaces().get(ws.upper(), {}).get("ref"),
+    rec = {"role": role, "workspace": wsid(ws), "ref": workspaces().get(wsid(ws), {}).get("ref"),
            "session": session, "prompt": str(pathlib.Path(prompt_file).resolve()), "started": stamp()}
     save_json(role_file(role), rec)
     print(f"ADOPTED {ROLE_LABELS[role]} (session {session})")
@@ -3352,7 +3404,7 @@ def cmd_roles_retire(role, stop=False):
     rec = load(f, {})
     sid = rec.get("session") or (rec.get("job") or {}).get("session")
     if stop and sid and session_alive(sid):
-        if not stop_and_wait((rec.get("workspace") or "").upper(), sid, 30):
+        if not stop_and_wait(wsid(rec.get("workspace")), sid, 30):
             sys.exit(f"{ROLE_LABELS[role]}'s session {sid} didn't exit; it stays recorded")
     f.replace(f.with_suffix(f".retired-{int(time.time())}.json"))
     print(f"RETIRED {ROLE_LABELS[role]}" + (" and stopped its session" if stop and sid else ""))
@@ -3397,8 +3449,8 @@ def last_activity_minutes(sid):
 
 
 def read_screen(ws, lines=6):
-    r = cmux("read-screen", "--workspace", ws, "--lines", str(lines), check=False)
-    return None if r.returncode else r.stdout
+    """The target's last screen lines, or None when the multiplexer can't read it."""
+    return mx().read(ws, lines)
 
 
 def copilot_status_line(screen):
@@ -3604,10 +3656,10 @@ def health_check(st, act, out, attention, report_ok=False):
             job = rec.get("job")
             if job and rec.get("workspace"):
                 checked.append({"name": ROLE_LABELS[role], "kind": role, "session": job["session"],
-                                "ws": rec["workspace"].upper(), "limit": conf["role_minutes"], "rec": rec, "job": job})
+                                "ws": wsid(rec["workspace"]), "limit": conf["role_minutes"], "rec": rec, "job": job})
             continue
         checked.append({"name": ROLE_LABELS[role], "kind": role, "session": rec["session"],
-                        "ws": rec["workspace"].upper(), "limit": conf["role_minutes"], "rec": rec})
+                        "ws": wsid(rec["workspace"]), "limit": conf["role_minutes"], "rec": rec})
     problems = []
     for s in checked:
         sid = s["session"]
@@ -3813,7 +3865,7 @@ def reviewers_ensure(st, out, attention, assign=True):
                 attention.append(f"ATTENTION reviewers: couldn't start {ROLE_LABELS[role]}: {str(e)[:120]}")
                 break
             try:
-                send(roles["reviewer"]["workspace"].upper(), (
+                send(wsid(roles["reviewer"]["workspace"]), (
                     f"Orchestrator: {ROLE_LABELS[role]} now shares the reviews. From now on review only the PRs the "
                     "orchestrator assigns to you by message, and name the others as skipped. Keep your schedule."))
             except RuntimeError as e:
@@ -3837,7 +3889,7 @@ def reviewers_ensure(st, out, attention, assign=True):
             continue
         mine = sorted(pr for pr, r in assigned.items() if r == role)
         try:
-            send(roles[role]["workspace"].upper(), (
+            send(wsid(roles[role]["workspace"]), (
                 f"Orchestrator review assignment for {ROLE_LABELS[role]}: review {', '.join(f'#{p}' for p in mine)} "
                 f"at their current heads, oldest first, with the cng-review-pr skill ({skill_file('cng-review-pr')}) "
                 f"(new: {', '.join(f'#{p}' for p in added[role])}). "
@@ -4021,7 +4073,7 @@ def budget_lines(st, out, attention):
                    if rt.get("status") == "active" and rt.get("ws_uuid")]
         merger = load_roles().get("merger")
         if merger:
-            targets.append((merger["workspace"].upper(), merger.get("session")))
+            targets.append((wsid(merger["workspace"]), merger.get("session")))
         for ws, sid in targets:
             try:
                 # Never into a bare shell: the message holds backticks a shell would run.
@@ -4539,11 +4591,11 @@ def say_targets(target, st):
         if not rt or not rt.get("ws_uuid"):
             sys.exit(f"#{target} has no workspace")
         return [rt["ws_uuid"]]
-    role_ws = [r["workspace"].upper() for r in roles.values() if r.get("workspace")]
+    role_ws = [wsid(r["workspace"]) for r in roles.values() if r.get("workspace")]
     if target in roles:
         if not roles[target].get("workspace"):
             sys.exit(f"{ROLE_LABELS[target]} has no workspace yet")
-        return [roles[target]["workspace"].upper()]
+        return [wsid(roles[target]["workspace"])]
     if target == "workers":
         return workers
     if target == "roles":
@@ -4844,6 +4896,12 @@ def build_parser():
     rv.add_argument("--assign", action="store_true")
     sub.add_parser("budget")
     sub.add_parser("skills")
+    mu = sub.add_parser("mux")
+    mu.add_argument("action", choices=["detect", "check", "list", "read"])
+    mu.add_argument("target", nargs="?")
+    mu.add_argument("--adapter")
+    mu.add_argument("--lines", type=int, default=40)
+    sub.add_parser("machine")
     sc = sub.add_parser("snapclean")
     sc.add_argument("--apply", action="store_true")
     sm = sub.add_parser("switch-model")
@@ -4882,6 +4940,12 @@ def main():
     args = build_parser().parse_args()
     if args.cmd == "skills" and not args.dir:
         cmd_skills()  # a preflight check that needs no run folder
+        return
+    if args.cmd == "machine" and not args.dir:
+        cmd_machine(False)
+        return
+    if args.cmd == "mux" and args.action in ("detect", "check") and not args.dir:
+        cmd_mux(args.action, adapter=args.adapter)
         return
     if not args.dir:
         sys.exit("give the run folder with --dir or ORCH_DIR")
@@ -4970,6 +5034,12 @@ def dispatch(args):
         print("\n".join(out + attention))
     elif args.cmd == "skills":
         cmd_skills()
+    elif args.cmd == "mux":
+        if args.action == "read" and not args.target:
+            sys.exit("give the target: `mux read <id>` (see `mux list`)")
+        cmd_mux(args.action, adapter=args.adapter, target=args.target, lines=args.lines, have_dir=True)
+    elif args.cmd == "machine":
+        cmd_machine(True)
     elif args.cmd == "snapclean":
         cmd_snapclean(args.apply)
     elif args.cmd == "switch-model":

@@ -788,7 +788,8 @@ class RunLessons(RunDir):
         orch.send = lambda ws, text: (sent.append(text), alive.__setitem__(0, False) if text == "/exit" else None)
         orch.session_alive = lambda sid: alive[0]
         orch.time.sleep = lambda s: None
-        orch.save_state({"items": {"5": {"status": "active", "ws_uuid": "W", "session": "s1", "worktree": "/w"}}})
+        ws = "0A1B2C3D-0000-4000-8000-000000000005"  # a well-formed cmux id: mux reads and types into no other
+        orch.save_state({"items": {"5": {"status": "active", "ws_uuid": ws, "session": "s1", "worktree": "/w"}}})
         orch.restart_worker(5, False, fresh)
         return keys, sent, json.loads((self.dir / "state.json").read_text())["items"]["5"]
 

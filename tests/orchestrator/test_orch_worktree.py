@@ -98,6 +98,8 @@ class RemoveFinishedWorktree(unittest.TestCase):
         self.assertTrue(self.wt.exists())
 
     def test_partial_process_scan_keeps_worktree(self):
+        self.addCleanup(setattr, orch.platform_probe, "SYSTEM", orch.platform_probe.SYSTEM)
+        orch.platform_probe.SYSTEM = "Darwin"  # lsof is the macOS scan; Linux reads /proc
         partial = SimpleNamespace(returncode=1, stdout="p1\nn/somewhere/else\n", stderr="lsof: skipped")
         real_run = orch.subprocess.run
         orch.subprocess.run = lambda cmd, *a, **k: partial if cmd[0] == "lsof" else real_run(cmd, *a, **k)

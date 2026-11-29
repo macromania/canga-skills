@@ -338,8 +338,9 @@ class TickRules(Run):
         self.assertTrue(out[0].startswith("SWITCHED #5"))
 
     def test_the_cap_falls_only_after_sustained_load_and_comes_back(self):
-        load = {"v": "{ 40.0 41.0 42.0 }"}
-        orch.run = lambda args, **k: SimpleNamespace(stdout=load["v"] if args[0] == "sysctl" else "System-wide memory free percentage: 50%")
+        load = {"v": 42.0}
+        real, orch.platform_probe.load_and_free = orch.platform_probe.load_and_free, lambda: (load["v"], 50)
+        self.addCleanup(setattr, orch.platform_probe, "load_and_free", real)
         st = {}
         orch.CFG["max_active"] = 4
         out, attention = [], []
@@ -349,7 +350,7 @@ class TickRules(Run):
         orch.machine_lines(st, out, attention)
         self.assertTrue(attention[0].startswith("CAP_LOWERED max_active 4 -> 3"))
         self.assertEqual(json.loads((self.dir / "config.json").read_text())["max_active"], 3)
-        load["v"] = "{ 1.0 1.0 1.0 }"
+        load["v"] = 1.0
         orch.machine_lines(st, out, [])
         st["machine"]["calm_since"] -= 3601
         st["machine"]["changed_ts"] -= 1801
