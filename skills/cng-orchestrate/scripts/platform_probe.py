@@ -36,8 +36,9 @@ def process_cwds():
 
     On macOS a non-zero exit means lsof skipped something, so a partial list counts as a failed scan: the
     process it missed may be the one inside the worktree. On Linux, /proc gives each of the user's own
-    processes; another user's process that /proc won't show can't be one of the run's sessions, but one of the
-    user's own that hides its folder makes the scan fail, like a partial lsof."""
+    processes. It hides the folder of another user's process, and of the user's own non-dumpable ones (ssh-agent,
+    gpg-agent, a CI runner's); none of those is a session or a build that a worker started in its worktree, and
+    every Linux machine has some, so counting them as a failed scan would keep every worktree forever."""
     if is_mac():
         r = subprocess.run(["lsof", "-d", "cwd", "-Fn"], capture_output=True, text=True)
         paths = [line[1:] for line in r.stdout.splitlines() if line.startswith("n")]
@@ -50,16 +51,8 @@ def process_cwds():
     for pid in pids:
         try:
             paths.append(os.readlink(os.path.join(PROC, pid, "cwd")))
-        except (FileNotFoundError, ProcessLookupError):
-            continue  # exited during the scan
-        except PermissionError:
-            try:
-                mine = os.stat(os.path.join(PROC, pid)).st_uid == os.getuid()
-            except OSError:
-                continue
-            if mine:
-                return False, paths  # one of the user's own processes hides its folder: the scan can't vouch
-            continue  # another user's process
+        except (FileNotFoundError, ProcessLookupError, PermissionError):
+            continue  # exited during the scan, another user's, or one of the user's own that isn't dumpable
         except OSError:
             return False, paths
     return bool(paths), paths

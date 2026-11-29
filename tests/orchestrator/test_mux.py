@@ -515,6 +515,19 @@ class Platform(unittest.TestCase):
         self.assertEqual(platform_probe.load_and_free(), (1.25, 25))
         self.assertEqual(platform_probe.total_memory_bytes(), 16000000 * 1024)
 
+    def test_linux_skips_a_process_that_hides_its_folder(self):
+        for pid, target in (("10", "/srv/work/wt7"), ("11", "/hidden")):
+            (self.proc / pid).mkdir()
+            os.symlink(target, self.proc / pid / "cwd")
+        real = os.readlink
+
+        def readlink(path, *a, **k):
+            if str(path).endswith(os.path.join("11", "cwd")):
+                raise PermissionError(13, "Permission denied")  # a non-dumpable process, such as ssh-agent
+            return real(path, *a, **k)
+        with mock.patch.object(platform_probe.os, "readlink", readlink):
+            self.assertEqual(platform_probe.process_cwds(), (True, ["/srv/work/wt7"]))
+
     def test_linux_without_proc_cannot_vouch_for_a_scan(self):
         platform_probe.PROC = str(self.proc / "missing")
         self.assertEqual(platform_probe.process_cwds(), (False, []))
