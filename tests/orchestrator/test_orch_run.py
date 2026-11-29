@@ -218,6 +218,12 @@ class Brief(RunDir):
         it.update(extra)
         return it
 
+    def test_copilot_workers_get_the_edit_rule_without_the_claude_reason(self):
+        text = orch.render_prompt(self.it())
+        self.assertIn("**Edit files with your edit tools,**", text)
+        self.assertIn("The diff stays reviewable", text)
+        self.assertNotIn("removal check", text)
+
     def test_without_an_index_decisions_go_in_the_pr_and_nothing_waits(self):
         text = orch.render_prompt(self.it())
         self.assertIn("record the question, the options, the default, and why in your PR description", text)
@@ -1213,6 +1219,88 @@ class ClaudeHarness(RunDir):
         orch.health_check({"items": {}}, act=True, out=[], attention=attention)
         self.assertEqual(sent, [])
         self.assertIn("Claude Code shows on its screen", attention[0])
+
+    DENIAL = ("Permission for this command was denied by a built-in Claude Code safety check, not by the user. "
+              "The check stops removals that can delete far more than intended.")
+
+    def bash(self, tid, command):
+        return {"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": tid, "name": "Bash", "input": {"command": command}}]}}
+
+    def result(self, tid, text, as_list=False):
+        content = [{"type": "text", "text": text}] if as_list else text
+        return {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": tid, "content": content}]}}
+
+    def test_unchecked_removals_need_the_users_yes_and_bypass_mode(self):
+        var = "CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1 "
+        worker = lambda: orch.worker_cmd({"n": 5, "worktree": "/w"}, {"session": "sid"}, first=True)
+        role = lambda: orch.role_cmd("merger", {"session": "rsid"}, False, "'go'")
+        self.assertNotIn(var, worker(), "off unless the user says yes")
+        orch.CFG["allow_unchecked_removals"] = "true"
+        self.assertNotIn(var, worker(), "only a literal true counts")
+        orch.CFG["allow_unchecked_removals"] = True
+        for cmd in (worker(), role()):
+            self.assertIn(var + "claude ", cmd, "in the launch environment, which is the only place Claude Code reads it")
+        orch.CFG["worker_permission_mode"] = "auto"
+        self.assertNotIn(var, worker(), "Claude Code honours it only in bypassPermissions mode")
+        orch.CFG["harness"] = "copilot"
+        orch.CFG.pop("worker_permission_mode")
+        self.assertNotIn("CLAUDE_CODE_EVEN_MORE", worker())
+
+    def test_the_brief_says_how_to_edit_and_delete_and_why(self):
+        it = orch.defaults({"n": 5, "lane": "code", "parent": 1, "slug": "five", "title": "Five"}, None)
+        text = orch.render_prompt(it)
+        self.assertIn("**Edit files with your edit tools,** never with a script fed to the shell", text)
+        self.assertIn('or guard a variable as `"${DIR:?}"`', text)
+        self.assertIn("denies the command after two minutes", text)
+        self.assertIn(f"write it to `{orch.files_for(5)['q']}` as a `HUMAN:` item", text)
+        orch.CFG["allow_unchecked_removals"] = True
+        text = orch.render_prompt(it)
+        self.assertIn("turned Claude Code's removal check off for this run", text)
+        self.assertNotIn("denies the command after two minutes", text)
+
+    def test_a_safety_denial_in_the_log_wakes_the_orchestrator_once(self):
+        self.assertIn("SAFETY_DENIED", orch.WAKE_PREFIXES)
+        st = {"items": {"5": {"status": "active", "session": "sid"}}}
+        log = self.transcript("sid", [
+            self.bash("t1", "cd /w && python3 - <<'PYEOF'\np = 'Makefile'\nPYEOF"),
+            self.result("t1", self.DENIAL),
+            self.bash("t2", "make test"),
+            self.result("t2", "ok"),
+        ])
+        attention = []
+        orch.safety_denial_lines(st, attention)
+        self.assertEqual(attention, ["SAFETY_DENIED #5: Claude Code's removal check denied `cd /w && python3 - <<'PYEOF'`, "
+                                     "and no person approved it, so that step didn't run"])
+        orch.safety_denial_lines(st, attention)
+        self.assertEqual(len(attention), 1, "a denial is reported once")
+        with log.open("a") as fh:
+            fh.write(json.dumps(self.bash("t3", "sh -c 'x'")) + "\n")
+        orch.safety_denial_lines(st, attention)
+        self.assertEqual(len(attention), 1, "a command still waiting on its prompt isn't a denial yet")
+        with log.open("a") as fh:
+            fh.write(json.dumps(self.result("t3", self.DENIAL, as_list=True)) + "\n")
+        orch.safety_denial_lines(st, attention)
+        self.assertEqual(len(attention), 2)
+        self.assertIn("denied `sh -c 'x'`", attention[1], "the denial that landed after a read still names its command")
+        orch.safety_denial_lines(st, attention)
+        self.assertEqual(len(attention), 2)
+
+    def test_the_removal_countdown_is_named_and_left_to_deny(self):
+        screen = ("Bash command\n  python3 - <<'PYEOF'\n Do you want to proceed?\n > 1. Yes\n   2. No\n"
+                  " Claude Code will automatically block this request in 1:24, to avoid holding up an unattended session\n")
+        self.assertEqual(orch.screen_dialog(screen),
+                         "Claude Code's removal check, which denies the command in 1:24 unless someone approves it")
+        st = {"items": {"5": {"status": "active", "session": "sid", "ws_uuid": "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA",
+                              "spawned_at": ago(30)}}}
+        orch.session_alive = lambda sid: True
+        orch.read_screen = lambda ws, lines=6: screen
+        sent = []
+        orch.send = lambda ws, text: sent.append(text)
+        attention = []
+        orch.health_check(st, act=True, out=[], attention=attention)
+        self.assertEqual(sent, [])
+        self.assertIn("the user may approve it in that workspace if the command is safe; otherwise it is denied", attention[0])
 
     def test_the_brief_names_claude_tools(self):
         it = orch.defaults({"n": 5, "lane": "code", "parent": 1, "slug": "five", "title": "Five"}, None)

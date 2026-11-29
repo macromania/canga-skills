@@ -45,6 +45,7 @@ Under Claude Code, which gives a session no folder, make one such as
 ├── http-cache/         # stored GitHub replies and their ETags
 ├── finished-prs.json   # PRs that merged or closed, which the passes over every run PR skip
 ├── loop.json, wake-state.json  # the loop's process, the orchestrator's workspace, what woke it
+├── health-state.json, denials-state.json  # nudges and restarts; how far each Claude Code log was read for denials
 └── logs/               # orch.log; with the loop, tick-latest.txt, wake-latest.txt, ticks.log
 ```
 
@@ -72,6 +73,7 @@ optional keys:
 | `allow_unattended_workers` | must be `true` before any worker, Reviewer, Merger or review job starts: they run without permission prompts, in the repository's worktrees, with the run's `gh` login. Until then every start fails with `UNATTENDED_NOT_ALLOWED`. Only the user's yes to `references/preflight.md` step 10 sets it |
 | `skills` | the absolute path of a companion skill's `SKILL.md`, by name, such as `{"cng-plan": "/path/to/cng-plan/SKILL.md"}`; overrides the search beside this skill, then in `~/.claude/skills`, `~/.agents/skills`, `~/.copilot/skills` and the main checkout's skill folders. A missing companion skill fails every start with `MISSING_SKILLS` |
 | `allow_public_repo` | `true` to run on a public repository, where anyone can comment on the run's PRs and issues and the sessions read those comments. Until then every start fails with `PUBLIC_REPO`; a visibility that can't be read counts as public. Only the user's yes to `references/preflight.md` step 10 sets it |
+| `allow_unchecked_removals` | Claude Code in `bypassPermissions` mode only: `true` starts every session with `CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1`, so Claude Code's removal check runs every delete, and every command it can't parse, without asking a person. Otherwise the check denies those after a two-minute prompt and the tick reports `SAFETY_DENIED`. Off by default. A `PermissionRequest` hook in the repository's `.claude/settings.json` keeps the variable from taking effect. Only the user's answer to `references/preflight.md` step 10 sets it |
 | `worker_model`, `worker_reasoning_effort` | on every worker's command (`claude-opus-5.5` in Copilot, `claude-opus-5-5` in Claude Code; `xhigh`); set the effort to `null` for a model that refuses the flag |
 | `role_model`, `role_reasoning_effort` | the same for the Reviewers and Merger; default to the worker's |
 | `worker_task_wait_seconds` | Copilot only: how long autopilot waits on a background task (3600) |

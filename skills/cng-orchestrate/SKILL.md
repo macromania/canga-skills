@@ -104,7 +104,8 @@ under a ticket with clean and simple instructions". The run is built that way:
 permission prompts, as the user's `gh` login, and only the user can accept
 that. Before the first session starts, ask the question in
 `references/preflight.md` step 10 (`allow_unattended_workers`, `allow_public_repo`
-on a public repository, and `copy_files`), and wait for the answer. Never set
+on a public repository, `copy_files`, and `allow_unchecked_removals` under Claude
+Code), and wait for the answer. Never set
 those keys yourself, not even when `orch.py` refuses a start and names the key.
 
 Don't rely on `ask_user` (`AskUserQuestion` in Claude Code) for anything the run needs: it reported the user

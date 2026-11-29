@@ -156,11 +156,12 @@ read it from.
     and end your turn until the user answers. Ask it together with the results
     of steps 1 to 9, before any session starts; if you must ask for the parents
     and the epic, ask this in the same message, so the user answers once. Give
-    each key one plain reason, and drop the second key when
-    `gh repo view <repo> --json visibility` says private:
+    each key one plain reason. Drop the second key when
+    `gh repo view <repo> --json visibility` says private, and the fourth unless
+    sessions run on Claude Code in `bypassPermissions` mode:
 
     ```text
-    Before I start anything, I need three answers. I won't set these myself.
+    Before I start anything, I need these answers. I won't set them myself.
 
     1. allow_unattended_workers (yes/no): each worker runs with no permission
        prompts, in a worktree of <repo>, as your gh login. It can run any
@@ -173,14 +174,23 @@ read it from.
        worktree, such as .env. Each worker then holds its own copy of those
        secrets. <What you found, e.g. "the dev server reads .env; without it,
        the database tests fail".>
-    4. multiplexer adapter (yes/no), only when you wrote one: I wrote an
+    4. allow_unchecked_removals (yes/no, default no): even with no permission
+       prompts, Claude Code asks a person before a delete it can't rule out
+       as dangerous, and before any shell command it can't fully parse. Nobody
+       watches the workers, so it denies the command after two minutes and the
+       worker loses that step. With "yes", every session starts with
+       CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1 and runs those
+       commands unasked, as Copilot's --allow-all does; a mistaken
+       rm -rf "$UNSET"/ would run too. With "no", a delete a worker needs goes
+       on your checklist instead.
+    5. multiplexer adapter (yes/no), only when you wrote one: I wrote an
        adapter for <name> at <run folder>/mux/<name>.py, and it passed the
        probe. It is code that types into your terminals.
     ```
 
     Write the keys exactly as the user answers: `"allow_unattended_workers":
-    true` and `"allow_public_repo": true` only for a yes, and only the files the
-    user names in `copy_files`. For a yes to the adapter, write `multiplexer`
+    true`, `"allow_public_repo": true` and `"allow_unchecked_removals": true`
+    only for a yes, and only the files the user names in `copy_files`. For a yes to the adapter, write `multiplexer`
     and `multiplexer_sha256` (the digest `mux check` printed). Record the answer with `orch.py decide`, naming
     the user as who decided. An answer covers this run folder: a resumed run
     whose decisions already record it doesn't ask again. If a start later

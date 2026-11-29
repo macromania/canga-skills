@@ -120,7 +120,7 @@ WAKE_PREFIXES = (
     "QUESTION", "NEW", "TRIAGE", "ATTENTION", "SLOW", "STOPPED", "STALLED_AGAIN", "SHARED_FAILURE", "GOAL_FAIL",
     "ACTIONS_NEAR_LIMIT", "ACTIONS_BLOCKED", "CREDITS_NEAR_LIMIT", "DISK_LOW", "DISK_DROP", "ALL_DONE", "ONLY_HELD",
     "MERGE_BLOCKED", "MERGE_HOLD", "MERGE_STALLED", "CI_STUCK", "CAP_LOWERED", "POLICY_CHANGED", "LOOP_FAILING",
-    "OUTSIDE_COMMENT",
+    "OUTSIDE_COMMENT", "SAFETY_DENIED",
 )
 # Only accounts that can push to the repository may wake a worker; anyone else's text goes to the orchestrator as
 # an OUTSIDE_COMMENT line, never into a session that runs unattended. These associations are the only ones that
@@ -762,7 +762,7 @@ You are the worker for {label} in {repo}, now in its review loop. The orchestrat
 RULES = """{rules}- **Shared database:** don't run migrations, seeds, or `docker compose` against the shared rig from here. Integration tests provision their own database.
 - **One heavy run at a time** in this checkout: one browser suite, production build, or full gate.
 {decide_rule}- **Needs a person:** when a step needs something only a person can do (a sign-in with a real identity, a real device, an approval, a legal review, or a fact only the owner knows), write `{qfile}` starting with the line `HUMAN:`, then the item in plain words: what the person does, step by step, what they need, and what to report back. Keep your status phase as it is, mark that part pending in your record, and carry on with everything else. The orchestrator adds the item to the run's human checklist; your ticket can close with it pending there.
-{hard_limits}- **Proof in proportion to risk:** verify locally with the narrowest targets that cover the change, then open the PR. Repeat a test many times only to prove a flaky test fixed, and stop at about 20 runs. List review findings that the PR itself fixes in its body; file a follow-up sub-issue only for work the PR leaves undone. Don't start another review round on a plan or diff that already has no blocking finding.
+{hard_limits}{edit_rule}- **Proof in proportion to risk:** verify locally with the narrowest targets that cover the change, then open the PR. Repeat a test many times only to prove a flaky test fixed, and stop at about 20 runs. List review findings that the PR itself fixes in its body; file a follow-up sub-issue only for work the PR leaves undone. Don't start another review round on a plan or diff that already has no blocking finding.
 {long_waits}
 - **Close what you open:** when a verification step ends, close every browser page and browser your session opened.
 - **Reviews:** never request a Copilot (AI) code review. The Reviewer sessions review every PR.
@@ -927,7 +927,7 @@ def render_prompt(it, loop=False, pr=None):
         "schedule": schedule, "orch_session": orchestrator_session(), "orch_ws": orchestrator_workspace(),
         "ticket_line": ticket, "wt": it["worktree"], "branch": it["branch"], "notes": notes,
         "bootstrap": CFG.get("bootstrap", ""), "step_plan": step_plan, "step_pr": step_pr, "prompt": f["prompt"],
-        "rules": rules, "decide_rule": decide_rule, "hard_limits": hard_limits,
+        "rules": rules, "decide_rule": decide_rule, "hard_limits": hard_limits, "edit_rule": edit_rule(f["q"]),
         "implement_skill": skill_file("cng-implement"),
         "qfile": f["q"], "afile": f["a"], "sfile": f["s"], "loop_file": f["loop"],
         "long_waits": LONG_WAITS_EVENTS if pr_wake_on() else LONG_WAITS_SCHEDULE,
@@ -1122,6 +1122,15 @@ def copilot_cmd(it, rt, first, message=None):
     )
 
 
+def removal_env(permission_mode):
+    """`allow_unchecked_removals`, which only the user sets (references/preflight.md step 10), as Claude Code's
+    launch variable. Claude Code honours it only in bypassPermissions mode and only from the launch environment
+    (not a settings file), and then runs every removal with no prompt, including commands it can't parse."""
+    if CFG.get("allow_unchecked_removals") is True and permission_mode == "bypassPermissions":
+        return ["CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1"]
+    return []
+
+
 def claude_cmd(cwd, session, *, model, effort, permission_mode, name, add_dirs, prompt_arg, env=()):
     """A Claude Code launch, typed into a cmux workspace's shell like Copilot's.
 
@@ -1137,6 +1146,7 @@ def claude_cmd(cwd, session, *, model, effort, permission_mode, name, add_dirs, 
             shlex.quote(cwd),
             "&&",
             *env,
+            *removal_env(permission_mode),
             *[shlex.quote(e) for e in CFG.get("worker_env", [])],
             "claude",
             # Explicit: Claude Code starts Opus 5.5 at medium effort.
@@ -1153,6 +1163,31 @@ def claude_cmd(cwd, session, *, model, effort, permission_mode, name, add_dirs, 
             prompt_arg,
         ]
     )
+
+
+EDIT_RULE = (
+    "- **Edit files with your edit tools,** never with a script fed to the shell (a `python3 - <<EOF` heredoc, "
+    "`eval`, `sh -c`). When a change needs a script, write it to a file in your scratch folder and run that file "
+    "with a plain command. Delete only with a plain `rm` of a literal path inside your checkout or scratch folder, "
+    "or guard a variable as `\"${{DIR:?}}\"`. {why}\n"
+)
+
+
+def edit_rule(qfile):
+    """The brief's rule on editing and deleting. Under Claude Code it says why: the removal check stops for a
+    person, even in bypassPermissions mode, on any shell command it can't parse, and nobody watches the terminal."""
+    if not is_claude():
+        return EDIT_RULE.format(why="The diff stays reviewable, and a delete stays visible.")
+    mode = CFG.get("worker_permission_mode", "bypassPermissions")
+    if removal_env(mode):
+        why = ("The user turned Claude Code's removal check off for this run, so every delete runs unasked and you "
+               "are its only guard.")
+    else:
+        why = ("Claude Code asks a person before a shell command it can't fully parse or a delete it can't rule out, "
+               "even in bypass mode; nobody watches this terminal, so it denies the command after two minutes and "
+               "the step is lost. If a delete you need is denied, don't work around it: write it to "
+               f"`{qfile}` as a `HUMAN:` item, saying what to delete and why, and carry on.")
+    return EDIT_RULE.format(why=why)
 
 
 def worker_cmd(it, rt, first, message=None):
@@ -1662,6 +1697,7 @@ def end_of_tick_checks(st, items, out, attention, roles):
             ("models", lambda: model_checks(st, items, out, attention)),
         ]
     checks += [
+        ("safety denials", lambda: safety_denial_lines(st, attention)),
         ("goals", lambda: goal_lines(out, attention)),
         ("shared failures", lambda: shared_failures(st, attention)),
         ("board", lambda: board_sync(st, items, out, attention)),
@@ -3523,6 +3559,9 @@ def screen_busy(screen):
 
 
 SELECT_DIALOG = re.compile(r"enter to (?:select|confirm) · esc to cancel", re.IGNORECASE)
+# Claude Code's built-in removal check asks a person even in bypassPermissions mode, and in a terminal it denies
+# the command by itself when its countdown runs out.
+REMOVAL_COUNTDOWN = re.compile(r"automatically block this request in (\d+:\d\d)")
 
 
 def dialog_on_screen(screen):
@@ -3539,6 +3578,9 @@ def screen_dialog(screen):
     """Under Claude Code, the first line of a dialog that waits for a person, or None."""
     if not is_claude():
         return None
+    countdown = REMOVAL_COUNTDOWN.search(screen or "")
+    if countdown:
+        return f"Claude Code's removal check, which denies the command in {countdown.group(1)} unless someone approves it"
     pat = re.compile(claude_screen()["dialog"])
     lines = (screen or "").splitlines()
     hits = [i for i, ln in enumerate(lines) if pat.search(ln)]
@@ -3677,6 +3719,78 @@ def jobs_on():
     return events_on() and (CFG.get("reviewers") or {}).get("mode", "jobs") == "jobs"
 
 
+# What Claude Code tells the model when its built-in removal check denies a command: no person approved it, or the
+# prompt's countdown ran out. It applies in every permission mode, bypassPermissions included.
+SAFETY_DENIAL = "denied by a built-in Claude Code safety check"
+
+
+def safety_denials(sid, state):
+    """The first line of each command Claude Code's removal check denied in a session since the last read.
+
+    `state` (`offset`, `seen`) carries the read position across ticks. A command waits up to two minutes on the
+    prompt before its denial lands, so the read stops at the oldest Bash call still waiting for its result, and
+    `seen` keeps a denial read twice from being reported twice."""
+    log = session_log(sid)
+    try:
+        size = log.stat().st_size
+    except OSError:
+        return []
+    offset = state.get("offset", 0)
+    if size < offset:
+        offset = 0  # a new log under the same id
+    with log.open("rb") as fh:
+        fh.seek(offset)
+        data = fh.read()
+    end = data.rfind(b"\n") + 1
+    seen = state.get("seen", [])
+    commands, waiting, found, pos = {}, {}, [], 0
+    for raw in data[:end].split(b"\n"):
+        here, pos = offset + pos, pos + len(raw) + 1
+        if b'"tool_use' not in raw:
+            continue
+        try:
+            content = (json.loads(raw).get("message") or {}).get("content")
+        except ValueError:
+            continue
+        for c in content if isinstance(content, list) else []:
+            if not isinstance(c, dict):
+                continue
+            if c.get("type") == "tool_use" and c.get("name") == "Bash":
+                commands[c.get("id")] = str((c.get("input") or {}).get("command", ""))
+                waiting[c.get("id")] = here
+            elif c.get("type") == "tool_result":
+                tid = c.get("tool_use_id")
+                waiting.pop(tid, None)
+                if tid not in seen and SAFETY_DENIAL in json.dumps(c.get("content")):
+                    seen.append(tid)
+                    lines = (commands.get(tid) or "").strip().splitlines()
+                    found.append(lines[0][:120] if lines else "a command from before this read")
+    state["offset"] = min([offset + end, *waiting.values()])
+    state["seen"] = seen[-50:]
+    return found
+
+
+def safety_denial_lines(st, attention):
+    """SAFETY_DENIED: Claude Code's removal check denied a command in a worker, role or review job. No person
+    approved it, so the step it belonged to didn't run. The tick reads it from the session's log, because the
+    prompt denies the command by itself after two minutes, usually between ticks."""
+    if not is_claude():
+        return
+    sessions = [(f"#{k}", rt["session"]) for k, rt in sorted(st["items"].items())
+                if rt.get("status") == "active" and rt.get("session")]
+    for role, rec in load_roles().items():
+        sid = (rec.get("job") or {}).get("session") if rec.get("mode") == "jobs" else rec.get("session")
+        if sid:
+            sessions.append((ROLE_LABELS[role], sid))
+    state_file = DIR / "denials-state.json"
+    state = load(state_file, {})
+    for name, sid in sessions:
+        for command in safety_denials(sid, state.setdefault(sid, {})):
+            attention.append(f"SAFETY_DENIED {name}: Claude Code's removal check denied `{command}`, and no person "
+                             "approved it, so that step didn't run")
+    save_json(state_file, {sid: state[sid] for _, sid in sessions if sid in state})
+
+
 def health_check(st, act, out, attention, report_ok=False):
     """Find stopped or stalled workers and roles, and wake or restart them.
 
@@ -3754,8 +3868,10 @@ def health_check(st, act, out, attention, report_ok=False):
             dialog = screen_dialog(read_screen(s["ws"], 30))
             if dialog:
                 # A nudge can't help: cmux won't type into a dialog, and it needs a person's answer.
-                problems.append(f"ATTENTION {s['name']}: a Claude Code dialog waits for a person ({dialog}); "
-                                "the user must answer it in that workspace")
+                todo = ("the user may approve it in that workspace if the command is safe; otherwise it is denied"
+                        if dialog.startswith("Claude Code's removal check") else
+                        "the user must answer it in that workspace")
+                problems.append(f"ATTENTION {s['name']}: a Claude Code dialog waits for a person ({dialog}); {todo}")
                 continue
         if s.get("job"):
             # `review_jobs` owns a job's idle time: it stops one at `reviewers.idle_minutes`. `age` counts only the

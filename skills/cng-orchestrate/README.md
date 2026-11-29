@@ -19,6 +19,12 @@ merged ticket.
 >   can comment on the run's PRs and the agents read those comments.
 > - **`copy_files`:** which files, such as `.env`, to copy into every worktree.
 >   None by default, because every worker would hold those secrets.
+> - **`allow_unchecked_removals`:** Claude Code only. Even in bypass mode,
+>   Claude Code asks a person before a delete it can't rule out, or a shell
+>   command it can't parse, and denies it after two minutes when nobody
+>   answers. With yes, sessions start with
+>   `CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1` and run those
+>   commands unasked, as Copilot does. No by default.
 >
 > The orchestrator never sets these itself. Start with a small cap and watch
 > the first worker.

@@ -114,6 +114,15 @@ keep going. Only a conflict with a hard limit waits, and the risk question in
   `references/preflight.md` step 10 at the top of your next report and on the
   human checklist; sessions already running carry on. Set the key only after
   the user says yes.
+- **`SAFETY_DENIED #n` (Claude Code):** its removal check denied the command
+  in the line, and nobody approved it, so that step didn't run. If the command
+  deletes nothing (a heredoc, `eval` or `sh -c` that edits files, a long
+  one-liner), remind the worker of its brief's edit rule: edit with its edit
+  tools and run a script from a file. If the work needs that delete, check that
+  the worker wrote it as a `HUMAN:` item, and add it with `orch.py human` if
+  not. Never approve such a prompt yourself, and never tell a worker to get
+  around the check. If denials keep costing steps, tell the user about
+  `allow_unchecked_removals` (`references/preflight.md` step 10); don't set it.
 - **`ATTENTION #n`:** read the worker's screen (`orch.py mux read <id> --lines 40`,
   with the id from `orch.py mux list`), its status file, and its PR, then nudge, hold, or release, and
   record any judgment call with `decide`. A `blocked` or `waiting-for-owner`

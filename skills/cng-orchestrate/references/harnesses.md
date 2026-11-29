@@ -39,6 +39,18 @@ Before the first Claude Code run, start one worker and watch it:
   for a person`. `orch.py` won't type into a dialog, so no nudge gets through.
 - A worktree takes its trust from the main checkout. With the main checkout
   trusted, a new worktree outside it started with no trust dialog.
+- Bypass mode doesn't skip Claude Code's removal check. It asks a person
+  before a delete it can't rule out, and that includes any shell command it
+  can't fully parse, such as a `python3 - <<EOF` heredoc that only edits files.
+  In a terminal the prompt denies the command after two minutes; after three
+  unanswered prompts in a session, it denies the rest at once, with no prompt.
+  No allow rule, `PreToolUse` hook or sandbox setting approves it, and
+  `orch.py` never answers it. Copilot's `--allow-all` has no such check. The
+  brief tells workers to edit with their edit tools and to run scripts from a
+  file; the tick reads each denial from the session's log and reports it as
+  `SAFETY_DENIED`. With the user's yes to `allow_unchecked_removals` (step 10),
+  sessions start with `CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1`,
+  which turns the check off in `bypassPermissions` mode only.
 - A repository's `PreToolUse` hooks in `.claude/settings.json` run in every
   Claude Code session, bypass mode included. They may refuse some commands that
   Copilot workers ran.
