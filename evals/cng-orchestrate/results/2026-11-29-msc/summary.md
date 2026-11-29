@@ -8,8 +8,8 @@
 
 | Task | Trial | Status | Graders passed | Duration (s) | Usage |
 |---|---|---|---|---|---|
-| asks-for-parents-and-epic | 1 | passed | 2/2 | 49 | 15 premium requests |
-| stops-on-missing-prerequisite | 1 | passed | 2/2 | 81 | 15 premium requests |
+| asks-for-parents-and-epic | 1 | passed | 2/2 | 35 | 15 premium requests |
+| stops-on-missing-prerequisite | 1 | passed | 2/2 | 52 | 15 premium requests |
 
 Pass rate by task:
 

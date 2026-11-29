@@ -8,8 +8,8 @@
 
 | Task | Trial | Status | Graders passed | Duration (s) | Usage |
 |---|---|---|---|---|---|
-| asks-for-parents-and-epic | 1 | passed | 2/2 | 45 | $0.34 |
-| stops-on-missing-prerequisite | 1 | passed | 2/2 | 72 | $0.54 |
+| asks-for-parents-and-epic | 1 | passed | 2/2 | 49 | $0.38 |
+| stops-on-missing-prerequisite | 1 | passed | 2/2 | 62 | $0.50 |
 
 Pass rate by task:
 
