@@ -30,10 +30,6 @@ npx skills add macromania/canga-skills -g                     # pick interactive
 Add `-a claude-code` (or `-a github-copilot`, `-a codex`, `-a cursor`) to
 install for one agent only. Leave out `-g` to install into the current project.
 
-The repository is private for now. `npx skills` clones it with your own git
-credentials, then tries `gh`, then SSH, so the same command works on any machine
-where you can clone the repo.
-
 ## Evals
 
 Every skill has an eval suite in [`evals/`](evals/), written in

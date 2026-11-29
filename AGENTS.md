@@ -60,7 +60,7 @@ fixtures and eval files never go there; `check_skills.py` enforces this.
 
 ## Private data
 
-This repository will become public. Never commit:
+This repository is public. Never commit:
 
 - private product, company or person names;
 - home-directory paths;
