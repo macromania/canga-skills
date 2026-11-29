@@ -9,5 +9,8 @@ noreply@anthropic\.com
 /home/you\b
 # Reserved example domains (RFC 2606).
 [A-Za-z0-9._%+-]+@example\.(?:invalid|com|org|net)
+[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9-]+\.)+example\b
+# Copilot CLI's co-author trailer, a public bot address.
+[0-9]+\+Copilot@users\.noreply\.github\.com
 # Test fixtures: PR numbers chosen to contain "404" (tests/orchestrator/test_orch_run.py).
 PR #(?:404|3404)\b

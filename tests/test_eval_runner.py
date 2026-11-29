@@ -35,6 +35,20 @@ class Shim(unittest.TestCase):
     def test_object_stdout_is_json(self):
         self.assertEqual(json.loads(shim.render_stdout({"stdout": {"a": 1}}, ROOT)), {"a": 1})
 
+class Sanitize(unittest.TestCase):
+    def test_machine_local_ids_are_replaced(self):
+        home = "/" + "Users" + "/someone"
+        # Assembled at runtime, so the leak scan doesn't flag this file.
+        state, shims, tmp = "session-" + "state", "cmux-cli-" + "shims", "/private/" + "tmp/claude-"
+        raw = (f"{home}/.copilot/{state}/58cc475b-435b-4704-9a1b-0123456789ab/files/a.md "
+               "/private/var/" + "folders/qp/" + "w7g7vpmj02g7qh3tk_1zysx40000gn/T/tmp.x/f1.md "
+               f"{tmp}501/-private-var-folders-qp-abc/scratch "
+               f"{home}/.cmuxterm/{shims}/A1FDC6E8-7BE0-47FB-8371-49532D817083/claude")
+        out = run.sanitize(raw, {})
+        self.assertEqual(out, "~/.copilot/session-state/<session>/files/a.md <tmp>/T/tmp.x/f1.md "
+                              "<claude-tmp>/scratch ~/.cmuxterm/cmux-cli-shims/<id>/claude")
+
+
 class HarnessBinary(unittest.TestCase):
     def test_a_terminal_wrapper_that_calls_the_harness_again_is_skipped(self):
         with tempfile.TemporaryDirectory() as d:

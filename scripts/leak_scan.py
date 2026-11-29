@@ -33,13 +33,15 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 GENERIC = {
     "home-path": r"/(?:Users|home)/[A-Za-z0-9._-]+",
     "session-temp-path": r"/private/tmp/claude-\d+|/\.copilot/session-state/[0-9a-f-]{8,}",
+    "machine-temp-path": r"/var/folders/\w{2}/\w{20,}|cmux-cli-shims/[0-9A-Fa-f]{8}-",
     "email": r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}",
     "github-token": r"\bgh[pousr]_[A-Za-z0-9]{20,}|\bgithub_pat_[A-Za-z0-9_]{20,}",
     "api-key": r"\bsk-(?:ant-)?[A-Za-z0-9_-]{20,}|\bxox[abposr]-[A-Za-z0-9-]{10,}|\bAKIA[0-9A-Z]{16}\b",
     "private-key": r"-----BEGIN [A-Z ]*PRIVATE KEY-----",
     "jwt": r"\beyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}",
 }
-SKIP_DIRS = {".git", "results", "node_modules", "__pycache__", ".ruff_cache"}
+SKIP_DIRS = {".git", "node_modules", "__pycache__", ".ruff_cache"}
+SKIP_TOP = {"results"}  # raw eval output; the published evals/<skill>/results/ are scanned
 SKIP_FILES = {".leak-patterns"}
 
 
@@ -69,7 +71,8 @@ def tracked_files() -> list[pathlib.Path]:
         files = [ROOT / l for l in out.splitlines() if l]
     except (subprocess.CalledProcessError, FileNotFoundError):
         files = [p for p in ROOT.rglob("*") if p.is_file()]
-    return [p for p in files if p.is_file() and p.name not in SKIP_FILES and not (set(p.relative_to(ROOT).parts) & SKIP_DIRS)]
+    return [p for p in files if p.is_file() and p.name not in SKIP_FILES
+            and not (set(p.relative_to(ROOT).parts) & SKIP_DIRS) and p.relative_to(ROOT).parts[0] not in SKIP_TOP]
 
 
 def scan_text(label: str, text: str, patterns: list[tuple[str, re.Pattern]], allow: list[re.Pattern]) -> list[str]:

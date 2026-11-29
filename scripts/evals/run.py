@@ -388,10 +388,20 @@ def grade(eval_dir: pathlib.Path, task_id: str, results: pathlib.Path, ws: pathl
 
 # ---------- publishing ----------
 
+LOCAL_IDS = [
+    (re.compile(r"(?:/private)?/tmp/claude-\d+/[^/\s\"']+"), "<claude-tmp>"),  # Claude Code's per-session temp folder
+    (re.compile(r"(?:/private)?/var/folders/\w{2}/\w{20,}"), "<tmp>"),  # macOS's per-user temp folder, a machine id
+    (re.compile(r"(session-state/)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"), r"\1<session>"),
+    (re.compile(r"(cmux-cli-shims/)[0-9A-Fa-f]{8}-[0-9A-Fa-f-]{27}"), r"\1<id>"),
+]
+
+
 def sanitize(text: str, replacements: dict[str, str]) -> str:
     for old, new in sorted(replacements.items(), key=lambda kv: -len(kv[0])):
         if old:
             text = text.replace(old, new)
+    for pattern, new in LOCAL_IDS:
+        text = pattern.sub(new, text)
     return re.sub(r"/(?:Users|home)/[A-Za-z0-9._-]+", "~", text)
 
 
