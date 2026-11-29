@@ -12,6 +12,7 @@ here exists to check, grade or explain those folders.
 | `evals/<name>/` | The skill's waza eval: `eval.yaml`, `tasks/*.yaml`, fixtures, `graders/`, and published `results/` |
 | `scripts/` | Repo tooling: `check_skills.py`, `leak_scan.py`, `install-waza.sh`, and the eval runner in `scripts/evals/` |
 | `tests/` | Unit tests for `scripts/` |
+| `skills.sh.json` | How [skills.sh](https://skills.sh/macromania/canga-skills) groups the skills on the repository page; every skill sits in exactly one group |
 
 Everything in a skill folder is copied to every person who installs it. Tests,
 fixtures and eval files never go there; `check_skills.py` enforces this.

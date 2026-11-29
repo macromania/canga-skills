@@ -1,5 +1,6 @@
 """Unit tests for the repository tooling: skill checks and the leak scan."""
 import importlib.util
+import json
 import pathlib
 import re
 import sys
@@ -98,6 +99,34 @@ class CheckSkill(unittest.TestCase):
 
     def test_repository_skills_pass(self):
         self.assertEqual(check_skills.main([]), 0)
+
+class SkillsSh(unittest.TestCase):
+    def check(self, data):
+        with tempfile.TemporaryDirectory() as tmp:
+            f = pathlib.Path(tmp) / "skills.sh.json"
+            f.write_text(data if isinstance(data, str) else json.dumps(data))
+            return check_skills.check_skills_sh(f, ["cng-a", "cng-b"])
+
+    def test_every_skill_in_one_group_passes(self):
+        self.assertEqual(self.check({"groupings": [{"title": "A", "skills": ["cng-a"]}, {"title": "B", "skills": ["cng-b"]}]}), [])
+
+    def test_a_skill_left_out_is_reported(self):
+        self.assertTrue(any("'cng-b' is in no grouping" in e for e in self.check({"groupings": [{"title": "A", "skills": ["cng-a"]}]})))
+
+    def test_an_unknown_skill_is_reported(self):
+        errs = self.check({"groupings": [{"title": "A", "skills": ["cng-a", "cng-b", "cng-c"]}]})
+        self.assertTrue(any("'cng-c', which is not a folder" in e for e in errs))
+
+    def test_a_repeated_skill_is_reported(self):
+        errs = self.check({"groupings": [{"title": "A", "skills": ["cng-a", "cng-b"]}, {"title": "B", "skills": ["cng-a"]}]})
+        self.assertTrue(any("repeats 'cng-a'" in e for e in errs))
+
+    def test_invalid_json_and_keys_are_reported(self):
+        self.assertTrue(any("not valid JSON" in e for e in self.check("{")))
+        errs = self.check({"groupings": [{"title": "A", "skills": ["cng-a", "cng-b"], "icon": "x"}], "extra": 1})
+        self.assertTrue(any("unknown key 'extra'" in e for e in errs))
+        self.assertTrue(any("unknown key 'icon'" in e for e in errs))
+
 
 class LeakScan(unittest.TestCase):
     PATTERNS = [(n, re.compile(p)) for n, p in leak_scan.GENERIC.items()]

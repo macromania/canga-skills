@@ -1,0 +1,21 @@
+{
+  "$schema": "https://skills.sh/schemas/skills.sh.schema.json",
+  "notGrouped": "bottom",
+  "groupings": [
+    {
+      "title": "Plan and build",
+      "description": "Turn a request into a reviewed plan, then carry it out to verified, pushed commits.",
+      "skills": ["cng-plan", "cng-implement"]
+    },
+    {
+      "title": "Review and merge",
+      "description": "Review one pull request against its story, then see it through CI to a squash merge.",
+      "skills": ["cng-review-pr", "cng-merge"]
+    },
+    {
+      "title": "Run an epic",
+      "description": "Run one coding agent per issue under an epic, and report what they did and what it cost.",
+      "skills": ["cng-orchestrate", "cng-report"]
+    }
+  ]
+}

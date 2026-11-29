@@ -14,7 +14,8 @@ the SKILL.md body stays under 500 lines and about 5,000 tokens; files a SKILL.md
 points at exist; copies of references/review-briefs.md are identical; no tests or
 fixtures live inside a skill folder; each skill says `license: MIT` and carries
 LICENSE.txt, a byte-identical copy of the root LICENSE, because an install copies
-only the skill folder.
+only the skill folder; skills.sh.json, which groups the skills on their
+skills.sh page, parses and puts every skill in exactly one group.
 
 Exit status: 0 when every check passes, 1 otherwise.
 """
@@ -23,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import pathlib
 import re
 import sys
@@ -185,6 +187,51 @@ def check_briefs(skill_dirs: list[pathlib.Path]) -> list[str]:
     return []
 
 
+SKILLS_SH_KEYS = {"$schema", "schema", "notGrouped", "groupings", "paths"}
+GROUP_KEYS = {"title", "description", "skills"}
+
+
+def check_skills_sh(config: pathlib.Path, skill_names: list[str]) -> list[str]:
+    """skills.sh.json groups the skills on skills.sh; an invalid file silently falls back to one flat list."""
+    if not config.is_file():
+        return [f"{config.name}: missing; it groups the skills on their skills.sh page"]
+    try:
+        data = json.loads(config.read_text())
+    except ValueError as exc:
+        return [f"{config.name}: not valid JSON: {exc}"]
+    if not isinstance(data, dict):
+        return [f"{config.name}: must be a JSON object"]
+    errors = [f"{config.name}: unknown key {k!r}" for k in sorted(set(data) - SKILLS_SH_KEYS)]
+    if data.get("notGrouped", "bottom") not in ("top", "bottom"):
+        errors.append(f"{config.name}: notGrouped must be 'top' or 'bottom'")
+    groups = data.get("groupings")
+    if not isinstance(groups, list) or not groups:
+        return errors + [f"{config.name}: groupings must be a non-empty list"]
+    seen: dict[str, str] = {}
+    for i, g in enumerate(groups, 1):
+        where = f"{config.name}: grouping {i}"
+        if not isinstance(g, dict):
+            errors.append(f"{where} must be an object")
+            continue
+        errors += [f"{where}: unknown key {k!r}" for k in sorted(set(g) - GROUP_KEYS)]
+        title = g.get("title")
+        if not isinstance(title, str) or not title.strip():
+            errors.append(f"{where} needs a title")
+        skills = g.get("skills")
+        if not isinstance(skills, list) or not skills or not all(isinstance(s, str) and s for s in skills):
+            errors.append(f"{where} needs a non-empty list of skill names")
+            continue
+        for s in skills:
+            if s not in skill_names:
+                errors.append(f"{where} names {s!r}, which is not a folder in skills/")
+            elif s in seen:
+                errors.append(f"{where} repeats {s!r}, already in {seen[s]!r}")
+            else:
+                seen[s] = title
+    errors += [f"{config.name}: skill {s!r} is in no grouping" for s in skill_names if s not in seen]
+    return errors
+
+
 GRADER_SCRIPT = re.compile(r'args:\s*\[\s*"((?:evals|scripts)/[^"]+\.py)"')
 
 
@@ -217,6 +264,8 @@ def main(argv: list[str] | None = None) -> int:
     errors += check_briefs(dirs)
     if not args.skills and (ROOT / "evals").is_dir():
         errors += check_grader_scripts(ROOT / "evals")
+    if not args.skills:
+        errors += check_skills_sh(ROOT / "skills.sh.json", [d.name for d in dirs])
     for e in errors:
         print(f"ERROR {e}")
     print(f"check_skills: {len(dirs)} skill(s), {len(errors)} error(s)")
