@@ -259,6 +259,19 @@ def skill_file(name):
     return str(path) if path else f"<{name} is not installed: {INSTALL_HINT}>"
 
 
+def companion_dirs():
+    """The folders of the installed companion skills, given to every Claude Code session with `--add-dir`.
+
+    Briefs name each skill's SKILL.md by absolute path, and a skill reads its own references/. Outside
+    bypassPermissions (in `auto`, say), a read beyond the session's working folders can stop for approval."""
+    dirs = []
+    for name in COMPANION_SKILLS:
+        path = find_skill(name)
+        if path and path.parent not in dirs:
+            dirs.append(path.parent)
+    return dirs
+
+
 def cmd_skills():
     """Print where each companion skill's SKILL.md is, and exit 1 with the install command if one is missing."""
     missing = []
@@ -1049,7 +1062,7 @@ def worker_cmd(it, rt, first, message=None):
         effort=CFG.get("worker_reasoning_effort", "xhigh"),
         permission_mode=CFG.get("worker_permission_mode", "bypassPermissions"),
         name=f"issue-{it['n']}" if first else None,
-        add_dirs=[DIR],
+        add_dirs=[*companion_dirs(), DIR],
         prompt_arg=shlex.quote(message or worker_message(it, rt, first)),
         env=[*hook_env(str(it["n"]), worker_brief(it["n"], rt)), *compact_env()],
     )
@@ -3246,7 +3259,7 @@ def role_cmd(role, rec, first, prompt_text, brief=None, effort=None):
             effort=effort,
             permission_mode=CFG.get("role_permission_mode") or CFG.get("worker_permission_mode", "bypassPermissions"),
             name=f"{role}-{CFG['epic']}" if first else None,
-            add_dirs=[DIR],
+            add_dirs=[*companion_dirs(), DIR],
             prompt_arg=prompt_text,
             env=env,
         )

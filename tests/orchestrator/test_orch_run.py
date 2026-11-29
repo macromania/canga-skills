@@ -1051,6 +1051,20 @@ class ClaudeHarness(RunDir):
         self.assertIn("--permission-mode auto", cmd)
         self.assertTrue(cmd.endswith("--name reviewer-9 --session-id rsid 'go'"))
 
+    def test_every_session_can_read_the_companion_skill_folders(self):
+        skills = self.dir / "skills"
+        for name in orch.COMPANION_SKILLS:
+            (skills / name).mkdir(parents=True)
+            (skills / name / "SKILL.md").write_text("x\n")
+        orch.find_skill = lambda name: (skills / name / "SKILL.md").resolve()
+        orch.CFG.update({"worker_permission_mode": "auto"})
+        worker = orch.worker_cmd({"n": 5, "worktree": "/w"}, {"session": "sid"}, first=False)
+        role = orch.role_cmd("merger", {"session": "rsid"}, False, "'go'")
+        for cmd in (worker, role):
+            for name in orch.COMPANION_SKILLS:
+                self.assertIn(f"--add-dir {(skills / name).resolve()} ", cmd)
+            self.assertIn(f"--add-dir {orch.DIR} ", cmd, "the run folder stays")
+
     def test_a_resumed_session_still_counts_as_alive(self):
         sid = str(uuid.uuid4())
         p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "--resume", sid])
