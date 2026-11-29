@@ -1104,16 +1104,18 @@ def launch_refusal():
     if CFG.get("allow_unattended_workers") is not True:
         return ("UNATTENDED_NOT_ALLOWED: no session started. Workers, Reviewers and the Merger run without "
                 "permission prompts (Copilot --allow-all, Claude Code's configured permission mode), in this "
-                "repository's worktrees, with your gh login. Set allow_unattended_workers to true in config.json "
-                "to accept that.")
+                "repository's worktrees, with the user's gh login. Only the user can accept that: ask them "
+                "(references/preflight.md step 10) and wait for the answer. Don't set allow_unattended_workers "
+                "yourself; set it to true in config.json only after the user says yes.")
     missing = [name for name in COMPANION_SKILLS if find_skill(name) is None]
     if missing:
         return (f"MISSING_SKILLS: no session started. {', '.join(missing)} not found; workers and roles are briefed "
                 f"with those skills. Install them with `{INSTALL_HINT}`, then run `orch.py skills`.")
     if CFG.get("allow_public_repo") is not True and repo_is_public():
         return (f"PUBLIC_REPO: no session started. {CFG['repo']} is public (or its visibility couldn't be read), "
-                "so anyone can comment on the run's PRs and issues. Set allow_public_repo to true in config.json "
-                "to run here anyway.")
+                "so anyone can comment on the run's PRs and issues, and the sessions read those comments. Ask the "
+                "user (references/preflight.md step 10) and wait for the answer. Don't set allow_public_repo "
+                "yourself; set it to true in config.json only after the user says yes.")
     return None
 
 

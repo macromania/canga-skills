@@ -28,7 +28,8 @@ read it from.
    `orch.py roles adopt <role> --workspace <uuid> --session <id> --prompt-file <f>`,
    so the tick can watch it. `adopt` refuses a session whose process doesn't carry
    `--session-id <id>` (or, under Claude Code, `--resume <id>`) on its command
-   line, because the health check couldn't see it running; restart that one with its session id first. Start a missing one with
+   line, because the health check couldn't see it running. Once the user has answered step 10, restart that
+   one with its session id and adopt it, and start a missing one with
    `orch.py roles start reviewer --prompt-file <f>` (or `merger`). That opens a
    workspace on the main checkout and launches the harness with the configured
    model flags. Without them, Copilot's managed organization settings pick the
@@ -134,11 +135,41 @@ read it from.
    `cng-review-pr`, `cng-merge`) and stops with the install command if one is
    missing. Workers run in worktrees of the target repository, so install them
    globally (`npx skills add ... -g`).
-10. **Accept the risks in the config, or stop.** Every session runs without
-    permission prompts, in the repository's worktrees, with the run's `gh`
-    login. `orch.py` starts nothing until `config.json` has
-    `"allow_unattended_workers": true`, and nothing on a public repository until
-    it also has `"allow_public_repo": true`. Set them only when the user has
-    accepted that for this run, and record it with `orch.py decide`.
+10. **Ask the user to accept the risks, and wait for the answer.** This is the
+    one step that waits for the user (the exception in "Nothing waits for the
+    user" in `SKILL.md`). Only the user can accept running agents as themselves
+    without prompts, so never set these keys yourself, even when the defaults
+    elsewhere say to take a sane one.
+
+    Ask one question, in your reply, not with `ask_user` or `AskUserQuestion`,
+    and end your turn until the user answers. Ask it together with the results
+    of steps 1 to 9, before any session starts; if you must ask for the parents
+    and the epic, ask this in the same message, so the user answers once. Give
+    each key one plain reason, and drop the second key when
+    `gh repo view <repo> --json visibility` says private:
+
+    ```text
+    Before I start anything, I need three answers. I won't set these myself.
+
+    1. allow_unattended_workers (yes/no): each worker runs with no permission
+       prompts, in a worktree of <repo>, as your gh login. It can run any
+       command, push branches and comment as you. With "no", nothing starts.
+    2. allow_public_repo (yes/no): <repo> is public, so anyone can comment on
+       the run's PRs and issues, and the agents read those comments. The run
+       acts only on comments from accounts that can push, but the text still
+       reaches the agents.
+    3. copy_files (default: none): files copied from your checkout into every
+       worktree, such as .env. Each worker then holds its own copy of those
+       secrets. <What you found, e.g. "the dev server reads .env; without it,
+       the database tests fail".>
+    ```
+
+    Write the keys exactly as the user answers: `"allow_unattended_workers":
+    true` and `"allow_public_repo": true` only for a yes, and only the files the
+    user names in `copy_files`. Record the answer with `orch.py decide`, naming
+    the user as who decided. An answer covers this run folder: a resumed run
+    whose decisions already record it doesn't ask again. If a start later
+    fails with `UNATTENDED_NOT_ALLOWED` or `PUBLIC_REPO`, start nothing more and
+    ask again.
 
 Then report what you found and the defaults you took, and start the workers.

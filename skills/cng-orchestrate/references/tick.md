@@ -33,7 +33,8 @@ orchestrator"`.
 ## Act on each line
 
 Never wait for the user. Take a sane default, record it with `orch.py decide`, and
-keep going. Only a conflict with a hard limit waits.
+keep going. Only a conflict with a hard limit waits, and the risk question in
+`references/preflight.md` step 10, which only the user can answer.
 
 - **`SUMMARY`, `GOAL_OK`, `BUDGET`, `REMOVED`, `REBASE`, `RESTARTED`, `NUDGED`,
   `ASSIGNED`, `WAITING_REVIEW`, `HEALTH_OK`, `BOARD`:** information. Act only when a number
@@ -108,9 +109,11 @@ keep going. Only a conflict with a hard limit waits.
   nothing can start. Install it as the line says, run `orch.py skills`, and let
   the next tick start the queue.
 - **`UNATTENDED_NOT_ALLOWED` or `PUBLIC_REPO` in an `ATTENTION` line:** nothing
-  can start. Don't set the key yourself unless the user accepted it for this run
-  (`policy.md` says so); otherwise put the question on the human checklist and
-  report it at the top of your next report.
+  can start. Never set the key yourself, even if an earlier answer seems to
+  cover it: the config no longer says yes, so ask again. Put the question from
+  `references/preflight.md` step 10 at the top of your next report and on the
+  human checklist; sessions already running carry on. Set the key only after
+  the user says yes.
 - **`ATTENTION #n`:** read the worker's screen (`cmux read-screen --workspace <ref>
   --lines 40`), its status file, and its PR, then nudge, hold, or release, and
   record any judgment call with `decide`. A `blocked` or `waiting-for-owner`

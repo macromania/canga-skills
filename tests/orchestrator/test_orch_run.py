@@ -711,6 +711,8 @@ class LaunchGate(RunDir):
         orch.CFG.pop("allow_unattended_workers")
         with self.assertRaisesRegex(RuntimeError, "UNATTENDED_NOT_ALLOWED"):
             orch.check_launch()
+        self.assertIn("Don't set allow_unattended_workers yourself", orch.launch_refusal(),
+                      "the refusal tells the orchestrator to ask, not to flip the key")
         orch.CFG["allow_unattended_workers"] = "true"  # only a literal true counts
         with self.assertRaisesRegex(RuntimeError, "UNATTENDED_NOT_ALLOWED"):
             orch.check_launch()
@@ -720,6 +722,7 @@ class LaunchGate(RunDir):
         self.visibility = {"private": False}
         with self.assertRaisesRegex(RuntimeError, "PUBLIC_REPO"):
             orch.check_launch()
+        self.assertIn("Don't set allow_public_repo yourself", orch.launch_refusal())
         orch._REPO_PUBLIC, self.visibility = None, None
         with self.assertRaisesRegex(RuntimeError, "PUBLIC_REPO"):
             orch.check_launch()

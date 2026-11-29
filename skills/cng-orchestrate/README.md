@@ -9,11 +9,18 @@ merged ticket.
 
 > **Read this first.** Workers run without permission prompts
 > (`--allow-all` in Copilot CLI, `bypassPermissions` in Claude Code), in
-> worktrees of your repository, using your `gh` login. `orch.py` starts nothing
-> until your run's `config.json` says `"allow_unattended_workers": true`, and
-> refuses a public repository, where anyone can comment on the run's PRs,
-> unless it also says `"allow_public_repo": true`. No secrets file is copied
-> into worktrees unless `copy_files` lists it. Start with a small cap and watch
+> worktrees of your repository, using your `gh` login. Before anything starts,
+> the orchestrator asks you one question, with a plain reason for each part,
+> and waits for your answer:
+>
+> - **`allow_unattended_workers`:** may workers run as you with no prompts?
+>   `orch.py` starts nothing until this is `true`.
+> - **`allow_public_repo`:** asked only for a public repository, where anyone
+>   can comment on the run's PRs and the agents read those comments.
+> - **`copy_files`:** which files, such as `.env`, to copy into every worktree.
+>   None by default, because every worker would hold those secrets.
+>
+> The orchestrator never sets these itself. Start with a small cap and watch
 > the first worker.
 
 ## When to use it
@@ -51,7 +58,8 @@ npx skills add macromania/canga-skills -g \
    - the machine and the disk;
    - the companion skills (`orch.py skills`).
 
-   It reports the defaults it took.
+   It reports the defaults it took, then asks you the one question above and
+   waits. This is the only time the run waits for you up front.
 2. **Workers.** It starts one worker per ticket. Each worker:
    1. plans with `cng-plan`, approving its own plan once both reviews pass;
    2. implements with `cng-implement`;
@@ -66,8 +74,9 @@ npx skills add macromania/canga-skills -g \
    watches budgets and disk, and wakes the orchestrator only for lines that need
    judgment.
 6. **Decisions.** Every decision is recorded, under an index issue or in a
-   markdown log. Anything only a person can do goes on one human checklist. Only
-   a conflict with a hard limit waits for you.
+   markdown log. Anything only a person can do goes on one human checklist.
+   Apart from the first question, only a conflict with a hard limit waits for
+   you.
 
 At the end it reports:
 

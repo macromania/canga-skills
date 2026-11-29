@@ -63,8 +63,9 @@ are relative to it.
 - **Goals:** what must work when the run ends, as URLs the tick checks, for
   example a staging host answering 200.
 
-Ask only for the parents and the epic when the request doesn't name them. Take a
-sane default for everything else and say which in your first report.
+Ask only for the parents and the epic when the request doesn't name them, and in
+the same message ask the risk question in `references/preflight.md` step 10.
+Take a sane default for everything else and say which in your first report.
 
 ## Nothing waits for the user
 
@@ -95,6 +96,13 @@ under a ticket with clean and simple instructions". The run is built that way:
 - **Hard limits.** Only a conflict with a hard limit waits for the user. The
   worker keeps doing whatever doesn't depend on it.
 
+**The one exception: accepting the risks.** Every session runs without
+permission prompts, as the user's `gh` login, and only the user can accept
+that. Before the first session starts, ask the question in
+`references/preflight.md` step 10 (`allow_unattended_workers`, `allow_public_repo`
+on a public repository, and `copy_files`), and wait for the answer. Never set
+those keys yourself, not even when `orch.py` refuses a start and names the key.
+
 Don't rely on `ask_user` (`AskUserQuestion` in Claude Code) for anything the run needs: it reported the user
 unavailable while the user was at the keyboard. When the user must act now, such
 as approving a CLI's device-login URL, say so in your report, with
@@ -105,9 +113,9 @@ the exact steps.
 Before starting a worker, run every check in `references/preflight.md`, in
 order, and report each result: the Reviewer and Merger, the branch rules, the
 work and what is already underway, the issue groups, the owner's records, the
-machine, the disk, the companion skills, and the config's acceptance of
-unattended sessions (`allow_unattended_workers`, and `allow_public_repo` on a
-public repository).
+machine, the disk, and the companion skills. Then ask the one question that
+waits for the user, accepting the risks (step 10), and start nothing until the
+user answers.
 
 ## Order the queue
 
