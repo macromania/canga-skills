@@ -17,7 +17,7 @@ read it from.
    long-lived Reviewers still review, so check them as below. Without `merge.enabled`, the Merger still
    merges, so check it as below.
    Without `events`, list
-   workspaces with `cmux --id-format both workspace list` and look for
+   workspaces with `orch.py mux list` and look for
    "Reviewer" and "Merger". For each one, read its session log (see
    `references/harnesses.md`) and check three things: its process is running, its
    schedule was created and not cancelled, and the schedule or the session's
@@ -101,8 +101,13 @@ read it from.
    user gave in the request with `--decided-by "the user"`. The human checklist opens with
    the first `orch.py human` call. Write each decision into the brief of the
    worker it affects.
-7. **Check the machine.** Read memory with `sysctl -n hw.memsize` and what's
-   listening with `lsof` (the repository's docs should list its ports). List the fixed ports the
+7. **Check the machine and the multiplexer.** Run `orch.py machine` for cores,
+   memory, load and free disk. Choose the multiplexer with `orch.py mux detect`,
+   write it as `multiplexer` in the config, and prove it with `orch.py --dir
+   <run folder> mux check`; a failed probe stops the run. If the user wants one
+   with no adapter, write it as `references/multiplexers.md` says. Read what's
+   listening with `lsof -iTCP -sTCP:LISTEN` or, on Linux, `ss -ltn` (the
+   repository's docs should list its ports). List the fixed ports the
    workers will contend for, and plan a lock for each, or a port block per
    worker (`port_blocks`). Plan heavy-run lock files (`heavy_slots`) so only that
    many builds and browser suites run at once.
@@ -162,11 +167,15 @@ read it from.
        worktree, such as .env. Each worker then holds its own copy of those
        secrets. <What you found, e.g. "the dev server reads .env; without it,
        the database tests fail".>
+    4. multiplexer adapter (yes/no), only when you wrote one: I wrote an
+       adapter for <name> at <run folder>/mux/<name>.py, and it passed the
+       probe. It is code that types into your terminals.
     ```
 
     Write the keys exactly as the user answers: `"allow_unattended_workers":
     true` and `"allow_public_repo": true` only for a yes, and only the files the
-    user names in `copy_files`. Record the answer with `orch.py decide`, naming
+    user names in `copy_files`. For a yes to the adapter, write `multiplexer`
+    and `multiplexer_sha256` (the digest `mux check` printed). Record the answer with `orch.py decide`, naming
     the user as who decided. An answer covers this run folder: a resumed run
     whose decisions already record it doesn't ask again. If a start later
     fails with `UNATTENDED_NOT_ALLOWED` or `PUBLIC_REPO`, start nothing more and

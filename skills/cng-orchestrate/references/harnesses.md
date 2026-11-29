@@ -8,8 +8,8 @@ Paths are relative to the `cng-orchestrate` skill folder.
 
 `harness` in the config names the CLI that every worker, Reviewer, and Merger
 runs in: `copilot`, the default, or `claude`. The orchestrator itself may run in
-either. The cmux workspaces, worktrees, briefs, and run files work the same way
-in both. What differs:
+either. The multiplexer workspaces, worktrees, briefs, and run files work the
+same way in both. What differs:
 
 | | Copilot CLI | Claude Code |
 |---|---|---|
@@ -36,7 +36,7 @@ Before the first Claude Code run, start one worker and watch it:
 - The first interactive start in bypass mode shows a warning, once per machine,
   with "No, exit" selected. Accept it by hand. Until someone does, every worker
   waits on it, and the tick reports `ATTENTION #<n>: a Claude Code dialog waits
-  for a person`. cmux won't type into a dialog, so no nudge gets through.
+  for a person`. `orch.py` won't type into a dialog, so no nudge gets through.
 - A worktree takes its trust from the main checkout. With the main checkout
   trusted, a new worktree outside it started with no trust dialog.
 - A repository's `PreToolUse` hooks in `.claude/settings.json` run in every

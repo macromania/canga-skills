@@ -64,6 +64,10 @@ optional keys:
 | `heavy_slots`, `heavy_slot_rule` | heavy-run lock files, and the brief line for them (`{file}`) |
 | `bootstrap`, `worker_rules`, `hard_limits` | lines in each worker's brief |
 | `harness` | `copilot` (the default) or `claude`: the CLI every worker and role runs in |
+| `multiplexer` | `cmux` (the default), `tmux`, `herdr`, or an approved adapter file in the run folder such as `mux/zellij.py`: where every session runs (`references/multiplexers.md`) |
+| `multiplexer_sha256` | the SHA-256 of an adapter file, written only after the user approves it in `references/preflight.md` step 10; a file that no longer matches fails with `MUX_NOT_APPROVED` |
+| `tmux_session`, `tmux_socket` | the tmux session for the run's windows (`cng-<epic>`), and a separate tmux server (`tmux -L`) |
+| `herdr_session` | a herdr session other than the default |
 | `allow_unattended_workers` | must be `true` before any worker, Reviewer, Merger or review job starts: they run without permission prompts, in the repository's worktrees, with the run's `gh` login. Until then every start fails with `UNATTENDED_NOT_ALLOWED`. Only the user's yes to `references/preflight.md` step 10 sets it |
 | `skills` | the absolute path of a companion skill's `SKILL.md`, by name, such as `{"cng-plan": "/path/to/cng-plan/SKILL.md"}`; overrides the search beside this skill, then in `~/.claude/skills`, `~/.agents/skills`, `~/.copilot/skills` and the main checkout's skill folders. A missing companion skill fails every start with `MISSING_SKILLS` |
 | `allow_public_repo` | `true` to run on a public repository, where anyone can comment on the run's PRs and issues and the sessions read those comments. Until then every start fails with `PUBLIC_REPO`; a visibility that can't be read counts as public. Only the user's yes to `references/preflight.md` step 10 sets it |
@@ -127,16 +131,17 @@ Each `tick`:
 2. Retries removing the worktree of each finished worker whose worktree a
    running process kept, and reports `REMOVED` when it goes.
 3. For each active worker:
-   - Ticket closed, or the PR merged for a `pr` item: closes the workspace with
-     `cmux workspace close --workspace <uuid> --force` and marks it done.
-     Without `--force`, cmux refuses a workspace with a running process. If the
+   - Ticket closed, or the PR merged for a `pr` item: closes the workspace (in cmux with
+     `--force`, which a workspace with a running process needs) and marks it
+     done. If the
      close fails and the workspace is still open, the worker stays active with
      its slot and worktree, the tick reports `ATTENTION`, and the next tick
      tries the close again. After a successful close, it removes the worker's
      worktree with `git worktree remove`, which keeps the branch. It removes it
      only when HEAD is on a branch, nothing is changed or untracked (whatever
      `status.showUntrackedFiles` says), no commit is missing from the upstream,
-     and a complete `lsof` scan (exit 0) finds no process running in it.
+     and a complete process scan (`lsof` exiting 0 on macOS, `/proc` on Linux)
+     finds no process running in it.
      Otherwise it keeps the worktree, and the `CLOSED` line says why.
    - PR merged with the ticket open, or PR closed unmerged: reports `ATTENTION`.
    - A question with no newer answer: reports `QUESTION`.
@@ -149,7 +154,8 @@ Each `tick`:
      PR, so each one reaches the Reviewers and the rebase check.
    - In one phase longer than `phase_minutes` allows: reports `SLOW`, at most
      once an hour.
-   - Shows the worker's phase in the cmux sidebar with `cmux set-status`.
+   - Shows the worker's phase on its workspace: the cmux sidebar, the tmux pane
+     option `@cng_status`, or the herdr pane label.
 4. Starts queued items while slots are free, inside the lane caps, once their
    `after` issues have closed (or at once, with `early_start`), with a heavy-run
    slot and a port block when the run has them. Holds an item instead if another
@@ -202,6 +208,10 @@ The other commands:
 |---|---|
 | `status` | prints every item |
 | `skills` | prints where each companion skill's `SKILL.md` is, and exits 1 with the install command if one is missing; needs no `--dir` |
+| `mux detect` | names the multiplexer a new run should use and why; needs no `--dir` |
+| `mux check [--adapter <name or file>]` | the live probe: creates a target, runs a command in it, reads it back, closes it; prints an adapter file's SHA-256 for the user's approval |
+| `mux list`, `mux read <id> [--lines N]` | the run's targets, and one target's screen, in any multiplexer |
+| `machine` | cores, memory, load, free memory, and free disk where the worktrees go, on macOS or Linux; needs no `--dir` |
 | `answer <n> --file <f>` | saves an answer and tells worker `n` to read it |
 | `queue <n> --lane <l> [--parent <p>] [--decision <text>] [--after <n>...] [--early]` | adds an item |
 | `hold <n> <reason>`, `release <n>` | keeps an item out of the queue, or puts it back |

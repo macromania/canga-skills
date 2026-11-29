@@ -13,10 +13,9 @@ The script does this. Do it by hand the same way.
    branch. Copy the files `copy_files` lists (none by default) from the main
    checkout. A worktree inherits nothing else.
 2. **Brief:** write `prompts/<n>.md`, as in "The worker's brief" below.
-3. **Workspace:** `cmux workspace create --name "#<n> <title>" --cwd <worktree>`.
-   It prints only `OK workspace:<n>`, whatever `--id-format` says, so look the
-   UUID up in `cmux --id-format both workspace list`. The list can lag a fresh
-   create by a moment; look again for a few seconds before giving up.
+3. **Workspace:** a new target in the run's multiplexer, named `#<n> <title>`,
+   with a shell in the worktree (`references/multiplexers.md`). Its id is what
+   every later message and screen read uses. `orch.py mux list` shows it.
 4. **Copilot:** wait two seconds, then type this into the workspace and press
    Enter:
 
@@ -52,8 +51,8 @@ The script does this. Do it by hand the same way.
 
    `orch.py` also puts `ORCH_HOOK`, `ORCH_RUN_DIR`, `ORCH_TARGET` and
    `ORCH_BRIEF` before the command, which turn on the run's hooks for that
-   session alone, and pastes the command (`cmux send --paste`), so no character
-   in a path or title can press Enter early.
+   session alone, and pastes the command as one paste, so no character in a
+   path or title can press Enter early.
 5. **Check it started:** within a minute, the session log (see
    `references/harnesses.md`) should show the worker viewing its brief and writing its status
    file.
@@ -99,11 +98,12 @@ review-loop session starts from that file alone. Its rules:
 
 - `orch.py say <target> <text>` types a message and presses Enter. The target is
   an item number, a role (`reviewer`, `reviewer2`, `reviewer3`, `merger`),
-  `workers`, `roles`, or `all`. By hand: `cmux send --workspace <uuid> "<text>"`,
-  then `cmux send-key --workspace <uuid> Enter`.
-- **Never send without a workspace UUID.** With an empty `--workspace`, cmux
-  types into the caller's own workspace, so the text arrives as a new turn in the
-  orchestrator's session. That happened on the first run. Refuse to send to
-  `$CMUX_WORKSPACE_ID` as well. `orch.py` refuses both.
+  `workers`, `roles`, or `all`. Always send through `orch.py`, never with the
+  multiplexer's own commands.
+- **Never send without a target id.** With an empty `--workspace`, cmux typed
+  into the caller's own workspace, so the text arrived as a new turn in the
+  orchestrator's session. That happened on the first run. `orch.py` refuses an
+  empty or malformed id, and the orchestrator's own pane, in every
+  multiplexer.
 - To answer a question, write `answers/<n>.md`, then tell the worker to read it.
   `orch.py answer` does both.

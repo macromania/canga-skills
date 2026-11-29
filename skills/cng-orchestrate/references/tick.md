@@ -18,7 +18,7 @@ when `merge.enabled` is off.
 
 ```bash
 python3 <skill folder>/scripts/orch.py --dir <run folder> tick
-uptime; memory_pressure | tail -1; sysctl vm.swapusage
+python3 <skill folder>/scripts/orch.py machine
 ```
 
 If the tick prints `BUSY`, another tick is still running: stop here and let the
@@ -114,8 +114,8 @@ keep going. Only a conflict with a hard limit waits, and the risk question in
   `references/preflight.md` step 10 at the top of your next report and on the
   human checklist; sessions already running carry on. Set the key only after
   the user says yes.
-- **`ATTENTION #n`:** read the worker's screen (`cmux read-screen --workspace <ref>
-  --lines 40`), its status file, and its PR, then nudge, hold, or release, and
+- **`ATTENTION #n`:** read the worker's screen (`orch.py mux read <id> --lines 40`,
+  with the id from `orch.py mux list`), its status file, and its PR, then nudge, hold, or release, and
   record any judgment call with `decide`. A `blocked` or `waiting-for-owner`
   status counts too: read its note, give it a default, and move the person-only
   part to the human checklist. A line that says a Claude Code dialog waits for a

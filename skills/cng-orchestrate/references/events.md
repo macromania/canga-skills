@@ -11,7 +11,7 @@ twice in eight hours. Each call reads the session's whole context. The Reviewer,
 woke on a timer, read GitHub, and kept the output, so their context grew with every poll: the Reviewer
 reached 284k tokens after 100 five-minute polls, and calls made with 200k tokens or more were half the
 spend. With `events: true` in the config, a script decides when a model is needed and types one short
-message into the session that needs it. Every session still runs in its cmux workspace.
+message into the session that needs it. Every session still runs in its multiplexer workspace.
 
 - **The loop.** `orch.py loop start`, run from the orchestrator's workspace, opens an "Orchestrator loop"
   workspace that runs a full tick every `loop.tick_minutes` (10), and a local round (questions, the

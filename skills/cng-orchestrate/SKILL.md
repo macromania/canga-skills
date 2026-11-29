@@ -3,8 +3,9 @@ name: cng-orchestrate
 description: >-
   WORKFLOW SKILL, ON DEMAND ONLY - Take every open sub-issue under one or more
   parent issues to a merged PR by running one Copilot CLI or Claude Code worker
-  per issue in its own cmux workspace and git worktree, on a schedule or on
-  events, until nothing is left. Writes no product code itself.
+  per issue in its own terminal workspace (cmux, tmux or herdr) and git
+  worktree, on macOS, Linux or WSL, on a schedule or on events, until nothing is
+  left. Writes no product code itself.
   USE FOR: nothing automatically. Run only when the user types /cng-orchestrate,
   names this skill, or explicitly asks to orchestrate issues under parents and an
   epic.
@@ -20,8 +21,9 @@ metadata:
 # Orchestrate
 
 Take a set of issues from open to merged without doing the work yourself. Start
-one worker per issue, each in its own cmux workspace and git worktree, in Copilot
-CLI or Claude Code (see `references/harnesses.md`).
+one worker per issue, each in its own workspace of a terminal multiplexer (cmux,
+tmux or herdr; see `references/multiplexers.md`) and its own git worktree, in
+Copilot CLI or Claude Code (see `references/harnesses.md`).
 Keep a fixed number running, choose a sane default whenever a choice comes up,
 collect whatever only a person can do in one checklist, and close each workspace
 when its ticket closes. Use this workflow when the user explicitly asks to run it.
@@ -43,6 +45,7 @@ are relative to it.
 | Read | When |
 |---|---|
 | `references/harnesses.md` | before the first run, and whenever Copilot CLI and Claude Code behave differently |
+| `references/multiplexers.md` | in preflight, to choose and probe the multiplexer, or to write an adapter for one that has none |
 | `references/events.md` | when the run's config has `events: true` |
 | `references/preflight.md` | before starting the first worker |
 | `references/mechanics.md` | to set up `config.json`, or to look up a command, a config key, or what a tick does |
@@ -113,7 +116,7 @@ the exact steps.
 Before starting a worker, run every check in `references/preflight.md`, in
 order, and report each result: the Reviewer and Merger, the branch rules, the
 work and what is already underway, the issue groups, the owner's records, the
-machine, the disk, and the companion skills. Then ask the one question that
+machine and the multiplexer, the disk, and the companion skills. Then ask the one question that
 waits for the user, accepting the risks (step 10), and start nothing until the
 user answers.
 
@@ -141,9 +144,9 @@ folder's files, every config key, what each tick does, and every command. Run
 
 ## Workers
 
-`orch.py` starts each worker in its own worktree and cmux workspace, with a brief
-in `prompts/<n>.md`, and messages it with `orch.py say`. Never send to a
-workspace without its UUID. `references/workers.md` has the exact commands, the
+`orch.py` starts each worker in its own worktree and multiplexer workspace, with
+a brief in `prompts/<n>.md`, and messages it with `orch.py say`. Never type into a
+workspace by hand without its exact id (`orch.py mux list`). `references/workers.md` has the exact commands, the
 brief's rules, and how to answer a worker's question.
 
 ## Follow-ups and review rounds

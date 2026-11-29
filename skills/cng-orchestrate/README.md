@@ -1,8 +1,8 @@
 # cng-orchestrate
 
 Takes every open sub-issue under one or more parent issues to a merged pull
-request. It runs one coding agent per issue, each in its own
-cmux workspace and git worktree, until nothing is left. It
+request. It runs one coding agent per issue, each in its own terminal
+workspace (cmux, tmux or herdr) and git worktree, until nothing is left. It
 writes no product code itself: it keeps the queue moving, takes sane defaults,
 collects what only a person can do into one checklist, and cleans up behind each
 merged ticket.
@@ -55,7 +55,8 @@ npx skills add macromania/canga-skills -g \
    - the Reviewer and Merger;
    - the branch rules;
    - the work, and what is already underway;
-   - the machine and the disk;
+   - the machine and the disk (`orch.py machine`);
+   - the terminal multiplexer, with a live probe (`orch.py mux check`);
    - the companion skills (`orch.py skills`).
 
    It reports the defaults it took, then asks you the one question above and
@@ -88,7 +89,16 @@ At the end it reports:
 
 ## What it needs
 
-- **macOS with cmux** running.
+- **macOS, Linux or WSL**, with one of these terminal multiplexers:
+  - **tmux** 3.1 or later, on any of them;
+  - **herdr**, on macOS or Linux;
+  - **cmux**, on macOS.
+
+  Preflight picks the one you're running inside, or the first one installed,
+  and proves it works before any worker starts. For another multiplexer, such
+  as zellij, WezTerm or kitty, the orchestrator writes an adapter for the run
+  from `assets/mux_template.py`. It must pass the same probe, and you approve
+  it before it is used.
 - **`gh`**, authenticated, on a repository that uses GitHub sub-issues.
 - **Copilot CLI or Claude Code** for the workers (`harness` in the config).
 - **Python 3.10+** for `scripts/orch.py`. It uses only the standard library.
@@ -109,8 +119,12 @@ At the end it reports:
 | `references/harnesses.md` | What differs between Copilot CLI and Claude Code |
 | `references/shared-resources.md` | Ports, heavy runs, memory, budgets |
 | `references/tick.md` | How to act on each line a tick prints |
+| `references/multiplexers.md` | Choosing and probing the multiplexer, the adapter contract, Linux and WSL |
 | `scripts/orch.py` | The mechanics: queue, workspaces, health, reviews, merges, budgets |
 | `scripts/orch_hook.py` | The hook orchestrated sessions run, to report events |
+| `scripts/mux.py` | The cmux, tmux and herdr adapters, their safety guards, and the live probe |
+| `scripts/platform_probe.py` | Processes, load, memory and lock commands on macOS and Linux |
+| `assets/mux_template.py` | The skeleton for an adapter to a multiplexer with none |
 | `assets/config.example.json` | A starting config |
 
 ## Eval status
@@ -122,16 +136,25 @@ check, not a pass rate.
 
 The suite in [`evals/cng-orchestrate/`](../../evals/cng-orchestrate/)
 covers preflight only. It checks that the orchestrator asks for missing parents
-and an epic, and that it stops instead of starting workers when `cmux` or the
-companion skills are missing.
+and an epic, and that it stops instead of starting workers when no multiplexer
+answers or the companion skills are missing.
 
-The orchestration loop itself is covered by 195 unit tests in
-[`tests/orchestrator/`](../../tests/orchestrator/). A full run needs a
-disposable repository and remains a manual pilot.
+The orchestration loop and the adapters are covered by 263 unit tests in
+[`tests/orchestrator/`](../../tests/orchestrator/):
+
+- one contract suite runs against every adapter;
+- a live probe against a real tmux runs in CI on Linux;
+- live herdr and cmux probes run on request.
+
+A full run needs a disposable repository and remains a manual pilot.
 
 ## Known limits
 
-- **macOS and cmux only:** workspaces, screens and nudges all go through cmux.
+- **No native Windows.** On Windows, run it inside WSL. Windows Terminal can't
+  read a pane's screen back, so it can't be a multiplexer here.
+- **Adapters for other multiplexers are per run.** One the orchestrator writes
+  lives in that run's folder and isn't reused by the next run.
+- **Not piloted on WSL.** WSL runs the same Linux code that CI tests.
 - **Five-hour usage limit:** Claude Code's limit can pause a long run. The
   `events: true` mode exists to keep each session's context small.
 - **Seven-day schedules:** a Claude Code recurring task deletes itself after
