@@ -1,5 +1,7 @@
 # canga-skills
 
+[![skills.sh](https://skills.sh/b/macromania/canga-skills)](https://skills.sh/macromania/canga-skills)
+
 Agent Skills for planning, implementing and orchestrating software work with
 coding agents such as Claude Code, GitHub Copilot CLI, Codex and Cursor. Each
 skill is a folder with a `SKILL.md` the agent follows, and a `README.md` that
@@ -20,6 +22,9 @@ Every skill here is a workflow that runs only when you invoke it (`/cng-plan`,
 `/cng-orchestrate`, ...). The agent will not start one on its own.
 
 ## Install
+
+Browse them on [skills.sh](https://skills.sh/macromania/canga-skills), or install
+with the `skills` CLI:
 
 ```bash
 npx skills add macromania/canga-skills --list                 # see what's here
