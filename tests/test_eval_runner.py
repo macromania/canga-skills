@@ -35,6 +35,19 @@ class Shim(unittest.TestCase):
     def test_object_stdout_is_json(self):
         self.assertEqual(json.loads(shim.render_stdout({"stdout": {"a": 1}}, ROOT)), {"a": 1})
 
+class HarnessBinary(unittest.TestCase):
+    def test_a_terminal_wrapper_that_calls_the_harness_again_is_skipped(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            shim, real = root / ".cmuxterm" / "cmux-cli-shims" / "ABC", root / "bin"
+            for folder in (shim, real):
+                folder.mkdir(parents=True)
+                (folder / "claude").write_text("#!/bin/sh\n")
+                (folder / "claude").chmod(0o755)
+            found = run.resolve_binary("claude", path=f"{shim}:{real}")
+            self.assertEqual(pathlib.Path(found), real / "claude")
+
+
 class StreamParsing(unittest.TestCase):
     def test_claude_stream_maps_tools_and_records_the_slash_skill(self):
         lines = [json.dumps(e) for e in [

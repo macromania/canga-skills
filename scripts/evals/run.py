@@ -87,6 +87,20 @@ def resolve_command(harness: str) -> tuple[list[str], str]:
     return shlex.split(DEFAULT_COMMANDS[harness]), "default"
 
 
+WRAPPER_DIRS = ("cmux-cli-shims",)
+
+
+def resolve_binary(name: str, path: str | None = None) -> str | None:
+    """The harness's own binary, skipping terminal wrappers that call it again by name through PATH.
+
+    cmux puts a `claude` script first on PATH that execs `claude` again, with cmux's own hook settings added.
+    An eval that stubs `claude` on the agent's PATH (cng-orchestrate does, so no worker can start) would catch
+    that inner call and the harness would exit 127, and no eval should carry the terminal's hooks anyway."""
+    dirs = [d for d in (os.environ.get("PATH", "") if path is None else path).split(os.pathsep)
+            if d and not any(w in pathlib.Path(d).parts for w in WRAPPER_DIRS)]
+    return shutil.which(name, path=os.pathsep.join(dirs))
+
+
 def cli_version(argv0: str) -> str:
     try:
         out = subprocess.run([argv0, "--version"], capture_output=True, text=True, timeout=30).stdout
@@ -518,7 +532,7 @@ def main(argv: list[str] | None = None) -> int:
     cfg = spec.get("config", {}) or {}
     trials = args.trials or int(cfg.get("trials_per_task", 1))
     base_argv, source = resolve_command(args.harness)
-    binary = shutil.which(base_argv[0])
+    binary = resolve_binary(base_argv[0])
     if binary is None:
         sys.exit(f"{base_argv[0]} is not on PATH")
     # Resolve now: an eval may stub `claude` or `copilot` on the agent's PATH, and Popen looks the program
