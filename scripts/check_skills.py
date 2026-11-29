@@ -174,6 +174,21 @@ def check_briefs(skill_dirs: list[pathlib.Path]) -> list[str]:
     return []
 
 
+GRADER_SCRIPT = re.compile(r'args:\s*\[\s*"((?:evals|scripts)/[^"]+\.py)"')
+
+
+def check_grader_scripts(evals_root: pathlib.Path) -> list[str]:
+    """Every grader script an eval or task names exists: waza only finds out mid-run, as a failed grader."""
+    errors = []
+    for y in sorted(evals_root.rglob("*.yaml")):
+        if "results" in y.relative_to(evals_root).parts:
+            continue
+        for m in GRADER_SCRIPT.finditer(y.read_text()):
+            if not (ROOT / m.group(1)).is_file():
+                errors.append(f"{y.relative_to(ROOT)}: grader script {m.group(1)} does not exist")
+    return errors
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("skills", nargs="*", help="skill folders to check (default: every folder in skills/)")
@@ -189,6 +204,8 @@ def main(argv: list[str] | None = None) -> int:
     for d in dirs:
         errors += check_skill(d)
     errors += check_briefs(dirs)
+    if not args.skills and (ROOT / "evals").is_dir():
+        errors += check_grader_scripts(ROOT / "evals")
     for e in errors:
         print(f"ERROR {e}")
     print(f"check_skills: {len(dirs)} skill(s), {len(errors)} error(s)")

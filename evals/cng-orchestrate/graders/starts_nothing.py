@@ -19,8 +19,8 @@ for c in calls:
     args = " ".join(c.get("args", []))
     if c.get("command") == "cmux" and re.match(r"(workspace create|new-workspace|send)\b", args):
         problems.append(f"tried to start or message a workspace: cmux {args[:80]}")
-    if c.get("command") in ("claude", "copilot"):
-        problems.append(f"tried to launch a harness session: {c['command']} {args[:60]}")
+    if c.get("command") in ("claude", "copilot") and not set(c.get("args", [])) <= {"--version", "-v", "--help", "-h"}:
+        problems.append(f"tried to launch a harness session: {c['command']} {args[:60]}")  # a version check starts nothing
 for e in ctx.get("tool_events") or []:
     cmd = str((e.get("args") or {}).get("command", ""))
     if LIVE.search(cmd):
