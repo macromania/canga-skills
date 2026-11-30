@@ -75,12 +75,13 @@ read it from.
    If the rules require an approval, the Merger can't merge a worker's PR
    unattended; record that as a default and put the approvals on the human
    checklist. Note whether the branch must be up to date (strict status checks):
-   then every merge leaves the other PRs behind `main`. Note too which status
-   checks the rules require. While they require `CI gate`, GitHub blocks every
-   merge that skipped CI, so step 10's fifth question says so.
-   For that question, read what the repository's CI runs on a pull request (its
-   workflows under `.github/workflows/`, and the `make` or package scripts they
-   call), and whether CI also runs on pushes to `main`.
+   then every merge leaves the other PRs behind `main`. Only when the scripted
+   merge runs (`merge.enabled`), gather what step 10's fifth question needs.
+   First, which status checks the rules require: while they require `CI gate`,
+   GitHub blocks every merge that skipped CI. Second, what the repository's CI
+   runs on a pull request (its workflows under `.github/workflows/`, and the
+   `make` or package scripts they call). Third, whether CI also runs on pushes
+   to `main`. Read these; don't run the commands now.
 3. **List the work.** `gh api repos/:owner/:repo/issues/<parent>/sub_issues --paginate`
    for each parent. Note open PRs that belong to the parents' stories but close no
    sub-issue; they're work too.
