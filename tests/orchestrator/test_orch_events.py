@@ -32,7 +32,8 @@ STUBBED = ("cmux", "run", "gh_api", "gh_api_cached", "pr_view", "send", "send_me
            "workspaces", "new_workspace", "stop_session", "terminate", "session_pids", "pr_activity", "ci_gate",
            "open_blocking_threads", "same_patch", "files_merged_since", "waiting_for_review", "load_roles",
            "last_activity_minutes", "idle_minutes", "restart_session", "add_human", "render_loop_prompt",
-           "screen_idle", "review_prs", "gh_env", "full_reviews", "quick_tick", "loop_round", "review_needed")
+           "screen_idle", "review_prs", "gh_env", "full_reviews", "quick_tick", "loop_round", "review_needed",
+           "start_verify", "stop_verify", "verify_proc", "post_status")
 REAL = {k: getattr(orch, k) for k in STUBBED}
 REAL_SLEEP = orch.time.sleep
 WS = "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA"
@@ -581,6 +582,16 @@ class ReviewJobs(Run):
         self.assertIn("a `-f` flag goes to the query string", brief)
         self.assertIn("sits idle 10 minutes", brief)
         self.assertIn("don't end your turn while one runs", brief)
+        self.assertNotIn("merges without CI", brief)
+
+    def test_a_pr_that_merges_without_ci_has_its_review_check_the_commands_cover_it(self):
+        orch.CFG["allow_merge_without_ci"] = True
+        orch.CFG["merge"] = {"enabled": True, "verify_commands": ["make check", "make e2e"]}
+        self.tick()
+        brief = pathlib.Path(json.loads(orch.role_file("reviewer").read_text())["job"]["brief"]).read_text()
+        self.assertIn("this PR merges without CI, on the owner's decision: the orchestrator runs `make check`, then "
+                      "`make e2e` on it locally instead. Name it as a blocking finding when those commands don't "
+                      "exercise the change", brief)
 
     def test_the_health_check_leaves_a_jobs_idle_time_to_the_review_pass(self):
         self.tick()
@@ -1132,7 +1143,9 @@ class Finished(Run):
         self.assertEqual(json.loads((self.dir / "finished-prs.json").read_text()), {})
 
 
-class Merge(Run):
+class MergeBase(Run):
+    """The scripted merge's setup: one run PR, #7, whose CI and review job say it may merge."""
+
     def setUp(self):
         super().setUp()
         orch.CFG["merge"] = {"enabled": True}
@@ -1169,6 +1182,8 @@ class Merge(Run):
     def merged(self):
         return any(c[:3] == ["gh", "pr", "merge"] for c in self.calls)
 
+
+class Merge(MergeBase):
     def test_a_clean_head_merges_pinned_to_the_commit_ci_passed(self):
         out, _ = self.step()
         merge = next(c for c in self.calls if c[:3] == ["gh", "pr", "merge"])
@@ -1418,6 +1433,397 @@ class Merge(Run):
         _, attention = self.step()
         self.assertIn("needs `events: true`", attention[0])
         self.assertEqual(self.calls, [])
+
+
+class MergeWithoutCI(MergeBase):
+    """The user's yes to `allow_merge_without_ci`: `orch.py` runs `merge.verify_commands` itself, in a fresh worktree,
+    and a PR merges on that run and its review instead of on CI."""
+
+    H = "h" * 40
+
+    def setUp(self):
+        super().setUp()
+        orch.CFG["allow_merge_without_ci"] = True
+        orch.CFG["merge"] = {"enabled": True, "verify_commands": ["make check", "make test"]}
+        self.pr["labels"] = []
+        self.st = {"items": {"5": {"status": "active", "ws_uuid": WS, "session": "s"}},
+                   "merge": {"adopted": True, "ci": {}}, "main_sha": "m" * 40}
+        orch.files_for(5)["s"].write_text(json.dumps({"phase": "review-loop"}))
+        self.started, self.stopped = [], []
+
+        def start(p, head):
+            self.started.append((p, head))
+            return {"head": head, "state": "running", "pid": 4242, "job": "1", "at": ago(0),
+                    "result": str(self.dir / f"verify-{p}.json"), "log": "/run/verify/pr-7.log"}
+
+        orch.start_verify = start
+        orch.stop_verify = lambda v: self.stopped.append(v["head"])
+        orch.verify_proc = lambda v: 4242
+        self.main_commits, self.main_gates, self.main_reads = [], {}, []
+
+        def gate(sha, fresh=False, name=None):
+            if not name:
+                return self.gate
+            self.main_reads.append(sha)
+            return self.main_gates.get(sha)
+
+        orch.ci_gate = gate
+        self.files = [{"filename": "src/app.py"}]
+        self.compare = {"ahead_by": 0, "files": []}
+
+        def api(path, paginate=False, check=True):
+            if "/files" in path:
+                return self.files
+            if "/compare/" in path:
+                return self.compare
+            if "/commits?sha=main" in path:
+                if isinstance(self.main_commits, Exception):
+                    raise self.main_commits
+                return [{"sha": c} for c in self.main_commits]
+            raise AssertionError(path)
+
+        orch.gh_api = api
+
+    def running(self, head=None, **result):
+        """A job running for PR #7, and the result it wrote, if any."""
+        self.st["merge"]["verify"] = {"7": {"head": head or self.H, "state": "running", "pid": 4242, "job": "1",
+                                            "at": ago(5), "result": str(self.dir / "verify-7.json"),
+                                            "log": "/run/verify/pr-7.log"}}
+        if result:
+            (self.dir / "verify-7.json").write_text(json.dumps({"pr": 7, "head": head or self.H, **result}))
+
+    def labeled(self):
+        return any(c[:4] == ["gh", "api", "-X", "POST"] for c in self.calls)
+
+    def test_a_ready_pr_gets_a_local_verification_and_no_ci_label(self):
+        out, _ = self.step()
+        self.assertEqual(self.started, [(7, self.H)])
+        self.assertIn("VERIFY_START #7: at hhhhhhhhh, in a fresh worktree", out)
+        self.assertFalse(self.labeled())
+        self.assertEqual(self.st["merge"]["verify"]["7"]["state"], "running")
+        out, _ = self.step()
+        self.assertEqual(len(self.started), 1, "one job per head")
+        self.assertIn("MERGE_WAIT #7: local verification running", out)
+
+    def test_a_passing_run_merges_pinned_to_its_head_without_ci(self):
+        self.running(passed=True, base="b" * 40, commands=[])
+        out, _ = self.step()
+        self.assertIn("VERIFY_PASSED #7: at hhhhhhhhh, merged with main at bbbbbbbbb", out)
+        merge = next(c for c in self.calls if c[:3] == ["gh", "pr", "merge"])
+        self.assertIn("--match-head-commit", merge)
+        self.assertIn(self.H, merge)
+        self.assertIn("MERGED #7: squash-merged at hhhhhhhhh on local verification, without CI", out)
+        self.assertEqual([m["pr"] for m in self.st["merge"]["no_ci_merged"]], [7])
+        self.assertNotIn("7", self.st["merge"]["verify"])
+        self.assertEqual(self.started, [], "the PR it just merged isn't verified again")
+
+    def test_the_review_still_decides(self):
+        self.running(passed=True, base="b" * 40)
+        self.result(verdict="blocking", blocking=1)
+        self.step()
+        self.assertFalse(self.merged())
+
+    def test_a_failing_command_goes_to_the_worker_once_and_nothing_merges(self):
+        self.running(passed=False, base="b" * 40, failed={"cmd": "make test", "exit": 2})
+        out, attention = self.step()
+        self.assertFalse(self.merged())
+        self.assertIn("VERIFY_FAILED #7: at hhhhhhhhh: `make test` exited 2; told its worker", out)
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn("`make test` exited 2", self.sent[0][1])
+        self.assertIn("/run/verify/pr-7.log", self.sent[0][1])
+        self.assertIn("never weaken, skip, or delete a check", self.sent[0][1])
+        self.assertEqual(attention, [])
+        self.step()
+        self.assertEqual(len(self.sent), 1, "told once per head")
+        self.assertEqual(self.started, [], "the failed head waits for a push")
+
+    def test_a_failure_with_no_active_worker_wakes_the_orchestrator(self):
+        self.st["items"]["5"]["status"] = "done"
+        self.running(passed=False, base="b" * 40, failed={"cmd": "make test", "exit": 2})
+        _, attention = self.step()
+        self.assertTrue(attention[0].startswith("ATTENTION merge: the local verification of #7 failed"))
+        self.assertEqual(self.sent, [])
+
+    def test_a_run_with_no_answer_or_a_job_that_died_is_stuck_until_merge_retry(self):
+        self.running(passed=False, error="no heavy-run slot came free within 60 min")
+        _, attention = self.step()
+        self.assertTrue(attention[0].startswith("VERIFY_STUCK #7: its local verification at hhhhhhhhh gave no answer"))
+        self.assertEqual(self.sent, [], "not the worker's failure")
+        _, attention = self.step()
+        self.assertEqual((attention, self.started), ([], []), "a stuck head waits for a push or merge-retry")
+        (self.dir / "state.json").write_text(json.dumps(self.st))
+        with contextlib.redirect_stdout(io.StringIO()) as said:
+            orch.cmd_merge_retry(7)
+        self.assertIn("its stuck local verification is cleared", said.getvalue())
+        self.st = json.loads((self.dir / "state.json").read_text())
+        self.step()
+        self.assertEqual(self.started, [(7, self.H)])
+        (self.dir / "verify-7.json").unlink()
+        self.running()
+        orch.verify_proc = lambda v: None
+        _, attention = self.step()
+        self.assertTrue(attention[0].startswith("VERIFY_STUCK #7: its local verification at hhhhhhhhh ended without a result"))
+
+    def test_a_job_past_its_time_is_stopped(self):
+        self.running()
+        self.st["merge"]["verify"]["7"]["at"] = ago(75)
+        _, attention = self.step()
+        self.assertTrue(attention[0].startswith("VERIFY_STUCK #7: no local verification result 75 min"))
+        self.assertEqual(self.stopped, [self.H])
+
+    def test_a_run_for_an_old_head_is_stopped_and_the_new_head_verified(self):
+        self.running(head="g" * 40, passed=True, base="b" * 40)
+        out, _ = self.step()
+        self.assertFalse(self.merged(), "a pass at another head proves nothing about this one")
+        self.assertEqual(self.stopped, ["g" * 40])
+        self.assertIn("VERIFY_STOPPED #7: the PR moved on from ggggggggg", out)
+        self.assertEqual(self.started, [(7, self.H)])
+
+    def test_a_draft_stops_its_run(self):
+        self.running()
+        self.pr["isDraft"] = True
+        out, _ = self.step()
+        self.assertIn("MERGE_WAIT #7: a draft again; its local verification stopped", out)
+        self.assertEqual((self.stopped, self.started), ([self.H], []))
+
+    def test_main_changing_the_prs_files_verifies_again_without_asking_for_a_rebase(self):
+        self.running(passed=True, base="b" * 40)
+        self.compare = {"ahead_by": 2, "files": [{"filename": "src/app.py"}, {"filename": "docs/x.md"}]}
+        out, _ = self.step()
+        self.assertFalse(self.merged())
+        self.assertIn("VERIFY_AGAIN #7: main changed 1 of its file(s) after its local verification; it runs again on "
+                      "the new main", out)
+        self.assertEqual(self.sent, [], "the run merges with the new main itself; the worker isn't asked to push")
+        self.assertEqual(self.started, [(7, self.H)])
+
+    def test_other_files_changing_on_main_still_merge(self):
+        self.running(passed=True, base="b" * 40)
+        self.compare = {"ahead_by": 2, "files": [{"filename": "docs/x.md"}]}
+        self.step()
+        self.assertTrue(self.merged())
+
+    def test_a_ci_lane_pr_and_one_that_changes_ci_take_ci(self):
+        item = {**self.item(), "lane": "ci"}
+        out, attention = [], []
+        orch.merge_step(self.st, [(item, self.st["items"]["5"])], out, attention)
+        self.assertIn("CI_START #7: `check` added at hhhhhhhhh (a CI-lane PR)", out)
+        self.assertEqual(self.started, [])
+        self.st["merge"]["ci"] = {}
+        self.files = [{"filename": "src/app.py"}, {"filename": ".github/workflows/ci.yml"}]
+        out, _ = self.step()
+        self.assertIn("CI_START #7: `check` added at hhhhhhhhh (it changes .github/workflows/ci.yml)", out)
+        self.assertEqual(self.started, [])
+
+    def test_a_worker_still_implementing_isnt_verified_yet(self):
+        orch.files_for(5)["s"].write_text(json.dumps({"phase": "implementing"}))
+        out, _ = self.step()
+        self.assertEqual(self.started, [])
+        self.assertIn("MERGE_WAIT #7: its worker is still implementing; its local verification starts once it's done", out)
+
+    def test_blocked_actions_stop_only_ci(self):
+        (self.dir / "budget-state.json").write_text(json.dumps({"actions": "BLOCKED"}))
+        out, _ = self.step()
+        self.assertIn("MERGE_PAUSED: GitHub Actions is blocked, so no CI starts", out)
+        self.assertEqual(self.started, [(7, self.H)])
+
+    def red(self, at=20):
+        return {"status": "completed", "conclusion": "failure", "started_at": ago(at), "failed": ["unit"],
+                "real_failure": True}
+
+    def test_main_red_sends_every_pr_through_ci_until_it_passes_again(self):
+        self.st["merge"]["no_ci_merged"] = [{"pr": 6, "head": "x", "at": ago(30)}]
+        self.running(passed=True, base="b" * 40)
+        self.main_commits = ["m" * 40]
+        self.main_gates = {"m" * 40: self.red()}
+        out, attention = self.step()
+        self.assertTrue(attention[0].startswith("MAIN_RED: main's `CI gate` failed at mmmmmmmmm (unit). Merged without "
+                                                "CI since it last passed: #6."))
+        self.assertFalse(self.merged())
+        self.assertIn("VERIFY_STOPPED #7: main's own CI is red, so it takes CI", out)
+        self.assertIn("CI_START #7: `check` added at hhhhhhhhh (main's own CI is red)", out)
+        _, attention = self.step()
+        self.assertEqual(attention, [], "said once per main commit")
+        self.main_commits = ["n" * 40, "m" * 40]
+        self.main_gates["n" * 40] = {"status": "completed", "conclusion": "success", "started_at": ago(1),
+                                     "failed": [], "real_failure": False}
+        out, _ = self.step()
+        self.assertIn("MAIN_GREEN: main's `CI gate` passed at nnnnnnnnn; PRs merge on local verification again", out)
+        self.assertEqual(self.st["merge"]["no_ci_merged"], [])
+
+    def test_an_older_red_run_counts_while_newer_merges_still_run(self):
+        self.running(passed=True, base="b" * 40)
+        self.main_commits = ["n" * 40, "m" * 40]
+        self.main_gates = {"n" * 40: {"status": "in_progress", "conclusion": None, "started_at": ago(2), "failed": [],
+                                      "real_failure": False},
+                           "m" * 40: self.red()}
+        _, attention = self.step()
+        self.assertTrue(attention[0].startswith("MAIN_RED: main's `CI gate` failed at mmmmmmmmm"), attention)
+        self.assertFalse(self.merged())
+        self.main_reads.clear()
+        self.step()
+        self.assertEqual(self.main_reads, ["n" * 40], "a finished run is read once")
+
+    def test_a_cancelled_run_on_main_says_nothing_and_the_one_before_decides(self):
+        self.running(passed=True, base="b" * 40)
+        self.main_commits = ["n" * 40, "m" * 40]
+        self.main_gates = {"n" * 40: {"status": "completed", "conclusion": "cancelled", "started_at": ago(2),
+                                      "failed": [], "real_failure": False},
+                           "m" * 40: {"status": "completed", "conclusion": "success", "started_at": ago(20),
+                                      "failed": [], "real_failure": False}}
+        _, attention = self.step()
+        self.assertEqual(attention, [])
+        self.assertTrue(self.merged())
+
+    def test_main_that_cant_be_read_holds_merges_without_ci(self):
+        self.running(passed=True, base="b" * 40)
+        self.main_commits = RuntimeError("gh api -> 502")
+        out, _ = self.step()
+        self.assertFalse(self.merged())
+        self.assertIn("MERGE_WAIT #7: couldn't read main's own CI, so nothing merges without CI: gh api -> 502", out)
+
+    def test_ended_jobs_are_reaped(self):
+        def stat(pid):
+            return subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+
+        proc = subprocess.Popen(["true"])
+        orch._VERIFY_PROCS[proc.pid] = proc
+        for _ in range(200):
+            if stat(proc.pid).startswith("Z"):
+                break
+            time.sleep(0.01)
+        self.assertTrue(stat(proc.pid).startswith("Z"), "an ended child nobody waited for")
+        orch.reap_verify_jobs()
+        self.assertNotIn(proc.pid, orch._VERIFY_PROCS)
+        self.assertEqual(stat(proc.pid), "", "reaped")
+
+    def test_it_takes_a_literal_true_and_commands_to_run(self):
+        orch.CFG["allow_merge_without_ci"] = "true"
+        out, _ = self.step()
+        self.assertEqual(self.started, [])
+        self.assertTrue(any(x.startswith("CI_START #7: `check` added at hhhhhhhhh") for x in out))
+        self.st["merge"]["ci"] = {}
+        orch.CFG["allow_merge_without_ci"] = True
+        orch.CFG["merge"]["verify_commands"] = []
+        out, attention = self.step()
+        self.assertEqual(self.started, [])
+        self.assertIn("`merge.verify_commands` names nothing to run; every PR takes CI", attention[0])
+
+    def test_turning_it_off_drops_runs_and_the_pr_takes_ci(self):
+        self.running()
+        orch.CFG["allow_merge_without_ci"] = False
+        out, _ = self.step()
+        self.assertIn("VERIFY_STOPPED #7: merging without CI is off, so it takes CI", out)
+        self.assertEqual(self.stopped, [self.H])
+        self.assertTrue(any(x.startswith("CI_START #7") for x in out))
+
+    def test_a_pr_behind_main_with_a_run_is_asked_to_rebase(self):
+        self.running()
+        self.st["items"]["5"]["pr"] = 7
+        self.pr["mergeableState"] = "behind"
+        orch.gh_api = lambda path, **k: {"sha": "m" * 40}
+        out = []
+        orch.rebase_nudges(self.st, [(self.item(), self.st["items"]["5"])], out)
+        self.assertIn("REBASE #5: PR #7 is behind main and next to merge; asked the worker to rebase", out)
+
+    def test_the_briefs_say_who_verifies(self):
+        brief = orch.render_prompt(self.item())
+        self.assertIn("**No CI on this PR:**", brief)
+        self.assertIn("run `make check`, then `make test` in this checkout", brief)
+        self.assertIn("an uncommitted or ignored file never reaches that run", brief)
+        self.assertIn("Don't add the `check` label. Never merge.", brief)
+        self.assertIn('before your last push, run the full commands under "No CI on this PR"', brief)
+        self.assertNotIn("CI runs once, just before merge", brief)
+        ci_brief = orch.render_prompt({**self.item(), "lane": "ci"})
+        self.assertNotIn("No CI on this PR", ci_brief)
+        self.assertIn("CI runs once, just before merge", ci_brief)
+        orch.CFG["allow_merge_without_ci"] = False
+        self.assertNotIn("No CI on this PR", orch.render_prompt(self.item()))
+
+
+class VerifyRun(Run):
+    """`verify-run` against real git repositories: the head merged with main, in a fresh worktree that goes away."""
+
+    def setUp(self):
+        super().setUp()
+        self.statuses = []
+        orch.post_status = lambda sha, state, desc, conf: self.statuses.append((sha, state, desc))
+        origin, main = self.dir / "origin.git", self.dir / "main"
+
+        def git(*args, cwd=main):
+            return subprocess.run(["git", "-C", str(cwd), "-c", "user.name=t", "-c", "user.email=t@t",
+                                   "-c", "commit.gpgsign=false", *args],
+                                  check=True, capture_output=True, text=True).stdout.strip()
+
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(origin)], check=True)
+        subprocess.run(["git", "clone", "-q", str(origin), str(main)], check=True, capture_output=True)
+        git("checkout", "-q", "-b", "main")
+        (main / "README.md").write_text("one\n")
+        git("add", ".")
+        git("commit", "-q", "-m", "one")
+        git("push", "-q", "origin", "main")
+        git("checkout", "-q", "-b", "x/issue-5/five")
+        (main / "feature.txt").write_text("feature\n")
+        git("add", ".")
+        git("commit", "-q", "-m", "feature")
+        git("push", "-q", "origin", "x/issue-5/five")
+        self.head = git("rev-parse", "HEAD")
+        git("checkout", "-q", "main")
+        (main / "other.txt").write_text("from main\n")
+        git("add", ".")
+        git("commit", "-q", "-m", "main moves on")
+        git("push", "-q", "origin", "main")
+        self.main_head = git("rev-parse", "HEAD")
+        self.git = git
+        (self.dir / "wt").mkdir()
+        self.term = orch.signal.getsignal(orch.signal.SIGTERM)
+
+    def tearDown(self):
+        orch.signal.signal(orch.signal.SIGTERM, self.term)
+        super().tearDown()
+
+    def verify(self, *commands, minutes=1):
+        orch.CFG["merge"] = {"enabled": True, "verify_commands": list(commands), "verify_minutes": minutes}
+        with contextlib.redirect_stdout(io.StringIO()):
+            orch.cmd_verify_run(7, self.head, "1")
+        return json.loads((self.dir / "verify" / f"pr-7-{self.head[:12]}-1.json").read_text())
+
+    def test_it_runs_the_head_merged_with_main_and_removes_the_worktree(self):
+        res = self.verify("test -f feature.txt", "test -f other.txt")
+        self.assertTrue(res["passed"], res)
+        self.assertEqual(res["base"], self.main_head)
+        self.assertEqual([c["exit"] for c in res["commands"]], [0, 0])
+        self.assertEqual(list((self.dir / "wt").iterdir()), [], "the worktree is gone")
+        self.assertNotIn("verify", self.git("worktree", "list"))
+        self.assertEqual([s[1] for s in self.statuses], ["pending", "success"])
+        self.assertTrue(all(s[0] == self.head for s in self.statuses), "the status goes on the PR's head")
+
+    def test_a_failing_command_stops_the_run(self):
+        res = self.verify("exit 3", "touch never")
+        self.assertFalse(res["passed"])
+        self.assertEqual(res["failed"], {"cmd": "exit 3", "exit": 3, "index": 1, "of": 2})
+        self.assertEqual(len(res["commands"]), 1)
+        self.assertEqual(self.statuses[-1][1:], ("failure", "command 1 of 2 exited 3"))
+
+    def test_a_status_never_carries_local_paths_or_commands(self):
+        self.head = "0" * 40  # no such commit: the fetch fails, and git's message names the checkout
+        res = self.verify("make secret-target")
+        self.assertIn(str(self.dir), res["error"], "the details stay in the result")
+        for _, _, desc in self.statuses:
+            self.assertNotIn(str(self.dir), desc)
+            self.assertNotIn("secret-target", desc)
+        self.assertEqual(self.statuses[-1][1:], ("error", "no answer: a git step (fetch, worktree, or merge) failed on "
+                                                          "the orchestrator's machine"))
+
+    def test_a_busy_heavy_slot_past_the_deadline_is_no_answer(self):
+        slot = self.dir / "heavy.lock"
+        orch.CFG["heavy_slots"] = [str(slot)]
+        with open(slot, "a") as held:
+            orch.fcntl.flock(held, orch.fcntl.LOCK_EX)
+            res = self.verify("true", minutes=0.001)
+        self.assertFalse(res["passed"])
+        self.assertIn("no heavy-run slot came free", res["error"])
+        self.assertEqual(self.statuses[-1][1], "error")
+        self.assertEqual(list((self.dir / "wt").iterdir()), [])
 
 
 class Loop(Run):

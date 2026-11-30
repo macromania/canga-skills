@@ -36,7 +36,7 @@ The orchestrator writes no product code. Each role has its own skill or file:
 | Orchestrator | this skill and `references/tick.md`, in one session | the queue, the workspaces, defaults, the human checklist |
 | Worker | the `cng-plan` skill, then `cng-implement` | one issue: plan, code, PR, review fixes |
 | Reviewer | the `cng-review-pr` skill, in a fresh session per PR head (`events: true`), or in a long-lived session; up to three | a full review of every PR in its epic |
-| Merger | `orch.py`'s merge step (`merge.enabled`), or the `cng-merge` skill in its own session | the `check` label, CI, and the squash-merge |
+| Merger | `orch.py`'s merge step (`merge.enabled`), or the `cng-merge` skill in its own session | the `check` label, CI (or, with `allow_merge_without_ci`, its own local run), and the squash-merge |
 
 This skill's folder holds the script that does the mechanics and the reference
 files below. Find the folder first: it is the directory of this `SKILL.md`,
@@ -104,8 +104,8 @@ under a ticket with clean and simple instructions". The run is built that way:
 permission prompts, as the user's `gh` login, and only the user can accept
 that. Before the first session starts, ask the question in
 `references/preflight.md` step 10 (`allow_unattended_workers`, `allow_public_repo`
-on a public repository, `copy_files`, and `allow_unchecked_removals` under Claude
-Code), and wait for the answer. Never set
+on a public repository, `copy_files`, `allow_unchecked_removals` under Claude
+Code, and `allow_merge_without_ci` with the scripted merge), and wait for the answer. Never set
 those keys yourself, not even when `orch.py` refuses a start and names the key.
 
 Don't rely on `ask_user` (`AskUserQuestion` in Claude Code) for anything the run needs: it reported the user
@@ -172,7 +172,10 @@ level under the parents, below the decision records too.
 ## Keep it moving
 
 Every check stays: `CI gate` on every PR, and every release's full verification.
-What goes is waiting that buys nothing.
+What goes is waiting that buys nothing. The one exception is the user's yes to
+`allow_merge_without_ci`: then the merge step runs `merge.verify_commands` on
+each PR's head merged with `main`, in a fresh worktree, in place of `CI gate`
+(`references/mechanics.md`). PRs that change CI still run it.
 
 - **Review and CI run together.** The Merger may add `check` while a full review
   is still running, and merges when `CI gate` passes and no blocking finding is

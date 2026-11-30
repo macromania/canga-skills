@@ -46,6 +46,7 @@ Under Claude Code, which gives a session no folder, make one such as
 ├── finished-prs.json   # PRs that merged or closed, which the passes over every run PR skip
 ├── loop.json, wake-state.json  # the loop's process, the orchestrator's workspace, what woke it
 ├── health-state.json, denials-state.json  # nudges and restarts; how far each Claude Code log was read for denials
+├── verify/             # with allow_merge_without_ci: each local verification's log and result
 └── logs/               # orch.log; with the loop, tick-latest.txt, wake-latest.txt, ticks.log
 ```
 
@@ -74,6 +75,7 @@ optional keys:
 | `skills` | the absolute path of a companion skill's `SKILL.md`, by name, such as `{"cng-plan": "/path/to/cng-plan/SKILL.md"}`; overrides the search beside this skill, then in `~/.claude/skills`, `~/.agents/skills`, `~/.copilot/skills` and the main checkout's skill folders. A missing companion skill fails every start with `MISSING_SKILLS` |
 | `allow_public_repo` | `true` to run on a public repository, where anyone can comment on the run's PRs and issues and the sessions read those comments. Until then every start fails with `PUBLIC_REPO`; a visibility that can't be read counts as public. Only the user's yes to `references/preflight.md` step 10 sets it |
 | `allow_unchecked_removals` | Claude Code in `bypassPermissions` mode only: `true` starts every session with `CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1`, so Claude Code's removal check runs every delete, and every command it can't parse, without asking a person. Otherwise the check denies those after a two-minute prompt and the tick reports `SAFETY_DENIED`. Off by default. A `PermissionRequest` hook in the repository's `.claude/settings.json` keeps the variable from taking effect. Only the user's answer to `references/preflight.md` step 10 sets it |
+| `allow_merge_without_ci` | with the scripted merge only: `true` merges a PR on the merge step's own run of `merge.verify_commands` and its review job, not on CI. Once the PR's worker is past `implementing`, the merge step starts `orch.py verify-run`. It merges the head into `main` in a fresh, detached worktree under `worktree_root` that is never pushed, copies `copy_files` into it, and holds a heavy-run slot and the port lock. It runs the commands in order, posts the outcome as the commit status `merge.verify_status` on the head (fixed text, never a local path or a command), writes `verify/pr-<n>-<head>-<job>.json`, and removes the worktree. A failed command goes to the worker with its log (`VERIFY_FAILED`). A run that couldn't answer is `VERIFY_STUCK`. When `main` changes a file the PR changes after the run, the run repeats on the new `main` (`VERIFY_AGAIN`). These still take CI: a CI-lane PR, a PR that changes a file under `merge.ci_paths`, and every PR while `main`'s own CI is red (`MAIN_RED`, until `MAIN_GREEN`). That's judged by the newest of `main`'s last 20 commits whose `merge.main_check` finished; a cancelled run counts for nothing. While it can't be read, nothing merges without CI. A blocked Actions budget stops only CI. Off by default. Only the user's answer to `references/preflight.md` step 10 sets it |
 | `worker_model`, `worker_reasoning_effort` | on every worker's command (`claude-opus-5.5` in Copilot, `claude-opus-5-5` in Claude Code; `xhigh`); set the effort to `null` for a model that refuses the flag |
 | `role_model`, `role_reasoning_effort` | the same for the Reviewers and Merger; default to the worker's |
 | `worker_task_wait_seconds` | Copilot only: how long autopilot waits on a background task (3600) |
@@ -99,7 +101,7 @@ optional keys:
 | `worker_compact_at` | a fraction of the context window, such as `0.25`, at which a worker's session compacts |
 | `hooks` | the hook environment on launches: on with `events`, off without; set it to override |
 | `reviewers.mode`, `reviewers.job_minutes`, `reviewers.idle_minutes`, `reviewers.result_grace_seconds`, `reviewers.start_grace_seconds`, `reviewers.followup_effort` | with `events`: `jobs` (the default) or `session`; how long a review job may run before `SLOW` (120); how long one may sit idle with no result before it's stopped (10), counting its background agents' work as activity; how long a session that wrote its result may take to end its turn before the slot frees anyway (20); how long a new job's process has to show before it counts as stopped (180); the effort for a follow-up review job (the role's own) |
-| `merge` | `enabled` (`false`), `ci_slots` (1), `ci_minutes` before `CI_STUCK` (90), `stall_minutes` before `MERGE_STALLED` (60); needs `events`, review jobs, and `gh_user` |
+| `merge` | `enabled` (`false`), `ci_slots` (1), `ci_minutes` before `CI_STUCK` (90), `stall_minutes` before `MERGE_STALLED` (60); needs `events`, review jobs, and `gh_user`. With `allow_merge_without_ci`: `verify_commands` (the shell commands, in order, from the user's answer; the first is usually the install step), `verify_slots`, how many runs go at once (1, or the user's answer), `verify_minutes` for one whole run, lock waits included (60), `ci_paths` (`.github/workflows/*`, `.github/actions/*`), `verify_status` (`local verification`), and `main_check`, the check that reports on `main` (`CI gate`) |
 | `loop` | `tick_minutes` (10), `min_gap_seconds` between local rounds (90), `repeat_minutes` before the same wake again (120), `rate_floor` REST requests below which the GitHub sweep waits (500), `fail_wake` failed rounds before `LOOP_FAILING` (3) |
 | `machine` | `load_max` (30), `min_free_pct` (10), `hot_minutes` (20); `enabled: false` turns the cap changes off |
 | `model_check` | `false` stops restarting workers that answer on another model |
@@ -232,7 +234,8 @@ The other commands:
 | `set <key> <value>`, `rule add <text>`, `rule list` | changes the config without hand-editing JSON |
 | `report [--json]` | the finish summary: items, PRs, lines, decisions, hours, AI credits and dollars |
 | `loop start`, `loop run [--once] [--dry-run]`, `loop status`, `loop stop` | with `events`: starts the loop from the orchestrator's workspace, runs it (or one round), checks it, or ends it |
-| `merge-retry <pr>` | lets the merge step run CI again on a head that failed or got stuck, and stops comments from other accounts until now from holding the merge |
+| `merge-retry <pr>` | lets the merge step run CI, or its local verification, again on a head that failed or got stuck, and stops comments from other accounts until now from holding the merge |
+| `verify-run <pr> <head> --job <id>` | the local verification of one PR head; the merge step starts it, so you don't |
 
 Run `tick --dry-run` once before the first real tick. After `rule add` or `set`,
 run `rerender`, then `say workers` to tell them to re-read their brief.

@@ -82,7 +82,10 @@ message into the session that needs it. Every session still runs in its multiple
   `--match-head-commit` when the review job reported `ready` with no blocking finding, that review is the
   latest full review, covers the head, and was made at the head its job reviewed, no inline comment of it, no unresolved thread, and no other
   account's later comment objects, no file it changes was merged after its CI ran, and its `after` items
-  are done. Any read error holds the merge. A failed `CI gate` frees the slot and wakes the worker.
+  are done. Any read error holds the merge. A failed `CI gate` frees the slot and wakes the worker. With the
+  user's yes to `allow_merge_without_ci`, the proof is the merge step's own run of `merge.verify_commands` on
+  the head merged with `main`, in a fresh worktree, instead of `CI gate`; `references/mechanics.md` has the
+  rules.
 - **Rules moved into the script:** holding `[reporter]` issues, filing `HUMAN:` questions on the
   checklist, asking a worker to rebase away a merge commit, restarting a worker that drifted to another
   model, removing `check` from a PR the merge step isn't running, lowering `max_active` after 20 minutes

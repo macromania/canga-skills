@@ -75,7 +75,12 @@ read it from.
    If the rules require an approval, the Merger can't merge a worker's PR
    unattended; record that as a default and put the approvals on the human
    checklist. Note whether the branch must be up to date (strict status checks):
-   then every merge leaves the other PRs behind `main`.
+   then every merge leaves the other PRs behind `main`. Note too which status
+   checks the rules require. While they require `CI gate`, GitHub blocks every
+   merge that skipped CI, so step 10's fifth question says so.
+   For that question, read what the repository's CI runs on a pull request (its
+   workflows under `.github/workflows/`, and the `make` or package scripts they
+   call), and whether CI also runs on pushes to `main`.
 3. **List the work.** `gh api repos/:owner/:repo/issues/<parent>/sub_issues --paginate`
    for each parent. Note open PRs that belong to the parents' stories but close no
    sub-issue; they're work too.
@@ -157,8 +162,9 @@ read it from.
     of steps 1 to 9, before any session starts; if you must ask for the parents
     and the epic, ask this in the same message, so the user answers once. Give
     each key one plain reason. Drop the second key when
-    `gh repo view <repo> --json visibility` says private, and the fourth unless
-    sessions run on Claude Code in `bypassPermissions` mode:
+    `gh repo view <repo> --json visibility` says private, the fourth unless
+    sessions run on Claude Code in `bypassPermissions` mode, and the fifth unless
+    the scripted merge runs (`merge.enabled`):
 
     ```text
     Before I start anything, I need these answers. I won't set them myself.
@@ -183,14 +189,37 @@ read it from.
        commands unasked, as Copilot's --allow-all does; a mistaken
        rm -rf "$UNSET"/ would run too. With "no", a delete a worker needs goes
        on your checklist instead.
-    5. multiplexer adapter (yes/no), only when you wrote one: I wrote an
+    5. allow_merge_without_ci (yes/no, default no): each PR now runs CI just
+       before it merges, and again after every rebase or fix. With "yes", once
+       a PR's worker is done, I run <commands> on the PR's head merged with
+       main, in a fresh worktree on this machine. The PR merges when those
+       pass and its review passes. No CI runs on the PR. A local run misses
+       what only CI has: <e.g. "the Linux runner and the Postgres service">,
+       and secrets CI holds that this machine doesn't. PRs that change CI
+       itself (<ci_paths>) still run CI. <Either "main's CI runs after each
+       merge, and if it fails, every PR goes back to CI until it passes" or
+       "nothing runs CI on main, so nothing checks main after these merges".>
+       <Only when main's rules require `CI gate`: "GitHub blocks these merges
+       until you remove that requirement. I won't change the rules or merge
+       with --admin.">
+       With "yes", also: how many runs at once (default 1, I suggest <n>)?
+       Each run is a full install and test suite on this machine, so more at
+       once merges faster but loads it harder.
+    6. multiplexer adapter (yes/no), only when you wrote one: I wrote an
        adapter for <name> at <run folder>/mux/<name>.py, and it passed the
        probe. It is code that types into your terminals.
     ```
 
     Write the keys exactly as the user answers: `"allow_unattended_workers":
-    true`, `"allow_public_repo": true` and `"allow_unchecked_removals": true`
-    only for a yes, and only the files the user names in `copy_files`. For a yes to the adapter, write `multiplexer`
+    true`, `"allow_public_repo": true`, `"allow_unchecked_removals": true` and
+    `"allow_merge_without_ci": true` only for a yes, and only the files the user
+    names in `copy_files`. With a yes to the fifth, write the commands as
+    `merge.verify_commands`, a list run in order, exactly as the user confirmed
+    or changed them. Start that list with the install step CI runs, such as
+    `npm ci`, because the worktree starts empty. Write the number of runs at
+    once as `merge.verify_slots`, or leave it out for 1. Suggest that number
+    from step 7's `orch.py machine` reading. Don't suggest more than the run's
+    `heavy_slots`, because each run holds one of them. For a yes to the adapter, write `multiplexer`
     and `multiplexer_sha256` (the digest `mux check` printed). Record the answer with `orch.py decide`, naming
     the user as who decided. An answer covers this run folder: a resumed run
     whose decisions already record it doesn't ask again. If a start later

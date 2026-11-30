@@ -76,7 +76,8 @@ keep going. Only a conflict with a hard limit waits, and the risk question in
   round ran; the next round deals its job), `REVIEW_IDLE` (a review job sat idle with no result and
   was stopped; the PR is dealt once more, and a second time at the same head is an `ATTENTION`), `CI_START`, `CI_PASSED`,
   `CI_FAILED`, `MERGE_WAIT`, `MERGE_READY`, `MERGED`, `UNLABELED`, `MERGE_PAUSED`,
-  `MERGE_COMMIT`, `MODEL_DRIFT`, `SWITCHED`, `CAP_RAISED`, `REFUSED` (a hook refused
+  `VERIFY_START`, `VERIFY_PASSED`, `VERIFY_FAILED` (the worker has the failing command and its log),
+  `VERIFY_AGAIN`, `VERIFY_STOPPED`, `MAIN_GREEN`, `MERGE_COMMIT`, `MODEL_DRIFT`, `SWITCHED`, `CAP_RAISED`, `REFUSED` (a hook refused
   a worker's command), `MACHINE`, `RATE_LOW`. Name each `MERGED` in your report.
 - **`POLICY_CHANGED`:** re-read `policy.md`, and run `rerender` and `say workers` if
   a worker rule changed.
@@ -90,6 +91,19 @@ keep going. Only a conflict with a hard limit waits, and the risk question in
 - **`CI_STUCK #pr`:** no `CI gate` result 90 minutes after `check`. Look at the PR's
   Actions runs; the slot moved on, and the PR waits for a push or for
   `orch.py merge-retry <pr>` once CI can run.
+- **`VERIFY_STUCK #pr`** (`allow_merge_without_ci`): the local verification gave
+  no answer. The line says why: the head didn't merge cleanly into `main`, no
+  heavy-run slot came free, a command outran `merge.verify_minutes`, or the job
+  ended with no result. Read the log the line names. Fix what's yours (raise
+  `merge.verify_minutes` with `orch.py set` if the suite is just slow), tell the
+  worker what's its, then run `orch.py merge-retry <pr>`; a push starts a new run
+  anyway.
+- **`MAIN_RED`:** `main`'s own CI failed after merges that skipped it, and the
+  line names them. Every PR now takes CI until `main` passes again. Find the
+  merge that broke it, and get the fix in first: tell its worker, or queue a
+  fix item. Tell the user in your report. If it keeps happening, also tell the
+  user that their answer to `allow_merge_without_ci` may need to change. Never
+  set it yourself.
 - **`MERGE_STALLED #pr`:** the merge has waited an hour for the same reason, which the
   line names: a review job with no result, a blocking thread the review left open, a
   conflict nobody rebases. Give it the step it needs; it tells you once per head.
@@ -157,7 +171,8 @@ keep going. Only a conflict with a hard limit waits, and the risk question in
 - **`GOAL_FAIL`:** find the ticket that owns the goal and make sure a worker has
   it. The run isn't finished while a goal fails.
 - **`ACTIONS_NEAR_LIMIT`:** tell the user, and slow merges rather than skipping
-  CI. **`ACTIONS_BLOCKED`:** nothing merges and no CI runs. Never change billing
+  CI. **`ACTIONS_BLOCKED`:** no CI runs, so nothing merges, except PRs that merge
+  on the local verification the user allowed. Never change billing
   or bypass `CI gate`; keep the workers going locally, and remind the user of the
   budget. When it clears, the tick tells the workers and the Merger itself.
 - **`CREDITS_NEAR_LIMIT`:** tell the user, with the run's credits and their dollar

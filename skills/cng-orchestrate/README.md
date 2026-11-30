@@ -25,6 +25,12 @@ merged ticket.
 >   answers. With yes, sessions start with
 >   `CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1` and run those
 >   commands unasked, as Copilot does. No by default.
+> - **`allow_merge_without_ci`:** only with the scripted merge. With yes, a PR
+>   skips CI and merges once its review passes and the orchestrator's own run
+>   of your verification commands passes. That run uses the PR's head merged
+>   with `main`, in a fresh worktree on your machine. You also choose how many
+>   of those runs go at once. PRs that change CI still run it, and if `main`'s
+>   own CI goes red, every PR goes back to CI. No by default.
 >
 > The orchestrator never sets these itself. Start with a small cap and watch
 > the first worker.
@@ -166,3 +172,7 @@ A full run needs a disposable repository and remains a manual pilot.
   `events: true` mode exists to keep each session's context small.
 - **Seven-day schedules:** a Claude Code recurring task deletes itself after
   seven days, so recreate the tick's schedule before then.
+- **Merging without CI trusts this machine.** The local run uses your
+  operating system, tool versions and `copy_files`, not CI's runner, services
+  or secrets. It can't stand in for checks that need those. If `main` runs no
+  CI of its own, nothing catches a break after these merges.
