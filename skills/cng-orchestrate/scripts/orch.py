@@ -2894,6 +2894,7 @@ def merge_step(st, items, out, attention):
     done = {int(k) for k, v in st["items"].items() if v.get("status") in TERMINAL}
     after = {it["n"]: it.get("after", []) for it, _ in items}
     prs = review_prs(st)
+    merged_now = set()  # this tick's read of a PR it merged still says open
 
     def wait(p, head, why):
         """A merge that waits for the same reason on the same head past `merge.stall_minutes` needs a person."""
@@ -3033,6 +3034,8 @@ def merge_step(st, items, out, attention):
             continue
         ci.pop(str(p), None)
         waits.pop(str(p), None)
+        merged_now.add(p)
+        note_pr_state(p, "MERGED")
         log(f"merged #{p} at {head}")
         out.append(f"MERGED #{p}: squash-merged at {head[:9]}")
     running = [p for p, rec in ci.items() if rec["state"] == "running"]
@@ -3042,7 +3045,7 @@ def merge_step(st, items, out, attention):
     for p, (pr, n) in cands.items():
         if len(running) >= conf["ci_slots"]:
             break
-        if str(p) in ci or pr["isDraft"] or pr.get("mergeableState") == "dirty":
+        if p in merged_now or str(p) in ci or pr["isDraft"] or pr.get("mergeableState") == "dirty":
             continue
         if any(d not in done for d in after.get(n, [])):
             continue

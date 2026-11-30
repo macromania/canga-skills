@@ -1176,6 +1176,8 @@ class Merge(Run):
         self.assertIn("h" * 40, merge)
         self.assertIn("--squash", merge)
         self.assertIn("MERGED #7: squash-merged at hhhhhhhhh", out)
+        self.assertFalse(any(x.startswith("CI_START") for x in out), "the PR it just merged gets no `check` label")
+        self.assertFalse(any(c[:4] == ["gh", "api", "-X", "POST"] for c in self.calls))
 
     def test_a_pr_remembered_as_merged_is_skipped_and_its_ci_record_dropped(self):
         orch.note_pr_state(7, "MERGED")
