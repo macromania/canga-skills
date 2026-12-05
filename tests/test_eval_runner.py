@@ -1,10 +1,12 @@
 """Unit tests for the eval runner: command stand-ins, stream parsing, workspace setup."""
 import importlib.util
 import json
+import os
 import pathlib
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -133,6 +135,37 @@ class Workspace(unittest.TestCase):
     def test_sanitize_replaces_local_paths(self):
         out = run.sanitize("/Users/you/x and /tmp/abc/ws", {"/tmp/abc": "<workspace-root>"})
         self.assertEqual(out, "~/x and <workspace-root>/ws")
+
+
+class Isolation(unittest.TestCase):
+    def test_the_owners_terminal_multiplexer_never_reaches_the_agent(self):
+        terminal = {"REX_BLOCK": "block:x", "REX_SERVER": "unix:///s", "TMUX": "/t,1,0", "TMUX_PANE": "%1", "STY": "1.s",
+                    "CMUX_WORKSPACE_ID": "W", "HERDR_ENV": "1", "ZELLIJ_SESSION_NAME": "z", "TMUXX": "kept", "HOME": "/h"}
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, terminal, clear=True):
+            for harness in ("cld", "msc"):
+                env = run.harness_env(harness, pathlib.Path(d), {"CNG_MOCKS": "m"}, pathlib.Path(d))
+                self.assertEqual({k for k in terminal if k in env}, {"TMUXX", "HOME"}, harness)
+                self.assertEqual(env["CNG_MOCKS"], "m")
+
+    def test_a_user_level_install_that_would_be_graded_instead_stops_the_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home, repo = pathlib.Path(tmp) / "home", pathlib.Path(tmp) / "repo"
+            for root in (repo / "skills", home / ".claude" / "skills"):
+                (root / "cng-x" / "__pycache__").mkdir(parents=True)
+                (root / "cng-x" / "SKILL.md").write_text("---\nname: cng-x\n---\n")
+            (home / ".claude" / "skills" / "cng-x" / "__pycache__" / "a.pyc").write_bytes(b"cache")
+            env = {"HOME": str(home)}
+            with mock.patch.object(run, "ROOT", repo):
+                self.assertIsNone(run.user_install_problem("cng-x", "cld", False, env), "the same files, caches aside")
+                self.assertIsNone(run.user_install_problem("cng-x", "msc", False, env), "no Copilot copy")
+                self.assertIn("baseline", run.user_install_problem("cng-x", "cld", True, env))
+                (home / ".claude" / "skills" / "cng-x" / "SKILL.md").write_text("---\nname: cng-x\n---\nold\n")
+                self.assertIn("differs from skills/cng-x", run.user_install_problem("cng-x", "cld", False, env))
+                copilot = home / ".agents" / "skills" / "cng-x"
+                copilot.mkdir(parents=True)
+                (copilot / "SKILL.md").write_text("old\n")
+                self.assertIsNone(run.user_install_problem("cng-x", "msc", False, env), "Copilot reads the workspace first")
+                self.assertIn(str(copilot), run.user_install_problem("cng-x", "msc", True, env))
 
 
 if __name__ == "__main__":

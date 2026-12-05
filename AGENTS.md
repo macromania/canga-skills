@@ -103,9 +103,16 @@ Run them through the owner's own harness shortcuts:
 2. installs the skill;
 3. stubs `gh`, and every other command in the eval's `command_mocks`, on the
    agent's `PATH`;
-4. turns off MCP servers that can reach GitHub;
+4. turns off MCP servers that can reach GitHub, and drops the terminal
+   multiplexer's variables, so the agent can't tell which one you run it in;
 5. turns the JSON event stream into waza's results format;
 6. scores it with `waza grade`.
+
+It stops before the first trial when Claude Code would load your user-level
+install of the skill (`~/.claude/skills`) and that copy differs from the
+checkout, because Claude Code ranks it above the workspace copy. A baseline
+stops when any user-level copy exists. Update or remove that install, and run
+again.
 
 Waza can drive only its own Copilot runtime, so this runner is how both harnesses
 get the same graders. The script's docstring has the details.

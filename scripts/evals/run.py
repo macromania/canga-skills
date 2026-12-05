@@ -21,13 +21,18 @@ For each task and trial the runner:
 2. Installs the skill into the workspace: `.claude/skills/<name>/` for cld;
    `.agents/skills/<name>/` for msc, with `disable-model-invocation` removed from
    that copy because Copilot's -p mode cannot expand a typed /command. With
-   --baseline nothing is installed.
+   --baseline nothing is installed. A user-level install would win over it
+   (Claude Code ranks the user's skills above the workspace's) or reach a
+   baseline, so the runner stops before any trial when cld would load a
+   user-level copy that differs from skills/<name>, or a baseline would find one.
 3. Builds stand-ins for every command in the eval's `command_mocks` (scripts/evals/shim.py)
    and puts them first on the agent's PATH. For cld: PATH, plus an empty
    GH_CONFIG_DIR and no GH_TOKEN/GITHUB_TOKEN. For msc: COPILOT_BASH_PATH points
    at a wrapper so only the agent's shell sees the stand-ins, and Copilot still
    signs in through the real gh as it does in a terminal. MCP servers that can
    reach GitHub are switched off (--strict-mcp-config, --disable-builtin-mcps).
+   The terminal multiplexer's variables (tmux, screen, zellij, cmux, herdr, Rex)
+   are dropped, so the agent never learns which one the owner runs the eval in.
 4. Prompts the agent: "/<skill> <prompt>" for cld, "Use the <skill> skill.
    <prompt>" for msc, or the bare prompt for --baseline.
 5. Converts the harness's JSON event stream into waza's results format and runs
@@ -46,6 +51,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import glob
+import hashlib
 import json
 import os
 import pathlib
@@ -69,6 +75,9 @@ CLAUDE_TOOL_NAMES = {"Bash": "bash", "Write": "create", "Edit": "edit", "MultiEd
                      "Skill": "skill", "Glob": "glob", "Grep": "grep", "Agent": "task", "Task": "task",
                      "NotebookEdit": "edit", "WebFetch": "web_fetch", "WebSearch": "web_search"}
 RESULTS_SCHEMA = "1.4"
+# The terminal the owner runs the eval from: its multiplexer's variables would tell the agent which one it runs
+# inside (an orchestrator picks that one), and let the terminal's own hooks report the eval's sessions.
+MUX_ENV = re.compile(r"(TMUX|TMUX_\w*|STY|ZELLIJ\w*|CMUX_\w*|HERDR_\w*|REX_\w*)$")
 
 
 # ---------- harness command ----------
@@ -174,6 +183,40 @@ def install_skill(ws: pathlib.Path, skill: str, harness: str) -> None:
         fh.write("\n.claude/\n.agents/\n")
 
 
+def user_skill_dirs(harness: str, env: dict | None = None) -> list[pathlib.Path]:
+    """Where the harness finds the user's own skills. Claude Code ranks them above the workspace's; Copilot CLI
+    searches the workspace first, so for it they matter only to a baseline, which has no workspace copy."""
+    env = os.environ if env is None else env
+    home = pathlib.Path(env.get("HOME") or pathlib.Path.home())
+    if harness == "cld":
+        return [pathlib.Path(env.get("CLAUDE_CONFIG_DIR") or home / ".claude") / "skills"]
+    return [pathlib.Path(env.get("COPILOT_HOME") or home / ".copilot") / "skills", home / ".agents" / "skills"]
+
+
+def tree_digest(root: pathlib.Path) -> dict[str, str]:
+    """Each file's SHA-256 by its path in the folder, without Python's caches and Finder's files."""
+    root = root.resolve()
+    files = (p for p in root.rglob("*") if p.is_file())
+    return {str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest() for p in files
+            if "__pycache__" not in p.relative_to(root).parts and p.name != ".DS_Store"}
+
+
+def user_install_problem(skill: str, harness: str, baseline: bool, env: dict | None = None) -> str | None:
+    """Why the user's own install of the skill would make the eval grade something else, or None."""
+    found = [d / skill for d in user_skill_dirs(harness, env) if (d / skill / "SKILL.md").is_file()]
+    if not found:
+        return None
+    where = ", ".join(map(str, found))
+    if baseline:
+        return (f"{where} makes {skill} available to the baseline, which must run without it. Remove it for the "
+                f"run (npx skills remove -g {skill}) and add it back afterwards.")
+    if harness == "cld" and tree_digest(found[0]) != tree_digest(ROOT / "skills" / skill):
+        return (f"Claude Code loads {where} instead of the workspace copy, and it differs from skills/{skill}, so "
+                f"the eval would grade that copy. Bring it up to date (npx skills update -g, once the change is on "
+                f"main), or remove it for the run (npx skills remove -g {skill}).")
+    return None
+
+
 def make_shims(trial_dir: pathlib.Path, mocks: list[dict], eval_dir: pathlib.Path) -> tuple[pathlib.Path, dict]:
     shim_dir = trial_dir / "shims"
     shim_dir.mkdir()
@@ -206,7 +249,7 @@ def build_invocation(harness: str, base: list[str], skill: str, prompt: str, bas
 
 
 def harness_env(harness: str, shim_dir: pathlib.Path, shim_env: dict, trial_dir: pathlib.Path) -> dict:
-    env = dict(os.environ)
+    env = {k: v for k, v in os.environ.items() if not MUX_ENV.match(k)}
     env.update(shim_env)
     for var in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"):
         env.pop(var, None)
@@ -534,6 +577,9 @@ def main(argv: list[str] | None = None) -> int:
         return regrade(args.regrade, args.publish)
     if not args.skill or not args.harness:
         ap.error("--skill and --harness are required unless --regrade is given")
+    problem = user_install_problem(args.skill, args.harness, args.baseline)
+    if problem:
+        sys.exit(problem)
     eval_dir, spec, tasks = load_eval(args.skill)
     if args.task:
         tasks = [t for t in tasks if t["id"] in set(args.task)]
