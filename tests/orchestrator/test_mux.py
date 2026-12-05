@@ -4,10 +4,12 @@
 
 Every bundled adapter runs the same contract against a fake CLI that records argv. Live tests drive a real
 multiplexer: tmux whenever it is installed (on its own socket, so the user's server is never touched), herdr
-with CNG_LIVE_HERDR=1, and cmux with CNG_LIVE_CMUX=1 (it opens a visible workspace for a moment).
+with CNG_LIVE_HERDR=1, cmux with CNG_LIVE_CMUX=1 (it opens a visible workspace for a moment), and Rex with
+CNG_LIVE_REX=1 (it opens a session of its own for a moment).
 """
 
 import importlib.util
+import json
 import os
 import pathlib
 import re
@@ -82,10 +84,14 @@ class Contract:
         patcher = mock.patch.dict(os.environ, {}, clear=False)
         patcher.start()
         self.addCleanup(patcher.stop)
-        for var in ("CMUX_WORKSPACE_ID", "TMUX_PANE", "TMUX", "HERDR_PANE_ID"):
+        for var in ("CMUX_WORKSPACE_ID", "TMUX_PANE", "TMUX", "HERDR_PANE_ID", "HERDR_ENV", "REX_BLOCK", "STY", "ZELLIJ"):
             os.environ.pop(var, None)
         mux.time.sleep, self._sleep = (lambda s: None), mux.time.sleep
         self.addCleanup(setattr, mux.time, "sleep", self._sleep)
+
+    def screen(self, text):
+        """How the adapter's CLI answers a screen read that shows `text`."""
+        return done(text)
 
     def flat(self):
         return [" ".join(a) + (f" <stdin:{i}>" if i else "") for a, i in self.cli.calls]
@@ -114,7 +120,7 @@ class Contract:
 
     def test_reading_the_own_pane_is_allowed_but_closing_it_is_not(self):
         self.set_self()
-        m = self.make([(lambda c: True, done("screen\n"))])
+        m = self.make([(lambda c: True, self.screen("screen\n"))])
         self.assertIsNotNone(m.read(self.good, 5))
         calls = len(self.cli.calls)
         ok, err = m.close(self.good)
@@ -290,12 +296,116 @@ class HerdrContract(Contract, unittest.TestCase):
         self.assertEqual(cli.calls[0][0], ["herdr", "--session", "cng", "pane", "send-keys", "w1:p1", "esc"])
 
 
+REX_ID = "block:01a24694-3cd1-743a-b257-b896ea30dec5"
+
+
+def rex_json(data):
+    return done(json.dumps(data))
+
+
+def rex_modes(bracketed):
+    return (lambda c: "modes" in c, rex_json({"screen": "primary", "modes": [{"name": "bracketed_paste", "number": 2004, "set": bracketed}]}))
+
+
+class RexContract(Contract, unittest.TestCase):
+    cls, good, self_env = mux.Rex, REX_ID, "REX_BLOCK"
+
+    def base_answers(self):
+        return [rex_modes(False)]
+
+    def screen(self, text):
+        return rex_json({"content": text})
+
+    def test_every_call_names_the_block_and_never_starts_a_server(self):
+        m = self.make([(lambda c: "format" in c, rex_json({"content": "$ \n"}))])
+        m.send_line(REX_ID, "-x cd /w")
+        m.read(REX_ID, 5)
+        m.close(REX_ID)
+        self.assertTrue(all(c[:2] == ["rex", "--autostart=false"] for c in self.cli.argv()), self.flat())
+        self.assertTrue(all(f"--session={REX_ID}" in c for c in self.cli.argv()), "a bare --block looks only in our own session")
+        self.assertEqual(next(i for c, i in self.cli.calls if "send" in c), "-x cd /w", "text goes on stdin, never as an option")
+
+    def test_text_is_bracketed_only_when_the_program_asked_for_it(self):
+        for bracketed, sent in ((True, "\x1b[200~claude\x1b[201~"), (False, "claude")):
+            m = mux.Rex(run=FakeCLI([rex_modes(bracketed)]))
+            m.send_line(REX_ID, "claude")
+            self.assertEqual(next(i for c, i in m.run.calls if "send" in c), sent)
+
+    def test_the_run_gets_one_session_with_a_tab_per_target(self):
+        tab = {"window_id": "window:w2", "block_ids": [REX_ID]}
+        m = self.make([(lambda c: c[2] == "ls", rex_json({"sessions": [{"session_id": "session:9", "label": "mine"}]})),
+                       (lambda c: c[2] == "new", rex_json({"session_id": "session:1", "initial_windows": [tab]}))])
+        self.assertEqual(m.create("#7 Fix", "d", "/w"), ("window:w2", REX_ID))
+        self.assertEqual(self.cli.argv()[-1][2:], ["new", "--cwd=/w", "--window=#7 Fix", "--json", "cng-3"])
+        sessions = [{"session_id": "session:2", "label": "cng-3"}, {"session_id": "session:1", "label": "cng-3"}]
+        m = self.make([(lambda c: c[2] == "ls", rex_json({"sessions": sessions})),
+                       (lambda c: c[2:4] == ["window", "new"], rex_json(tab))])
+        m.create("--cwd=/etc #8", "d", "/w")
+        self.assertEqual(self.cli.argv()[-1][2:], ["window", "new", "--session=session:1", "--cwd=/w", "--focus=false",
+                                                   "--json", "cwd=/etc #8"], "the oldest session; no name reads as an option")
+
+    def test_list_reads_every_session_and_skips_one_that_ended(self):
+        sessions = [{"session_id": "session:1", "label": "cng-3"}, {"session_id": "session:2", "label": "gone"}]
+        window = {"window_id": "window:w1", "label": "#7 Fix"}
+        answers = [(lambda c: c[2] == "ls", rex_json({"sessions": sessions})),
+                   (lambda c: any(a.endswith("session:2") for a in c), done("", rc=3, stderr='Error: session target "session:2" not found')),
+                   (lambda c: c[2:4] == ["session", "inspect"], rex_json({"label": "cng-3", "windows": [window]})),
+                   (lambda c: c[2:4] == ["block", "ls"], rex_json({"blocks": [{"block_id": REX_ID, "window_id": "window:w1"}]}))]
+        self.assertEqual(self.make(answers).list(), {REX_ID: {"ref": "window:w1", "name": "#7 Fix"}})
+        answers[1] = (lambda c: any(a.endswith("session:2") for a in c), done("", rc=1, stderr="connection refused"))
+        with self.assertRaises(mux.MuxError):
+            self.make(answers).list()
+
+    def test_a_tab_moved_between_sessions_during_a_scan_is_still_listed(self):
+        sessions = [{"session_id": "session:1", "label": "a"}, {"session_id": "session:2", "label": "b"}]
+        reads = []
+
+        def blocks(c):
+            # The first scan reads session:1 before the tab arrives there and session:2 after it left.
+            reads.append(c[-2])
+            return len(reads) > 2 and c[-2] == "--session=session:1"
+        m = self.make([(lambda c: c[2] == "ls", rex_json({"sessions": sessions})),
+                       (lambda c: c[2:4] == ["block", "ls"] and blocks(c), rex_json({"blocks": [{"block_id": REX_ID}]})),
+                       (lambda c: c[2:4] == ["block", "ls"], rex_json({"blocks": []})),
+                       (lambda c: c[2:4] == ["session", "inspect"], rex_json({"windows": []}))])
+        self.assertIn(REX_ID, m.list())
+
+    def test_a_long_scrollback_is_read_from_its_end(self):
+        m = self.make([(lambda c: "format" in c, rex_json({"content": "line 1\n", "id": 4, "total": 900000})),
+                       (lambda c: "blob_read" in c, rex_json({"data": "ne 99998\nline 99999\nline 100000\n\n", "eof": True}))])
+        self.assertEqual(m.read(REX_ID, 5), "line 99999\nline 100000\n", "the first, cut line is dropped")
+        blob = json.loads(next(c for c in self.cli.argv() if "blob_read" in c)[-1])
+        self.assertEqual((blob["id"], blob["offset"]), (4, 900000 - mux.Rex.TAIL_BYTES))
+        # Escaped text can pass max_bytes, which counts JSON, under TAIL_BYTES of text: read from 0, every line counts.
+        m = self.make([(lambda c: "format" in c, rex_json({"content": "a", "id": 5, "total": 40000})),
+                       (lambda c: "blob_read" in c, rex_json({"data": "first\n" + "\\" * 30 + "\n", "eof": True}))])
+        self.assertEqual(m.read(REX_ID, 5), "first\n" + "\\" * 30 + "\n")
+
+    def test_inside_another_multiplexer_its_pane_is_guarded_but_never_woken(self):
+        self.set_self()
+        os.environ["TMUX"] = "/tmp/x,1,0"
+        m = self.make()
+        self.assertIsNone(m.wake_id(), "$REX_BLOCK there names the pane hosting tmux")
+        with self.assertRaisesRegex(mux.MuxError, "own workspace"):
+            m.send_line(REX_ID, "x")
+        self.assertFalse(m.close(REX_ID)[0])
+        self.assertEqual(self.cli.calls, [])
+        os.environ.pop("TMUX")
+        self.assertEqual(self.make().wake_id(), REX_ID)
+
+
 class Detect(unittest.TestCase):
     def test_the_multiplexer_the_orchestrator_runs_inside_wins(self):
         none = lambda name: None  # noqa: E731
         self.assertEqual(mux.detect({"TMUX": "/tmp/x,1,0", "CMUX_WORKSPACE_ID": CMUX_ID}, none)[0], "tmux")
         self.assertEqual(mux.detect({"HERDR_ENV": "1", "CMUX_WORKSPACE_ID": CMUX_ID}, none)[0], "herdr")
         self.assertEqual(mux.detect({"CMUX_WORKSPACE_ID": CMUX_ID}, none)[0], "cmux")
+        self.assertEqual(mux.detect({"REX_BLOCK": REX_ID, "CMUX_WORKSPACE_ID": CMUX_ID}, none)[0], "rex")
+
+    def test_tmux_or_herdr_started_in_a_rex_pane_wins_over_rex(self):
+        none = lambda name: None  # noqa: E731
+        self.assertEqual(mux.detect({"REX_BLOCK": REX_ID, "TMUX": "/tmp/x,1,0"}, none)[0], "tmux")
+        self.assertEqual(mux.detect({"REX_BLOCK": REX_ID, "HERDR_ENV": "1"}, none)[0], "herdr")
 
     def test_inside_both_herdr_and_tmux_it_names_neither(self):
         name, why = mux.detect({"HERDR_ENV": "1", "TMUX": "/tmp/x,1,0"}, lambda n: "/bin/x")
@@ -631,6 +741,37 @@ class LiveCmux(unittest.TestCase):
     def test_the_probe_passes_in_cmux(self):
         with tempfile.TemporaryDirectory() as d:
             live_probe(self, mux.Cmux(), d)
+
+
+@unittest.skipUnless(shutil.which("rex") and os.environ.get("CNG_LIVE_REX") == "1", "set CNG_LIVE_REX=1 with Rex running")
+class LiveRex(unittest.TestCase):
+    """In a session of its own, `cng-test-<pid>`, which the probe ends."""
+
+    def setUp(self):
+        self.m = mux.Rex(cfg={"rex_session": f"cng-test-{os.getpid()}"})
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def test_the_probe_passes_in_rex(self):
+        live_probe(self, self.m, self.tmp.name)
+
+    def test_targets_are_tabs_of_one_session_and_titles_stay_text(self):
+        marker = pathlib.Path(self.tmp.name) / "ran"
+        tabs = []
+
+        def tidy():
+            for t in tabs:
+                self.m.close(t)
+            self.m.cleanup()
+        self.addCleanup(tidy)
+        for title in ("#7 Fix", f"--cwd=/ $(touch {marker})"):
+            tabs.append(self.m.create(title, "d", self.tmp.name)[1])
+        listed = self.m.list()
+        self.assertEqual([listed[t]["name"] for t in tabs], ["#7 Fix", f"cwd=/ $(touch {marker})"])
+        inspect = subprocess.run(["rex", "session", "inspect", self.m.run_session(), "--json"], capture_output=True, text=True)
+        self.assertEqual(sorted(b["block_id"] for w in json.loads(inspect.stdout)["windows"]
+                                for layer in w["layers"] for b in layer["blocks"]), sorted(tabs))
+        self.assertFalse(marker.exists())
 
 
 if __name__ == "__main__":

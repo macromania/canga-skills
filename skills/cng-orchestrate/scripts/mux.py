@@ -1,7 +1,8 @@
-"""Terminal multiplexer adapters for cng-orchestrate: cmux, tmux and herdr, and the contract a new one meets.
+"""Terminal multiplexer adapters for cng-orchestrate: cmux, tmux, herdr and Rex, and the contract a new one meets.
 
 Every worker, Reviewer, Merger, review job and the tick loop runs in a target that the multiplexer owns: a cmux
-workspace, a tmux window, a herdr workspace. `orch.py` needs nine things from it, the methods of `Mux` below.
+workspace, a tmux window, a herdr workspace, a tab in the run's Rex session. `orch.py` needs nine things from it,
+the methods of `Mux` below.
 
 The guards that keep typed text from running as a command live in `Mux`, not in the adapters, so a new adapter
 can't skip them: never type into a target whose id is malformed or empty (cmux once fell back to the caller's
@@ -61,6 +62,10 @@ class Mux:
     def self_id(self):
         """The orchestrator's own target id, from the environment its pane gives it, or None."""
         return None
+
+    def wake_id(self):
+        """The pane the tick loop wakes: the orchestrator's own, unless the adapter can't be sure which that is."""
+        return self.self_id()
 
     def norm(self, target):
         """The one spelling of an id, so ids read back from the multiplexer compare equal to stored ones."""
@@ -450,7 +455,189 @@ class Herdr(Mux):
         self.cli("pane", "rename", target, text, check=False)
 
 
-ADAPTERS = {"cmux": Cmux, "tmux": Tmux, "herdr": Herdr}
+class Rex(Mux):
+    """Rex, the terminal and multiplexer, on macOS or Linux. The run gets its own Rex session, `cng-<epic>` unless
+    `rex_session` says otherwise, with one tab per target, so the whole run sits together in Rex's session picker.
+    A target is a terminal block, by its full id (`block:<uuid>`). Rex never reuses an id and keeps it when its tab
+    moves to another session, so `list` reads every session.
+
+    Every call names the block's session by the block itself (`--session <block> --block <block>`): without
+    --session Rex looks a block up only in the caller's own session, and with no --block it types into the caller's
+    own pane. Every call also passes `--autostart=false`, so a stopped server never becomes a new, empty one that
+    lists no targets. Rex keeps labels as plain text; only a leading `-`, which its CLI would read as an option, is
+    dropped from names."""
+
+    name = "rex"
+    binary = "rex"
+    id_re = re.compile(r"block:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+    SESSION_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
+    NESTED = ("TMUX", "STY", "ZELLIJ")  # tmux, GNU screen, zellij
+    TAIL_BYTES = 64 * 1024
+    BLOB_MAX = 960 * 1024  # the most one blob_read returns
+
+    def cli(self, *args, check=True, input=None):
+        return self.run(["rex", "--autostart=false", *args], check=check, input=input)
+
+    def ask(self, *args):
+        out = self.cli(*args).stdout
+        try:
+            return json.loads(out or "{}") or {}
+        except ValueError as e:
+            raise MuxError(f"rex {' '.join(args[:3])} gave no JSON: {out.strip()[:160]}") from e
+
+    def on(self, target):
+        return f"--session={target}", f"--block={target}"
+
+    def call(self, target, method, args=None):
+        return self.ask("block", "call", *self.on(target), method, *([json.dumps(args)] if args else []))
+
+    @staticmethod
+    def plain(text):
+        return CONTROL_CHARS.sub(" ", str(text)).lstrip("- ").strip() or "cng"
+
+    def session_label(self):
+        label = str(self.cfg.get("rex_session") or f"cng-{self.cfg.get('epic', 'run')}")
+        if not self.SESSION_RE.fullmatch(label):
+            raise MuxError(f"rex_session {label!r} may use only letters, digits, ., - and _, and starts with a letter or digit")
+        return label
+
+    def sessions(self):
+        return [s for s in self.ask("ls", "--json").get("sessions") or [] if s.get("session_id")]
+
+    def run_session(self):
+        """The run's session id, or None. When several carry its label, the oldest: Rex ids sort by creation time."""
+        label = self.session_label()
+        ids = sorted(s["session_id"] for s in self.sessions() if s.get("label") == label)
+        return ids[0] if ids else None
+
+    def self_id(self):
+        """The orchestrator's pane, from $REX_BLOCK, which Rex sets in each terminal it opens. Never typed into or
+        closed, even when it hosts a tmux, screen, zellij or herdr that the orchestrator runs inside."""
+        me = os.environ.get("REX_BLOCK", "")
+        return me if self.id_re.fullmatch(me) else None
+
+    def wake_id(self):
+        """None inside a tmux, screen, zellij or herdr started in a Rex pane: they hand $REX_BLOCK down to their own
+        panes, where it names the pane hosting them, not the orchestrator's, so the loop refuses to start."""
+        if any(os.environ.get(v) for v in self.NESTED) or os.environ.get("HERDR_ENV") == "1":
+            return None
+        return self.self_id()
+
+    def available(self):
+        if not shutil.which("rex"):
+            return False, "rex is not installed"
+        r = self.cli("whoami", "--json", check=False)
+        try:
+            version = (json.loads(r.stdout or "{}") or {}).get("rex_version")
+        except ValueError:
+            version = None
+        if r.returncode != 0 or not version:
+            return False, f"Rex's server didn't answer ({(r.stderr or r.stdout).strip()[:160]}); open Rex, or start `rex server`"
+        try:
+            self.session_label()
+        except MuxError as e:
+            return False, str(e)
+        return True, f"Rex {version} answers"
+
+    def reachable(self, target):
+        return self.valid(target) and self.cli("block", "inspect", f"--session={target}", target, "--json",
+                                               check=False).returncode == 0
+
+    def in_session(self, sid, *args):
+        """A session command's JSON, or None when the session ended after `rex ls` named it."""
+        r = self.cli(*args, check=False)
+        err = (r.stderr or r.stdout or "").strip()
+        if r.returncode != 0 and f'session target "{sid}" not found' in err:
+            return None
+        if r.returncode != 0:
+            raise MuxError(f"rex {' '.join(args[:2])} -> {r.returncode}: {err[:160]}")
+        try:
+            return json.loads(r.stdout or "{}") or {}
+        except ValueError as e:
+            raise MuxError(f"rex {' '.join(args[:2])} gave no JSON: {err[:160]}") from e
+
+    def scan(self):
+        """{block id: (session id, window id)} for every block, read one session at a time."""
+        found = {}
+        for s in self.sessions():
+            sid = s["session_id"]
+            for b in (self.in_session(sid, "block", "ls", f"--session={sid}", "--json") or {}).get("blocks") or []:
+                if self.id_re.fullmatch(b.get("block_id") or ""):
+                    found[b["block_id"]] = (sid, b.get("window_id"))
+        return found
+
+    def list(self):
+        """Every block of every session. Rex lists blocks one session at a time, so a tab moved from a session not
+        yet read to one already read is in neither; a second scan finds it, and a block in either counts as live.
+        At worst a tab closed in between looks alive until the next call. `session inspect` names the tabs."""
+        first = self.scan()
+        blocks = {**first, **self.scan()}
+        names = {}
+        for sid in {sid for sid, _ in blocks.values()}:
+            data = self.in_session(sid, "session", "inspect", sid, "--json") or {}
+            names.update({w.get("window_id"): w.get("label") or "" for w in data.get("windows") or []})
+        return {bid: {"ref": wid or sid, "name": names.get(wid, "")} for bid, (sid, wid) in blocks.items()}
+
+    def create(self, name, description, cwd):
+        """A tab in the run's session, which the first target creates. `rex new` shows the session in no app, and
+        `--focus=false` keeps the tab the user is reading in front."""
+        label, sid = self.plain(name), self.run_session()
+        if sid:
+            out = self.ask("window", "new", f"--session={sid}", f"--cwd={cwd}", "--focus=false", "--json", label)
+        else:
+            out = (self.ask("new", f"--cwd={cwd}", f"--window={label}", "--json", self.session_label())
+                   .get("initial_windows") or [{}])[0]
+        blocks = out.get("block_ids") or []
+        if not blocks or not self.id_re.fullmatch(blocks[0]):
+            raise MuxError(f"could not read the new tab from: {out!r}")
+        return out.get("window_id") or blocks[0], blocks[0]
+
+    def close_target(self, target):
+        r = self.cli("block", "close", f"--session={target}", target, check=False)
+        return r.returncode == 0, (r.stderr or r.stdout or "").strip()
+
+    def cleanup(self):
+        """End the run's session once it holds no tab. Rex ends an empty session by itself after a moment."""
+        sid = self.run_session()
+        if sid and not self.ask("block", "ls", f"--session={sid}", "--json").get("blocks"):
+            self.cli("kill", sid, check=False)
+
+    def bracketed(self, target):
+        modes = self.call(target, "modes").get("modes") or []
+        return any(m.get("number") == 2004 and not m.get("ansi") and m.get("set") for m in modes)
+
+    def paste(self, target, text):
+        """From stdin, so no text reads as an option. `rex send` types bytes as they are, so when the program turned
+        on bracketed paste (mode 2004) the text goes between its markers, as a terminal pastes. Control characters
+        are stripped before this, so the text can't end the paste early."""
+        if self.bracketed(target):
+            text = f"\x1b[200~{text}\x1b[201~"
+        self.cli("send", *self.on(target), input=text)
+
+    def press(self, target, key, check=True):
+        self.cli("send-key", *self.on(target), {"Enter": "enter", "Escape": "escape"}[key], check=check)
+
+    def capture(self, target, lines):
+        """The screen's last lines. A terminal keeps up to 64 MiB of scrollback, so only the end is read: `format`
+        with max_bytes returns the start and the length, then `blob_read` the last TAIL_BYTES of the same result.
+        A tail that starts past the beginning may start inside a line, or a character, so its first line is dropped."""
+        first = self.call(target, "format", {"format": "text", "unwrap": True, "max_bytes": self.TAIL_BYTES})
+        text = first.get("content") or ""
+        if first.get("id") is not None:
+            offset = max(0, int(first.get("total") or 0) - self.TAIL_BYTES)
+            tail = self.call(target, "blob_read", {"id": first["id"], "offset": offset, "max_bytes": self.BLOB_MAX})
+            if not tail.get("eof"):
+                raise MuxError("rex blob_read didn't reach the end of the screen")
+            text = tail.get("data") or ""
+            if offset:
+                text = text.split("\n", 1)[-1]
+        return last_lines(text, lines)
+
+    def label(self, target, text):
+        self.cli("block", "rename", f"--session={target}", target, self.plain(text), check=False)
+
+
+ADAPTERS = {"cmux": Cmux, "tmux": Tmux, "herdr": Herdr, "rex": Rex}
 
 
 def detect(env=None, which=shutil.which):
@@ -465,12 +652,15 @@ def detect(env=None, which=shutil.which):
         return "herdr", "the orchestrator runs inside herdr"
     if env.get("TMUX"):
         return "tmux", "the orchestrator runs inside tmux"
+    # After herdr and tmux: Rex is also the terminal app they run in, and hands its $REX_BLOCK down to their panes.
+    if env.get("REX_BLOCK"):
+        return "rex", "the orchestrator runs inside Rex"
     if env.get("CMUX_WORKSPACE_ID"):
         return "cmux", "the orchestrator runs inside cmux"
-    for name in ("tmux", "herdr", "cmux"):
+    for name in ("tmux", "herdr", "rex", "cmux"):
         if which(name):
             return name, f"{name} is installed"
-    return None, "no supported multiplexer found: install tmux, herdr, or cmux on macOS"
+    return None, "no supported multiplexer found: install tmux, herdr, Rex, or cmux on macOS"
 
 
 def sha256(path):

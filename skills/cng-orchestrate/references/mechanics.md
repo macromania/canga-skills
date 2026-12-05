@@ -67,10 +67,11 @@ optional keys:
 | `heavy_slots`, `heavy_slot_rule` | heavy-run lock files, and the brief line for them (`{file}`) |
 | `bootstrap`, `worker_rules`, `hard_limits` | lines in each worker's brief |
 | `harness` | `copilot` (the default) or `claude`: the CLI every worker and role runs in |
-| `multiplexer` | `cmux` (the default), `tmux`, `herdr`, or an approved adapter file in the run folder such as `mux/zellij.py`: where every session runs (`references/multiplexers.md`) |
+| `multiplexer` | `cmux` (the default), `tmux`, `herdr`, `rex`, or an approved adapter file in the run folder such as `mux/zellij.py`: where every session runs (`references/multiplexers.md`) |
 | `multiplexer_sha256` | the SHA-256 of an adapter file, written only after the user approves it in `references/preflight.md` step 10; a file that no longer matches fails with `MUX_NOT_APPROVED` |
 | `tmux_session`, `tmux_socket` | the tmux session for the run's windows (`cng-<epic>`), and a separate tmux server (`tmux -L`) |
 | `herdr_session` | a herdr session other than the default |
+| `rex_session` | the label of the Rex session that holds the run's tabs (`cng-<epic>`) |
 | `allow_unattended_workers` | must be `true` before any worker, Reviewer, Merger or review job starts: they run without permission prompts, in the repository's worktrees, with the run's `gh` login. Until then every start fails with `UNATTENDED_NOT_ALLOWED`. Only the user's yes to `references/preflight.md` step 10 sets it |
 | `skills` | the absolute path of a companion skill's `SKILL.md`, by name, such as `{"cng-plan": "/path/to/cng-plan/SKILL.md"}`; overrides the search beside this skill, then in `~/.claude/skills`, `~/.agents/skills`, `~/.copilot/skills` and the main checkout's skill folders. A missing companion skill fails every start with `MISSING_SKILLS` |
 | `allow_public_repo` | `true` to run on a public repository, where anyone can comment on the run's PRs and issues and the sessions read those comments. Until then every start fails with `PUBLIC_REPO`; a visibility that can't be read counts as public. Only the user's yes to `references/preflight.md` step 10 sets it |
@@ -160,7 +161,7 @@ Each `tick`:
    - In one phase longer than `phase_minutes` allows: reports `SLOW`, at most
      once an hour.
    - Shows the worker's phase on its workspace: the cmux sidebar, the tmux pane
-     option `@cng_status`, or the herdr pane label.
+     option `@cng_status`, or the herdr or Rex pane label.
 4. Starts queued items while slots are free, inside the lane caps, once their
    `after` issues have closed (or at once, with `early_start`), with a heavy-run
    slot and a port block when the run has them. Holds an item instead if another

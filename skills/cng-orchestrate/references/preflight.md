@@ -112,7 +112,8 @@ read it from.
    write it as `multiplexer` in the config, and prove it with `orch.py --dir
    <run folder> mux check`; a failed probe stops the run. With `events: true`
    the check also needs the orchestrator itself inside that multiplexer (on the
-   run's tmux server), because the loop wakes the pane it was started from.
+   run's tmux server; directly in a Rex pane), because the loop wakes the pane
+   it was started from.
    This step is for a new run: never change `multiplexer` on a run whose
    workers are running. If the user wants one
    with no adapter, write it as `references/multiplexers.md` says. Read what's

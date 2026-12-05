@@ -229,7 +229,7 @@ def _mux_run(cmd, check=True, input=None):
         raise muxlib.MuxError(str(e)) from e
 
 
-MUX_KEYS = ("epic", "tmux_session", "tmux_socket", "herdr_session", "multiplexer_sha256")
+MUX_KEYS = ("epic", "tmux_session", "tmux_socket", "herdr_session", "rex_session", "multiplexer_sha256")
 _MUX = {}
 
 
@@ -246,7 +246,7 @@ def mx():
 
 
 def wsid(target):
-    """A target id in the multiplexer's one spelling: cmux upper-cases its UUIDs, tmux and herdr keep theirs."""
+    """A target id in the multiplexer's one spelling: cmux upper-cases its UUIDs, tmux, herdr and Rex keep theirs."""
     return mx().norm(target or "")
 
 
@@ -331,21 +331,22 @@ def cmd_mux(action, adapter=None, target=None, lines=40, have_dir=False):
         # With a run folder, the multiplexer the run would use: the config's, or cmux as mx() defaults.
         spec = adapter or ((CFG.get("multiplexer") or "cmux") if have_dir else muxlib.detect()[0])
         if not spec:
-            sys.exit("MUX none: no supported multiplexer found; install tmux, herdr, or cmux on macOS")
-        cfg = CFG if have_dir else {"tmux_session": f"cng-probe-{os.getpid()}"}
+            sys.exit("MUX none: no supported multiplexer found; install tmux, herdr, Rex, or cmux on macOS")
+        cfg = CFG if have_dir else {"tmux_session": f"cng-probe-{os.getpid()}", "rex_session": f"cng-probe-{os.getpid()}"}
         try:
             m = muxlib.load(spec, run=_mux_run, cfg=cfg, run_dir=DIR if have_dir else None, approved_only=False)
         except muxlib.MuxError as e:
             sys.exit(str(e))
         ok, out = muxlib.probe(m, DIR if have_dir else pathlib.Path.cwd())
         if have_dir and events_on():
-            me = m.self_id()
+            me = m.wake_id()
             good = bool(me) and m.reachable(me)
             ok = ok and good
             out.append(f"{'OK' if good else 'FAILED'} events: " + (
                 f"the loop will wake {me}" if good else
                 f"`loop start` wakes the pane it runs in, so run the orchestrator inside {m.name}"
-                + (" on the run's tmux server (no tmux_socket)" if m.name == "tmux" else "")))
+                + {"tmux": " on the run's tmux server (no tmux_socket)",
+                   "rex": " in a Rex pane of its own, not in a tmux, screen, zellij or herdr inside one"}.get(m.name, "")))
         print(f"PROBE {m.name}: {'passed' if ok else 'FAILED'}")
         print("\n".join(f"  {line}" for line in out))
         if ok and spec not in muxlib.ADAPTERS:
@@ -620,7 +621,7 @@ def send(ws_uuid, text):
     if DRY:
         return
     if mx().name != "cmux":
-        # cmux refuses to type into a dialog by itself; tmux and herdr would, and an Enter there can accept a
+        # cmux refuses to type into a dialog by itself; the others would, and an Enter there can accept a
         # trust prompt or answer the bypass-mode warning for nobody.
         dialog = dialog_on_screen(read_screen(ws_uuid, 30))
         if dialog:
@@ -1226,7 +1227,7 @@ def worker_cmd(it, rt, first, message=None):
 
 
 def new_workspace(name, description, cwd):
-    """Open a target (a cmux workspace, a tmux window, a herdr workspace) with a shell in `cwd`; return (ref, id).
+    """Open a target (a cmux workspace, a tmux window, a herdr workspace, a Rex tab) with a shell in `cwd`; return (ref, id).
     The id is stored as `ws_uuid` whatever the multiplexer: the field kept its name from the cmux-only days."""
     return mx().create(name, description, cwd)
 
@@ -3872,7 +3873,7 @@ def cmd_loop(action, once=False, dry=False, local=False):
     ls = load(DIR / "loop.json", {})
     alive = bool(ls.get("pid")) and pid_alive(ls["pid"])
     if action == "start":
-        me = wsid(mx().self_id())
+        me = wsid(mx().wake_id())
         if not mx().valid(me) or not mx().reachable(me):
             sys.exit(f"run `loop start` from the orchestrator's own {mx().name} pane, on the server the run uses: "
                      "the loop wakes the pane that started it")

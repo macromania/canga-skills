@@ -105,7 +105,8 @@ review-loop session starts from that file alone. Its rules:
   multiplexer's own commands.
 - **Never send without a target id.** With an empty `--workspace`, cmux typed
   into the caller's own workspace, so the text arrived as a new turn in the
-  orchestrator's session. That happened on the first run. `orch.py` refuses an
+  orchestrator's session. That happened on the first run. Rex does the same
+  with an empty `--block`. `orch.py` refuses an
   empty or malformed id, and the orchestrator's own pane, in every
   multiplexer.
 - To answer a question, write `answers/<n>.md`, then tell the worker to read it.

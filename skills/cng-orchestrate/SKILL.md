@@ -3,7 +3,7 @@ name: cng-orchestrate
 description: >-
   WORKFLOW SKILL, ON DEMAND ONLY - Take every open sub-issue under one or more
   parent issues to a merged PR by running one Copilot CLI or Claude Code worker
-  per issue in its own terminal workspace (cmux, tmux or herdr) and git
+  per issue in its own terminal workspace (cmux, tmux, herdr or Rex) and git
   worktree, on macOS, Linux or WSL, on a schedule or on events, until nothing is
   left. Writes no product code itself.
   USE FOR: nothing automatically. Run only when the user types /cng-orchestrate,
@@ -23,7 +23,7 @@ metadata:
 
 Take a set of issues from open to merged without doing the work yourself. Start
 one worker per issue, each in its own workspace of a terminal multiplexer (cmux,
-tmux or herdr; see `references/multiplexers.md`) and its own git worktree, in
+tmux, herdr or Rex; see `references/multiplexers.md`) and its own git worktree, in
 Copilot CLI or Claude Code (see `references/harnesses.md`).
 Keep a fixed number running, choose a sane default whenever a choice comes up,
 collect whatever only a person can do in one checklist, and close each workspace

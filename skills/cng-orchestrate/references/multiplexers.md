@@ -13,6 +13,7 @@ Paths are relative to the `cng-orchestrate` skill folder.
 | `cmux` | macOS | a cmux workspace, by UUID | the cmux sidebar |
 | `tmux` | macOS, Linux, WSL | a window in the run's own session, `cng-<epic>`, by pane id (`%12`) | `tmux attach -t cng-<epic>` |
 | `herdr` | macOS, Linux | a herdr workspace, by its root pane (`w3:p1`) | the herdr sidebar |
+| `rex` | macOS, Linux | a tab in the run's own Rex session, `cng-<epic>`, by block id (`block:<uuid>`) | that session in Rex's session picker |
 
 A config with no `multiplexer` uses cmux, as every run did before there was a
 choice.
@@ -31,6 +32,16 @@ choice.
   headless one. `herdr_session` names a session other than the default, for an
   orchestrator that runs outside herdr. Its sidebar shows each agent as
   working, idle or blocked.
+- **Rex** needs its server running, which Rex for Mac starts; the adapter
+  never starts one. Every worker, role, review job and the loop opens as a tab
+  of one session, `cng-<epic>` (`rex_session` names another: letters, digits,
+  `.`, `-` and `_`), which the first of them creates. Nothing takes focus. The
+  adapter lists every session, because a tab keeps its id when you move it to
+  another one. With `events: true`, start the orchestrator directly in a Rex
+  pane: inside a tmux, screen, zellij or herdr running in Rex, `$REX_BLOCK`
+  names the pane hosting it, so the loop has no pane to wake; that pane is
+  still never typed into or closed. Rex ends the run's session once its last
+  tab closes.
 
 ## Choose one in preflight
 
@@ -38,9 +49,10 @@ Preflight step 7 runs `orch.py mux detect`, which names the multiplexer to use
 and why:
 
 1. the one the orchestrator runs inside (`HERDR_ENV`, then `TMUX`, then
-   `CMUX_WORKSPACE_ID`). Inside both herdr and tmux, it names neither, because
-   it can't tell which is inside the other: ask the user;
-2. otherwise the first one installed: tmux, then herdr, then cmux.
+   `REX_BLOCK`, then `CMUX_WORKSPACE_ID`). Inside both herdr and tmux, it names
+   neither, because it can't tell which is inside the other: ask the user. A
+   tmux or herdr running in a Rex pane wins over Rex;
+2. otherwise the first one installed: tmux, then herdr, then Rex, then cmux.
 
 Choose it for a new run only. Changing `multiplexer` while workers run leaves
 their workspaces unreachable; the tick reports each one with `ATTENTION`
@@ -106,10 +118,13 @@ launch command, which a shell that hasn't drawn its prompt yet would cut at
 Names and descriptions come from issue titles, which other people write.
 An adapter must keep them as plain text: tmux expands `#{...}` and runs
 `#(...)` in window names and start folders, so the tmux adapter doubles every
-`#`.
+`#`. Rex keeps them as they are, but its CLI would read a leading `-` as an
+option, so the Rex adapter drops it.
 
 An adapter that can paste and press Enter in one call overrides `submit`, as
-the herdr adapter does with `pane run`.
+the herdr adapter does with `pane run`. One whose paste types the bytes as they
+are adds the bracketed-paste markers itself when the program turned that mode
+on, as the Rex adapter does.
 
 ## When the user wants a multiplexer with no adapter
 

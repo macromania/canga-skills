@@ -2,7 +2,7 @@
 
 Takes every open sub-issue under one or more parent issues to a merged pull
 request. It runs one coding agent per issue, each in its own terminal
-workspace (cmux, tmux or herdr) and git worktree, until nothing is left. It
+workspace (cmux, tmux, herdr or Rex) and git worktree, until nothing is left. It
 writes no product code itself: it keeps the queue moving, takes sane defaults,
 collects what only a person can do into one checklist, and cleans up behind each
 merged ticket.
@@ -104,6 +104,7 @@ At the end it reports:
 - **macOS, Linux or WSL**, with one of these terminal multiplexers:
   - **tmux** 3.1 or later, on any of them;
   - **herdr**, on macOS or Linux;
+  - **Rex**, on macOS or Linux, which groups the run as tabs of one session;
   - **cmux**, on macOS.
 
   Preflight picks the one you're running inside, or the first one installed,
@@ -134,7 +135,7 @@ At the end it reports:
 | `references/multiplexers.md` | Choosing and probing the multiplexer, the adapter contract, Linux and WSL |
 | `scripts/orch.py` | The mechanics: queue, workspaces, health, reviews, merges, budgets |
 | `scripts/orch_hook.py` | The hook orchestrated sessions run, to report events |
-| `scripts/mux.py` | The cmux, tmux and herdr adapters, their safety guards, and the live probe |
+| `scripts/mux.py` | The cmux, tmux, herdr and Rex adapters, their safety guards, and the live probe |
 | `scripts/platform_probe.py` | Processes, load, memory and lock commands on macOS and Linux |
 | `assets/mux_template.py` | The skeleton for an adapter to a multiplexer with none |
 | `assets/config.example.json` | A starting config |
@@ -152,12 +153,12 @@ covers preflight only. It checks that the orchestrator asks for missing parents
 and an epic, and that it stops instead of starting workers when no multiplexer
 answers or the companion skills are missing.
 
-The orchestration loop and the adapters are covered by 277 unit tests in
+The orchestration loop and the adapters are covered by 328 unit tests in
 [`tests/orchestrator/`](../../tests/orchestrator/):
 
 - one contract suite runs against every adapter;
 - a live probe against a real tmux runs in CI on Linux;
-- live herdr and cmux probes run on request.
+- live herdr, cmux and Rex probes run on request.
 
 A full run needs a disposable repository and remains a manual pilot.
 
