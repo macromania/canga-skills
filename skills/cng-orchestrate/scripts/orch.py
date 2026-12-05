@@ -4103,7 +4103,7 @@ def screen_busy(screen):
     return bool(re.search(claude_screen()["busy"], screen or "", flags=re.M))
 
 
-SELECT_DIALOG = re.compile(r"enter to (?:select|confirm) · esc to cancel", re.IGNORECASE)
+SELECT_DIALOG = re.compile(r"enter to (?:select|confirm|save) · esc to cancel", re.IGNORECASE)
 # Claude Code's built-in removal check asks a person even in bypassPermissions mode, and in a terminal it denies
 # the command by itself when its countdown runs out.
 REMOVAL_COUNTDOWN = re.compile(r"automatically block this request in (\d+:\d\d)")
@@ -4111,7 +4111,8 @@ REMOVAL_COUNTDOWN = re.compile(r"automatically block this request in (\d+:\d\d)"
 
 def dialog_on_screen(screen):
     """A dialog waiting for a person on either harness's screen, or None: Claude Code's by its footer, and a
-    selection list (Copilot's folder trust, for one) by `enter to select · esc to cancel`."""
+    selection list (Copilot's folder trust, for one, or Claude Code's model picker, which ends `Enter to save ·
+    Esc to cancel`) by its own."""
     found = screen_dialog(screen)
     if found:
         return found

@@ -587,6 +587,7 @@ class OrchUsesTheConfiguredMultiplexer(unittest.TestCase):
     def test_a_launch_types_a_short_line_and_keeps_the_command_in_the_run_folder(self):
         orch.CFG = {"epic": 3, "multiplexer": "tmux"}
         typed = []
+                                ("claude", " ◉ xHigh effort ←/→ to adjust\n ↑/↓ to navigate · s to use this session only · Enter to save · Esc to cancel\n"),
         orch.send = lambda ws, text: typed.append((ws, text))
         command = "cd /w && claude " + "--add-dir /a/long/path " * 60
         orch.launch("%4@99", command, "review 34/x")
