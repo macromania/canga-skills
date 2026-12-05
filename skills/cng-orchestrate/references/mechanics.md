@@ -11,7 +11,10 @@ and the agent acts only on the lines that need judgment. The script is
 `scripts/orch.py` in this skill's folder. It reads everything
 repository-specific from `config.json` in the run folder; start from
 `assets/config.example.json`. Pass the
-run folder to every command with `--dir`, or set `ORCH_DIR`.
+run folder to every command with `--dir`, or set `ORCH_DIR`. Write
+`config.json` and the run's other files with your file-writing tool, not a
+shell heredoc: Copilot CLI blocks a heredoc that expands a variable, such as
+`$PWD`.
 
 Run the installed skill's copy, and change it through pull requests to the
 skill's repository. One run edited a copy in its run folder and grew seven helper
