@@ -40,8 +40,9 @@ choice.
   another one. With `events: true`, start the orchestrator directly in a Rex
   pane: inside a tmux, screen, zellij or herdr running in Rex, `$REX_BLOCK`
   names the pane hosting it, so the loop has no pane to wake; that pane is
-  still never typed into or closed. Rex ends the run's session once its last
-  tab closes.
+  still never typed into or closed. Rex sometimes keeps the run's session
+  after its last tab closes; the run's last step ends it with
+  `orch.py mux cleanup`.
 
 ## Choose one in preflight
 
@@ -78,7 +79,8 @@ Each step prints `OK` or `FAILED`. A failure stops the run before any worker
 starts. Record the choice with `orch.py decide`.
 
 `orch.py mux list` lists the run's targets. `orch.py mux read <id> --lines 40`
-prints a target's screen. Use these instead of a multiplexer's own commands,
+prints a target's screen. `orch.py mux cleanup` ends the run's own tmux or Rex
+session once nothing is left in it. Use these instead of a multiplexer's own commands,
 so the same steps work everywhere.
 
 ## The contract

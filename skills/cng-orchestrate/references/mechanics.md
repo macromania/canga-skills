@@ -220,6 +220,7 @@ The other commands:
 | `mux detect` | names the multiplexer a new run should use and why; needs no `--dir` |
 | `mux check [--adapter <name or file>]` | the live probe: creates a target, runs a command in it, reads it back, closes it; prints an adapter file's SHA-256 for the user's approval |
 | `mux list`, `mux read <id> [--lines N]` | the run's targets, and one target's screen, in any multiplexer |
+| `mux cleanup` | at the end of the run: ends the run's own tmux or Rex session once no tab is left in it |
 | `machine` | cores, memory, load, free memory, and free disk where the worktrees go, on macOS or Linux; needs no `--dir` |
 | `answer <n> --file <f>` | saves an answer and tells worker `n` to read it |
 | `queue <n> --lane <l> [--parent <p>] [--decision <text>] [--after <n>...] [--early]` | adds an item |

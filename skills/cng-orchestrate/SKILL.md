@@ -254,7 +254,8 @@ keep going. Then:
    schedules and delete their source snapshots (`say roles`), and tell any worker
    still open to stop its schedule, close its browsers, and exit. With `events`,
    run `orch.py loop stop`, delete the watchdog schedule, and close the Reviewer
-   and loop workspaces.
+   and loop workspaces. Then run `orch.py mux cleanup`, which ends the run's own
+   tmux or Rex session once no tab is left in it.
 2. **Clean up the worktrees.** The ticks removed each finished worker's clean
    worktree. For any worktree a `CLOSED` or `ATTENTION` line kept, back up its
    tracked changes and untracked files as in step 8 of `references/preflight.md`, push or note its unpushed

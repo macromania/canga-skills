@@ -365,6 +365,10 @@ def cmd_mux(action, adapter=None, target=None, lines=40, have_dir=False):
         if screen is None:
             sys.exit(f"couldn't read {target!r} in {mx().name}")
         print(screen, end="" if screen.endswith("\n") else "\n")
+    if action == "cleanup":
+        # The run's last step: tmux and Rex keep the run's own session after its last tab closes.
+        mx().cleanup()
+        print(f"CLEANED {mx().name}: the run's own session ended if nothing was left in it")
 
 
 def cmd_machine(have_dir):
@@ -5616,7 +5620,7 @@ def build_parser():
     sub.add_parser("budget")
     sub.add_parser("skills")
     mu = sub.add_parser("mux")
-    mu.add_argument("action", choices=["detect", "check", "list", "read"])
+    mu.add_argument("action", choices=["detect", "check", "list", "read", "cleanup"])
     mu.add_argument("target", nargs="?")
     mu.add_argument("--adapter")
     mu.add_argument("--lines", type=int, default=40)

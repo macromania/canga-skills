@@ -381,6 +381,16 @@ class RexContract(Contract, unittest.TestCase):
                        (lambda c: "blob_read" in c, rex_json({"data": "first\n" + "\\" * 30 + "\n", "eof": True}))])
         self.assertEqual(m.read(REX_ID, 5), "first\n" + "\\" * 30 + "\n")
 
+    def test_cleanup_ends_the_runs_session_only_once_it_is_empty(self):
+        ls = (lambda c: c[2] == "ls", rex_json({"sessions": [{"session_id": "session:1", "label": "cng-3"}]}))
+        for blocks, ended in (([], True), ([{"block_id": REX_ID}], False)):
+            m = self.make([ls, (lambda c: c[2:4] == ["block", "ls"], rex_json({"blocks": blocks}))])
+            m.cleanup()
+            self.assertEqual(["rex", "--autostart=false", "kill", "session:1"] in self.cli.argv(), ended, blocks)
+        m = self.make([ls, (lambda c: c[2:4] == ["block", "ls"], done("", rc=3, stderr='Error: session target "session:1" not found'))])
+        m.cleanup()
+        self.assertFalse(any("kill" in c for c in self.cli.argv()), "a session that already ended")
+
     def test_inside_another_multiplexer_its_pane_is_guarded_but_never_woken(self):
         self.set_self()
         os.environ["TMUX"] = "/tmp/x,1,0"
@@ -577,6 +587,7 @@ class OrchUsesTheConfiguredMultiplexer(unittest.TestCase):
 
     def test_nothing_is_typed_into_a_dialog_in_tmux(self):
         for harness, screen in (("claude", " Yes, I accept\n Enter to confirm · Esc to cancel\n"),
+                                ("claude", " ◉ xHigh effort ←/→ to adjust\n ↑/↓ to navigate · s to use this session only · Enter to save · Esc to cancel\n"),
                                 ("copilot", "│ 3. No (Esc) │\n│ ↑/↓ to navigate · enter to select · esc to cancel │\n")):
             orch.CFG = {"epic": 3, "multiplexer": "tmux", "harness": harness}
             self.calls, self.screen = [], screen
@@ -587,7 +598,6 @@ class OrchUsesTheConfiguredMultiplexer(unittest.TestCase):
     def test_a_launch_types_a_short_line_and_keeps_the_command_in_the_run_folder(self):
         orch.CFG = {"epic": 3, "multiplexer": "tmux"}
         typed = []
-                                ("claude", " ◉ xHigh effort ←/→ to adjust\n ↑/↓ to navigate · s to use this session only · Enter to save · Esc to cancel\n"),
         orch.send = lambda ws, text: typed.append((ws, text))
         command = "cd /w && claude " + "--add-dir /a/long/path " * 60
         orch.launch("%4@99", command, "review 34/x")

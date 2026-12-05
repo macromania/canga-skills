@@ -597,9 +597,11 @@ class Rex(Mux):
         return r.returncode == 0, (r.stderr or r.stdout or "").strip()
 
     def cleanup(self):
-        """End the run's session once it holds no tab. Rex ends an empty session by itself after a moment."""
+        """End the run's session once no tab is left in it. Rex sometimes keeps an empty session, so the run's last
+        step calls this (`orch.py mux cleanup`). A session that still holds a tab is left alone."""
         sid = self.run_session()
-        if sid and not self.ask("block", "ls", f"--session={sid}", "--json").get("blocks"):
+        listed = self.in_session(sid, "block", "ls", f"--session={sid}", "--json") if sid else None
+        if listed is not None and not listed.get("blocks"):
             self.cli("kill", sid, check=False)
 
     def bracketed(self, target):
