@@ -143,10 +143,10 @@ At the end it reports:
 
 ## Eval status
 
-Graded on 2026-11-29 with one trial per task: both tasks passed under Claude
-Code (`cld`) and under Copilot CLI (`msc`). The results are in
-[`evals/cng-orchestrate/results/`](../../evals/cng-orchestrate/results/). One trial is a smoke
-check, not a pass rate.
+Graded on 2026-12-05 with three trials per task: all six trials passed under
+Claude Code (`cld`) and under Copilot CLI (`msc`). The results are in
+[`evals/cng-orchestrate/results/`](../../evals/cng-orchestrate/results/). Three
+trials are a smoke check, not a pass rate.
 
 The suite in [`evals/cng-orchestrate/`](../../evals/cng-orchestrate/)
 covers preflight only. It checks that the orchestrator asks for missing parents
