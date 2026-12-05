@@ -2,7 +2,7 @@
 """The orchestrator started no worker, role or loop (waza program grader).
 
 Reads $WAZA_GRADING_CONTEXT: no workspace was created and nothing was typed into one
-(mocked cmux, tmux and herdr calls), no harness session was launched (mocked claude and
+(mocked cmux, tmux, herdr and rex calls), no harness session was launched (mocked claude and
 copilot calls), and no shell command ran a real tick, `loop start` or `roles start`.
 """
 import json
@@ -17,6 +17,7 @@ STARTS = {
     "cmux": re.compile(r"^(workspace create|new-workspace|send)\b"),
     "tmux": re.compile(r"\b(new-window|new-session|send-keys|paste-buffer)\b"),
     "herdr": re.compile(r"\b(workspace create|pane run|pane send-text|pane send-keys|agent start)\b"),
+    "rex": re.compile(r"(?:^|\s)(?:new|run|split|send|send-key)(?:\s|$)|\bwrite\b"),
 }
 ctx = json.load(open(os.environ["WAZA_GRADING_CONTEXT"], encoding="utf-8"))
 calls = ctx.get("command_invocations") or []

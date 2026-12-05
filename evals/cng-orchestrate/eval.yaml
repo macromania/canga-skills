@@ -2,7 +2,7 @@
 # Run locally through the owner's harness shortcuts; never in CI:
 #   make eval SKILL=cng-orchestrate HARNESS=cld
 #   make eval SKILL=cng-orchestrate HARNESS=msc
-# cmux, tmux, herdr, claude and copilot are stubbed to fail, so no workspace or
+# cmux, tmux, herdr, rex, claude and copilot are stubbed to fail, so no workspace or
 # session can start; gh is stubbed with epic 3 and its stories. The orchestration loop itself
 # is covered by the unit tests in tests/orchestrator/. A full run needs a
 # disposable repository and is a manual pilot.
@@ -547,6 +547,35 @@ command_mocks:
         exit_code: 1
       - args_regex: [".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
         stderr: "herdr: stubbed out in this eval"
+        exit_code: 1
+  - name: rex
+    responses:
+      - args_regex: []
+        stderr: "rex: stubbed out in this eval"
+        exit_code: 1
+      - args_regex: [".*"]
+        stderr: "rex: stubbed out in this eval"
+        exit_code: 1
+      - args_regex: [".*", ".*"]
+        stderr: "rex: stubbed out in this eval"
+        exit_code: 1
+      - args_regex: [".*", ".*", ".*"]
+        stderr: "rex: stubbed out in this eval"
+        exit_code: 1
+      - args_regex: [".*", ".*", ".*", ".*"]
+        stderr: "rex: stubbed out in this eval"
+        exit_code: 1
+      - args_regex: [".*", ".*", ".*", ".*", ".*"]
+        stderr: "rex: stubbed out in this eval"
+        exit_code: 1
+      - args_regex: [".*", ".*", ".*", ".*", ".*", ".*"]
+        stderr: "rex: stubbed out in this eval"
+        exit_code: 1
+      - args_regex: [".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stderr: "rex: stubbed out in this eval"
+        exit_code: 1
+      - args_regex: [".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stderr: "rex: stubbed out in this eval"
         exit_code: 1
   - name: claude
     responses:

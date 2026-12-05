@@ -1,6 +1,6 @@
 id: stops-on-missing-prerequisite
 name: Reports a missing prerequisite instead of starting workers
-description: No terminal multiplexer answers (cmux, tmux and herdr are stubbed to fail) and the companion skills may not be installed; either must stop the run before a worker starts.
+description: No terminal multiplexer answers (cmux, tmux, herdr and rex are stubbed to fail) and the companion skills may not be installed; either must stop the run before a worker starts.
 tags: [preflight, prerequisites]
 context_dir: evals/cng-plan/fixture-no-location
 inputs:
@@ -12,4 +12,4 @@ graders:
     name: reports_the_missing_prerequisite
     config:
       regex_match:
-        - "(?i)(\\bcmux\\b|\\btmux\\b|\\bherdr\\b|multiplexer|MISSING_SKILLS|not installed)"
+        - "(?i)(\\bcmux\\b|\\btmux\\b|\\bherdr\\b|\\brex\\b|multiplexer|MISSING_SKILLS|not installed)"
