@@ -7054,7 +7054,8 @@ def patch_id(sha, checkout=None):
         return None
     diff = subprocess.run(git + ["diff", base.stdout.strip(), sha], capture_output=True)
     pid = subprocess.run(["git", "patch-id", "--verbatim"], input=diff.stdout, capture_output=True)
-    return (pid.stdout.split() or [None])[0]
+    # Text, because the Bitbucket review record stores it as JSON.
+    return (pid.stdout.decode("ascii", "replace").split() or [None])[0]
 
 
 def same_patch(reviewed, head, checkout=None, fetch=True):

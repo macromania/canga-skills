@@ -156,6 +156,11 @@ class PatchIdentity(unittest.TestCase):
         self.assertNotEqual(head, self.reviewed)
         self.assertTrue(orch.same_patch(self.reviewed, head, checkout=str(self.repo), fetch=False))
 
+    def test_the_patch_id_is_text_a_json_record_can_hold(self):
+        pid = orch.patch_id(self.reviewed, checkout=str(self.repo))
+        self.assertIsInstance(pid, str)
+        self.assertEqual(json.loads(json.dumps({"patch_id": pid}))["patch_id"], pid)
+
     def test_an_indentation_change_is_a_new_patch(self):
         self.git("checkout", "-q", "feature")
         self.git("rebase", "-q", "origin/main")
