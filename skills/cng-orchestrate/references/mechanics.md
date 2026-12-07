@@ -347,4 +347,7 @@ the gates passed and prints `MERGE_UI` with the PR's link. A person presses "Add
 to merge queue", and the next tick follows the PR in the queue at that head. The
 step asks again each tick while the gates pass, and withdraws the request when
 one fails. A merged item counts as done for the
-queue before Jira shows it Done, and the tick asks for its Jira move until then.
+queue before Jira shows it Done, once its worker has closed or reports `done`:
+a ticket split into several PRs is merged after its first one, and its
+dependents wait for the rest. The tick asks for its Jira move until Jira shows
+it Done.

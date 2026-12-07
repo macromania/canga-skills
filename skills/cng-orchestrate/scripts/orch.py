@@ -2288,8 +2288,8 @@ def jira_pending():
 
 
 def note_merged(key, pr):
-    """Record that item `key`'s PR merged: it counts as done for the queue now, and its Jira move is owed until the
-    snapshot shows it Done."""
+    """Record that item `key`'s PR merged: its Jira move is owed until the snapshot shows it Done, and it counts as
+    done for the queue once its worker has closed or reports `done` (`done_items`)."""
     if not jira_on() or not (isinstance(key, str) and ITEM_KEY_RE.match(key)) or DRY:
         return
     pending = jira_pending()
@@ -2299,9 +2299,16 @@ def note_merged(key, pr):
 
 
 def done_items(st):
-    """Items the queue counts as done: finished or skipped, or with `tracker: jira` merged and owed a Jira move."""
+    """Items the queue counts as done: finished or skipped, or with `tracker: jira` merged and owed a Jira move.
+
+    A merged item whose worker is still active counts only once the worker reports `done`: a ticket split into
+    several PRs is merged after its first one, and its dependents must wait for the rest."""
     done = {parse_item(k) for k, v in st["items"].items() if v.get("status") in TERMINAL}
-    return done | set(jira_pending()) if jira_on() else done
+    if not jira_on():
+        return done
+    merged = {k for k in jira_pending()
+              if (st["items"].get(k) or {}).get("status") != "active" or read_status(k).get("phase") == "done"}
+    return done | merged
 
 
 def jira_pending_lines(tree, attention):

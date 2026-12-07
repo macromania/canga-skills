@@ -1218,6 +1218,13 @@ class JiraRecords(Atlassian):
         self.assertFalse([x for x in attention if "merged but the ticket is still open" in x])
         self.assertEqual(orch.jira_pending()["ACME-4"]["pr"], 5)
         self.assertIn("ACME-4", orch.done_items({"items": {}}), "a merged item counts as done for the queue")
+        active = {"items": {"ACME-4": {"status": "active"}}}
+        status = orch.files_for("ACME-4")["s"]
+        status.parent.mkdir(parents=True, exist_ok=True)
+        status.write_text(json.dumps({"phase": "implementing", "prs": [5]}) + "\n")
+        self.assertNotIn("ACME-4", orch.done_items(active), "a split ticket's first merged PR doesn't unblock it")
+        status.write_text(json.dumps({"phase": "done", "prs": [5]}) + "\n")
+        self.assertIn("ACME-4", orch.done_items(active))
         state = {"items": {k: {"status": "done"} for k in ("ACME-4", "ACME-6", "ACME-10", "ACME-11")}, "extra": []}
         (self.dir / "state.json").write_text(json.dumps(state))
         lines = self.tick()
