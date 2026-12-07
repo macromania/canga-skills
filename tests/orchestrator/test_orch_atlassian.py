@@ -16,6 +16,7 @@ import io
 import json
 import os
 import pathlib
+import re
 import shlex
 import shutil
 import stat
@@ -24,6 +25,7 @@ import sys
 import tempfile
 import time
 import unittest
+import urllib.parse
 from datetime import datetime, timedelta, timezone
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -110,11 +112,13 @@ def ago(minutes):
     return (datetime.now(timezone.utc) - timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def jira_issue(key, summary, itype, parent="-", category="new", blocks=(), by_name=False, level=0):
+def jira_issue(key, summary, itype, parent="-", category="new", blocks=(), by_name=False, level=0, status=None,
+               assignee="-"):
     """One issue as the Atlassian MCP server's full view gives it; `by_name` gives the category by name only, as the
-    compact view does, and parent "-" leaves the field out."""
+    compact view does, and parent "-" leaves the field out. `status` names the status in place of its category's
+    name; `assignee` is an account id, None for unassigned, or "-" to leave the field out."""
     name = {"new": "To Do", "indeterminate": "In Progress", "done": "Done"}[category]
-    status = {"name": name, "statusCategory": {"name": name} if by_name else {"key": category, "name": name}}
+    status = {"name": status or name, "statusCategory": {"name": name} if by_name else {"key": category, "name": name}}
     links = [{"type": {"name": "Blocks", "inward": "is blocked by", "outward": "blocks"},
               "inwardIssue": {"key": k, "fields": {"status": {"statusCategory": {"key": c}}}}} for k, c in blocks]
     links.append({"type": {"name": "Blocks"}, "outwardIssue": {"key": "ACME-99", "fields": {}}})
@@ -122,6 +126,8 @@ def jira_issue(key, summary, itype, parent="-", category="new", blocks=(), by_na
               "priority": {"name": "Medium"}}
     if parent != "-":
         fields["parent"] = {"key": parent, "fields": {"summary": "x"}} if parent else None
+    if assignee != "-":
+        fields["assignee"] = {"accountId": assignee, "displayName": "Someone"} if assignee else None
     return {"id": "10001", "key": key, "fields": fields}
 
 
@@ -297,6 +303,9 @@ class ItemIds(Atlassian):
             ({"items": [{"n": "ACME-4", "kind": "pr"}]}, "Jira issues only"),
             ({"decisions": {"index": 3}}, "decisions.file"),
             ({"merge": {"skip_prs": ["12"]}}, "skip_prs"),
+            ({"jira": {**self.cfg["jira"], "todo": {"review": ["In Review"]}}}, "`jira.todo.review` isn't a key"),
+            ({"jira": {**self.cfg["jira"], "todo": {"review_statuses": "In Review"}}}, "jira.todo.review_statuses"),
+            ({"jira": {**self.cfg["jira"], "todo": "off"}}, "`jira.todo` must be `false`"),
         ]
         for change, words in cases:
             with self.subTest(change=change):
@@ -1282,14 +1291,14 @@ class JiraRecords(Atlassian):
         orch.check_worker(it, rt, {"W": {}}, "sid", out, attention)
         self.assertFalse([x for x in attention if "merged but the ticket is still open" in x])
         self.assertEqual(orch.jira_pending()["ACME-4"]["pr"], 5)
-        self.assertIn("ACME-4", orch.done_items({"items": {}}), "a merged item counts as done for the queue")
+        self.assertIn("ACME-4", orch.deps_done({"items": {}}), "a merged item counts as done for the queue")
         active = {"items": {"ACME-4": {"status": "active"}}}
         status = orch.files_for("ACME-4")["s"]
         status.parent.mkdir(parents=True, exist_ok=True)
         status.write_text(json.dumps({"phase": "implementing", "prs": [5]}) + "\n")
-        self.assertNotIn("ACME-4", orch.done_items(active), "a split ticket's first merged PR doesn't unblock it")
+        self.assertNotIn("ACME-4", orch.deps_done(active), "a split ticket's first merged PR doesn't unblock it")
         status.write_text(json.dumps({"phase": "done", "prs": [5]}) + "\n")
-        self.assertIn("ACME-4", orch.done_items(active))
+        self.assertIn("ACME-4", orch.deps_done(active))
         state = {"items": {k: {"status": "done"} for k in ("ACME-4", "ACME-6", "ACME-10", "ACME-11")}, "extra": []}
         (self.dir / "state.json").write_text(json.dumps(state))
         lines = self.tick()
@@ -1300,6 +1309,36 @@ class JiraRecords(Atlassian):
         self.assertFalse([x for x in lines if x.startswith("JIRA_TRANSITION")])
         self.assertEqual(orch.jira_pending(), {})
         self.assertIn("ALL_DONE", lines)
+
+    def test_a_split_ticket_owes_its_jira_move_once_every_pr_merged_and_its_worker_finished(self):
+        self.import_tree()
+        orch.write_private_json(orch.pending_file(), {"ACME-4": {"pr": 5, "merged_at": ago(5)}})
+        st = {"items": {"ACME-4": {"status": "active", "pr": 5, "prs": [8, 9]}, "ACME-6": {"status": "queued"}}}
+        it6 = orch.defaults({"n": "ACME-6", "slug": "six"}, None)
+
+        def lines():
+            attention = []
+            orch.jira_pending_lines(st, orch.fetch_tree(), attention)
+            return attention
+        orch.note_pr_state(9, "CLOSED")
+        self.assertEqual(lines(), [], "#8 is open")
+        self.assertIn("ACME-4", orch.waits_on(it6, orch.deps_done(st)))
+        orch.note_pr_state(8, "MERGED")
+        self.assertEqual(lines(), [], "its worker may still open another")
+        self.assertIn("ACME-4", orch.waits_on(it6, orch.deps_done(st)))
+        orch.files_for("ACME-4")["s"].write_text(json.dumps({"phase": "done"}) + "\n")
+        self.assertEqual(lines(), ["JIRA_TRANSITION: ACME-4: PRs #5, #8 merged; move it to Done"],
+                         "a PR closed without merging doesn't hold it")
+        self.assertEqual(orch.waits_on(it6, orch.deps_done(st)), [])
+        # Done in Jira, by any session, counts for a dependent only while no run PR of it is open.
+        st["items"]["ACME-4"].update(status="done", prs=[8, 9, 10])
+        self.import_tree(TREE[:3], [jira_issue("ACME-4", "Four", "Story", "ACME-2", category="done"), *TREE[4:]])
+        it6 = orch.defaults({"n": "ACME-6", "slug": "six"}, None)
+        self.assertEqual(it6["after"], [], "Jira shows every blocker Done")
+        self.assertEqual(orch.waits_on(it6, orch.deps_done(st)), ["ACME-4"])
+        orch.note_pr_state(10, "MERGED")
+        self.assertEqual(orch.waits_on(it6, orch.deps_done(st)), [])
+        self.assertIn("ACME-7", orch.deps_done(st), "an issue Done in Jira that the run never worked on")
 
     def test_decisions_and_checklist_items_are_synced_by_watermark(self):
         body = self.dir / "d.md"
@@ -1953,6 +1992,16 @@ class Parking(ParkedRun):
         rt = self.items()["ACME-4"]
         self.assertEqual((rt["status"], rt["ws_uuid"], "returned" in rt, "parked" in rt), ("active", WS3, False, False))
 
+    def test_a_parked_worker_whose_ticket_jira_shows_done_waits_for_its_queued_pr(self):
+        self.parked()
+        self.import_tree(TREE[:3], [jira_issue("ACME-4", "Four", "Story", "ACME-2", category="done"), *TREE[4:]])
+        lines = self.tick()
+        self.assertFalse([x for x in lines if x.startswith(("CLOSED ACME-4", "RETURNED"))], lines)
+        self.assertEqual(self.items()["ACME-4"]["status"], "parked")
+        self.set_routes(pr={"state": "MERGED"})
+        lines = self.tick()
+        self.assertTrue([x for x in lines if x.startswith("CLOSED ACME-4: ticket closed")], lines)
+
     def test_a_parked_worker_closes_with_its_ticket_and_waits_out_a_merge(self):
         self.parked()
         self.set_routes(pr={"state": "MERGED"})
@@ -1972,6 +2021,149 @@ class Parking(ParkedRun):
         self.assertTrue([x for x in lines if x.startswith("CLOSED ACME-4: ticket closed")], lines)
         self.assertEqual(self.items()["ACME-4"]["status"], "done")
         self.assertEqual(self.launched, [])
+
+
+class SplitTicket(ParkedRun):
+    """ACME-4's worker opened a second PR, #8, from another branch and never listed it; ACME-6 waits on ACME-4.
+    Whole ticks through the CLI."""
+
+    def setUp(self):
+        super().setUp()
+        self.write_config(park_in_merge_queue=False, max_active=2, merge={"title_prefix": "[Experimental]"},
+                          items=[{"n": "ACME-4", "slug": "four"}, {"n": "ACME-6", "slug": "six"}])
+        orch.write_private_json(orch.merge_queue_file(), {})
+        self.import_tree(TREE[:3], [jira_issue("ACME-4", "Four", "Story", "ACME-2", category="indeterminate"), *TREE[4:]])
+        self.phase("ACME-4", "review-loop")
+        self.prs(first="MERGED", second="OPEN")
+
+    def prs(self, first, second=None):
+        """PR #5 from the ticket's own branch, and #8 from another of its branches unless `second` is None, in these
+        states."""
+        self.set_routes(entries=[], pr={"state": first})
+        other = {**self.pr_body(8, branch="x/ACME-4/part-two", sha=self.head, state=second or "OPEN",
+                                title="[Experimental] ACME-4: Part two"), "participants": []}
+        self.route("GET", rf"{REPO_API}/pullrequests/8$", other)
+        own = {**self.pr_body(5, sha=self.head, state=first), "participants": []}
+        stranger = self.pr_body(9, branch="x/ACME-4/theirs", sha=self.head, author=OTHER)
+        self.routes.insert(0, {"method": "GET", "url": r"/pullrequests\?q=source\.branch\.name%20~", "status": 200,
+                               "body": {"values": [own, *([other] if second else []), stranger]}, "seq": None,
+                               "headers": None})
+        self.save_routes()
+
+    def listings(self):
+        return [urllib.parse.unquote(c["url"]) for c in self.curl_calls() if "?q=source.branch.name%20~" in c["url"]]
+
+    def tick(self):
+        code, out = self.run_main("tick", "--no-roles")
+        self.assertEqual(code, 0, out)
+        return out.splitlines()
+
+    def test_a_second_pr_the_worker_never_listed_keeps_it_blocks_the_dependent_and_owes_no_move(self):
+        lines = self.tick()
+        self.assertIn("EXTRA_PR ACME-4: #8 (open) is from another branch of the ticket; the ticket waits for it to merge",
+                      lines)
+        self.assertFalse([x for x in lines if x.startswith("JIRA_TRANSITION") or "#9" in x], lines)
+        rt = self.items()["ACME-4"]
+        self.assertEqual((rt["status"], rt["prs"], rt["found_prs"]), ("active", [8], [8]))
+        self.assertEqual(orch.jira_pending()["ACME-4"]["pr"], 5, "its first PR merged")
+        # Its worker moves ACME-4 to Done after the first merge: the worker stays for #8, and ACME-6 still waits.
+        self.import_tree(TREE[:3], [jira_issue("ACME-4", "Four", "Story", "ACME-2", category="done"), *TREE[4:]])
+        lines = self.tick()
+        self.assertIn("KEPT ACME-4: ticket closed, but its PR #8 is still open; the worker stays until it merges or "
+                      "closes", lines)
+        self.assertFalse([x for x in lines if x.startswith(("JIRA_TRANSITION", "EXTRA_PR", "CLOSED"))], lines)
+        self.assertEqual((self.items()["ACME-4"]["status"], self.spawned), ("active", []))
+        self.assertEqual(self.items()["ACME-4"]["prs"], [8], "a status that doesn't list it doesn't drop it")
+        self.prs(first="MERGED", second="MERGED")
+        lines = self.tick()
+        self.assertTrue([x for x in lines if x.startswith("CLOSED ACME-4: ticket closed")], lines)
+        self.assertEqual(self.spawned, ["ACME-6"])
+        first, *later = self.listings()
+        self.assertTrue(first.endswith('?q=source.branch.name ~ "x/" AND (state = "OPEN" OR state = "MERGED")&pagelen=50'))
+        self.assertEqual(len(later), 2)
+        self.assertTrue(all(re.search(r" AND updated_on >= \d{4}-\d{2}-\d{2}&", x) for x in later),
+                        "later reads list what changed")
+
+    def test_jira_done_with_the_tickets_own_pr_open_keeps_its_worker(self):
+        self.prs(first="OPEN")
+        self.import_tree(TREE[:3], [jira_issue("ACME-4", "Four", "Story", "ACME-2", category="done"), *TREE[4:]])
+        lines = self.tick()
+        self.assertIn("KEPT ACME-4: ticket closed, but its PR #5 is still open; the worker stays until it merges or "
+                      "closes", lines)
+        self.assertEqual((self.items()["ACME-4"]["status"], self.spawned), ("active", []))
+        self.assertFalse([x for x in lines if x.startswith("EXTRA_PR")], "a PR from the ticket's own branch is its own")
+
+
+class JiraUpkeep(ParkedRun):
+    """`JIRA_TODO`: the Jira moves and assignments the run owes, from the snapshot and the run's state. Whole ticks
+    through the CLI, with ACME-4's worker active on PR #5 and ACME-10 queued."""
+
+    def setUp(self):
+        super().setUp()
+        self.todo = {"review_statuses": ["In Review"], "ready_statuses": ["Ready"], "follow_children": ["Sub-task"]}
+        self.write_config(park_in_merge_queue=False, merge={"title_prefix": "[Experimental]"},
+                          jira={**self.cfg["jira"], "assignee": "acct-run", "todo": self.todo})
+        orch.write_private_json(orch.merge_queue_file(), {})
+        items = self.items()
+        items["ACME-4"]["spawned_at"] = ago(25)
+        self.save_items(items)
+        self.import_tree(TREE[:3], [jira_issue("ACME-4", "Four", "Story", "ACME-2", assignee=None), *TREE[4:]])
+
+    def todo_lines(self):
+        code, out = self.run_main("tick", "--no-roles")
+        self.assertEqual(code, 0, out)
+        return [x for x in out.splitlines() if x.startswith("JIRA_TODO")]
+
+    def test_a_just_opened_pr_gives_only_the_review_line(self):
+        lines = self.todo_lines()
+        self.assertEqual(lines, ["JIRA_TODO: ACME-4: PR #5 is open; move it to an in-review status (now To Do)",
+                                 "JIRA_TODO: ACME-4: unassigned; assign it to `jira.assignee`",
+                                 "JIRA_TODO: ACME-10: queued; move it to a ready status (now To Do)"])
+        self.assertEqual(orch.classify(lines[0]), "wake")
+        moved = [TREE[0], jira_issue("ACME-2", "Feature A", "Feature", "ACME-1", category="indeterminate", level=1),
+                 TREE[2], jira_issue("ACME-4", "Four", "Story", "ACME-2", category="indeterminate", status="In Review",
+                                     assignee="acct-run"),
+                 *TREE[4:8], jira_issue("ACME-10", "Ten", "Story", "ACME-2", status="Ready"), TREE[9]]
+        self.import_tree(moved)
+        self.assertEqual(self.todo_lines(), [], "the next import clears them")
+        # Without review statuses, a started worker whose issue is still new owes an in-progress move.
+        self.import_tree(TREE[:3], [jira_issue("ACME-4", "Four", "Story", "ACME-2", assignee="someone-else"),
+                                    *TREE[4:]])
+        self.write_config(jira={**self.cfg["jira"], "todo": {}})
+        self.assertEqual(self.todo_lines(), [
+            "JIRA_TODO: ACME-4: a worker started 25 min ago; move it to an in-progress status (now To Do)",
+            "JIRA_TODO: ACME-4: assigned to someone else; assign it to `jira.assignee`"])
+        self.write_config(jira={**self.cfg["jira"], "todo": False})
+        self.assertEqual(self.todo_lines(), [])
+
+    def test_a_done_parent_and_a_stale_snapshot_give_no_parent_line(self):
+        self.write_config(max_active=0, jira={**self.cfg["jira"], "todo": {"follow_children": ["Sub-task"]}})
+        self.save_items({"ACME-4": {"status": "done", "pr": 5}})
+        self.set_routes(entries=[], pr={"state": "MERGED"})
+        name = "In\x1b[2JProgress, waiting on a very long review queue"
+        feature = jira_issue("ACME-40", "Feature B", "Feature", "ACME-1", category="indeterminate", level=1, status=name)
+        stories = [jira_issue(f"ACME-{n}", "Shipped", "Story", "ACME-40", category="done") for n in (41, 42)]
+        tree = [*TREE[:3], jira_issue("ACME-4", "Four", "Story", "ACME-2", category="indeterminate"), *TREE[4:9],
+                jira_issue("ACME-11", "Eleven", "Bug", "ACME-2", category="indeterminate")]
+        self.import_tree(tree, [feature, *stories])
+        self.assertEqual(self.todo_lines(), [
+            "JIRA_TODO: ACME-2: a child is in progress; move it to an in-progress status (now To Do)",
+            "JIRA_TODO: ACME-40: every child is Done; move it to Done (now In [2JProgress, waiting on a very long r)",
+            "JIRA_TODO: ACME-5: move it to Done with its parent ACME-4 (now To Do)"])
+        self.import_tree(tree, [jira_issue("ACME-40", "Feature B", "Feature", "ACME-1", category="done", level=1),
+                                *stories])
+        self.assertFalse([x for x in self.todo_lines() if x.startswith("JIRA_TODO: ACME-40")], "a done parent")
+        path = self.dir / "jira" / "snapshot.json"
+        snap = json.loads(path.read_text())
+        snap["complete_as_of"] = ago(45)
+        path.write_text(json.dumps(snap))
+        self.assertEqual(self.todo_lines(), [], "a stale snapshot gives no parent or child line")
+        many = [jira_issue(f"ACME-{n}", "Feature", "Feature", "ACME-1", level=1) for n in range(50, 72)]
+        many += [jira_issue(f"ACME-{n + 100}", "Shipped", "Story", f"ACME-{n}", category="done") for n in range(50, 72)]
+        self.import_tree(tree, many)
+        lines = self.todo_lines()
+        self.assertEqual(len(lines), 21)
+        self.assertEqual(lines[-1], "JIRA_TODO: ... and 4 more")
 
 
 FLAKY = [{"name": "registry timeout", "pattern": r"ETIMEDOUT\b.*registry", "paths": ["infra/*", "*.lock"]}]
@@ -2309,6 +2501,16 @@ class Quiet(TickRun):
                 self.assertEqual([self.quiet(self.cli_tick()) for _ in range(3)],
                                  [[], [], ["QUIET: nothing changed for 3 ticks; only held items remain"]])
 
+    def test_jira_upkeep_still_owed_keeps_the_run_from_going_quiet(self):
+        self.import_tree(TREE[:9], [jira_issue("ACME-11", "Eleven", "Bug", "ACME-2", category="indeterminate")])
+        lines = [x for _ in range(4) for x in self.cli_tick()]
+        self.assertIn("JIRA_TODO: ACME-2: a child is in progress; move it to an in-progress status (now To Do)", lines)
+        self.assertIn("ONLY_HELD: every remaining item needs a person", lines)
+        self.assertEqual(self.quiet(lines), [])
+        self.write_config(jira={**self.cfg["jira"], "todo": False})
+        self.assertEqual([self.quiet(self.cli_tick()) for _ in range(3)],
+                         [[], [], ["QUIET: nothing changed for 3 ticks; only held items remain"]])
+
     def test_the_loop_wakes_nobody_for_only_held_while_quiet_and_another_wake_line_ends_it(self):
         (self.dir / "loop.json").write_text(json.dumps({"orchestrator_ws": WS2}))
         woken = []
@@ -2584,6 +2786,136 @@ class ReviewFixes(Atlassian):
         r = orch.run_report({"items": {}, "started_at": ago(60)})
         self.assertEqual((r["prs_merged"], r["lines_added"], r["lines_removed"], r["files_changed"]), (1, 4, 1, 2))
         self.assertFalse([c for c in self.curl_calls() if "diffstat" in c["url"]])
+
+
+class JiraSubtree(Atlassian):
+    """A new Story, or an outside blocker moved into the epic, enters the snapshot through a delta that also searched
+    its whole subtree; the import cleans up its page files and names the compact view when it was used."""
+
+    def setUp(self):
+        super().setUp()
+        self.import_tree()
+        self.snap = self.dir / "jira" / "snapshot.json"
+
+    def refused(self, files, **kw):
+        with self.assertRaises(SystemExit) as e, contextlib.redirect_stdout(io.StringIO()):
+            orch.cmd_jira_import(files, **kw)
+        self.assertIn("JIRA_IMPORT_REFUSED", str(e.exception))
+        return str(e.exception)
+
+    def test_the_subtree_search_adds_each_keys_whole_subtree_to_the_delta(self):
+        jql, window = orch.jira_jql(delta=True, window=20, subtree=["ACME-12", "ACME-30"])
+        delta, _ = orch.jira_jql(delta=True, window=20)
+        self.assertEqual(jql, f'({delta}) OR (issue in portfolioChildIssuesOf("ACME-12") OR parent = ACME-12 OR key = '
+                              'ACME-12) OR (issue in portfolioChildIssuesOf("ACME-30") OR parent = ACME-30 OR key = ACME-30)')
+
+        def jql(*argv):
+            err, old = io.StringIO(), sys.argv
+            sys.argv = ["orch.py", "--dir", str(self.dir), "jira-jql", *argv]
+            try:
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+                    orch.main()
+            except SystemExit as e:
+                return f"{e.code} {err.getvalue()}"
+            finally:
+                sys.argv = old
+            return err.getvalue()
+        hint = jql("--delta", "--subtree", "ACME-12")
+        pages = self.dir / "jira" / "pages"
+        self.assertTrue(pages.is_dir())
+        self.assertEqual(stat.S_IMODE(pages.stat().st_mode), 0o700)
+        self.assertIn(f"save each page as a file in {pages}/", hint)
+        self.assertIn("--subtree ACME-12 ", hint)
+        self.assertIn("assignee", hint, "the search asks for the assignee")
+        for argv, words in ((["--delta", "--subtree", "acme-12"], "isn't a Jira key"),
+                            (["--delta", "--subtree", 'ACME-12") OR key = (ACME-1'], "isn't a Jira key"),
+                            (["--subtree", "ACME-12"], "--subtree goes with --delta")):
+            with self.subTest(argv=argv):
+                self.assertIn(words, jql(*argv))
+
+    def moved_in(self):
+        """ACME-12, an outside blocker of ACME-11, moved into the epic as a Feature, and its Story, which nobody
+        touched, so the delta part of the search doesn't return it."""
+        return [jira_issue("ACME-12", "Elsewhere", "Feature", "ACME-1", level=1),
+                jira_issue("ACME-33", "Under it", "Story", "ACME-12")]
+
+    def test_a_known_blocker_moved_into_the_epic_imports_with_its_unchanged_child(self):
+        before = self.snap.read_text()
+        words = self.refused(self.pages(self.moved_in()[:1]), delta=True, window=15)
+        self.assertIn("search their subtrees with `orch.py jira-jql --delta --subtree ACME-12`", words)
+        self.assertEqual(self.snap.read_text(), before)
+        code, out = self.run_main("jira-import", "--delta", "--window-minutes", "15", "--subtree", "ACME-12",
+                                  *self.pages(self.moved_in()))
+        self.assertEqual(code, 0, out)
+        snap = json.loads(self.snap.read_text())
+        tree = orch.fetch_tree()
+        self.assertEqual((tree["ACME-12"]["parent"], tree["ACME-33"]["parent"]), ("ACME-1", "ACME-12"))
+        self.assertTrue(tree["ACME-33"]["work"])
+        self.assertNotIn("ACME-12", snap.get("blockers") or {}, "it moved from the outside blockers into the tree")
+        self.assertEqual(tree["ACME-11"]["after"], ["ACME-12"], "its own record decides now")
+        self.assertEqual(snap["last_import"]["subtree"], ["ACME-12"])
+
+    def test_an_unrelated_entrant_still_refuses_the_whole_subtree_import(self):
+        before = self.snap.read_text()
+        stray = jira_issue("ACME-30", "A new story elsewhere", "Story", "ACME-2")
+        words = self.refused(self.pages([*self.moved_in(), stray]), delta=True, window=15, subtree=["ACME-12"])
+        self.assertIn("ACME-30 entered the epic's tree", words)
+        self.assertIn("`orch.py jira-jql --delta --subtree ACME-12,ACME-30`", words)
+        self.assertEqual(self.snap.read_text(), before)
+        # A record under ACME-12 that its subtree search didn't return moved away or is gone: only a full import knows.
+        self.import_tree(TREE[:5], TREE[5:] + [jira_issue("ACME-34", "Gone", "Story", "ACME-12")])
+        before = self.snap.read_text()
+        words = self.refused(self.pages(self.moved_in()), delta=True, window=15, subtree=["ACME-12"])
+        self.assertIn("ACME-34 lies under a --subtree key in the snapshot, but the subtree search didn't return it", words)
+        self.assertEqual(self.snap.read_text(), before)
+
+    def test_an_import_deletes_its_page_files_in_the_pages_folder_only(self):
+        pages = self.dir / "jira" / "pages"
+        pages.mkdir()
+        outside = pathlib.Path(self.tmp.name) / "outside.json"
+        outside.write_text(json.dumps({"data": {"issues": TREE[5:], "isLast": True}}))
+        first = pages / "p1.json"
+        first.write_text(json.dumps({"data": {"issues": TREE[:3], "isLast": False, "nextPageToken": "t"}}))
+        second = pages / "p2.json"
+        second.write_text(json.dumps({"data": {"issues": TREE[3:5], "isLast": False, "nextPageToken": "t"}}))
+        link = pages / "p3.json"
+        link.symlink_to(outside)
+        code, out = self.run_main("jira-import", "--delta", "--window-minutes", "15", str(first), str(second))
+        self.assertIn("JIRA_IMPORT_REFUSED", str(code))
+        self.assertTrue(first.exists() and second.exists(), "a refused import deletes nothing")
+        code, out = self.run_main("jira-import", str(first), str(second), str(link))
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"removed 2 page file(s) from {pages}", out)
+        self.assertEqual(sorted(x.name for x in pages.iterdir()), ["p3.json"], "a link out of the folder stays")
+        self.assertTrue(outside.exists(), "and so does the file it points to")
+        kept = self.dir / "page-elsewhere.json"
+        kept.write_text(outside.read_text())
+        code, out = self.run_main("jira-import", str(kept))
+        self.assertEqual(code, 0, out)
+        self.assertTrue(kept.exists(), "a page outside the folder stays")
+
+    def test_pages_from_the_compact_view_are_refused_with_the_cause(self):
+        before = self.snap.read_text()
+
+        def compact(issue, drop):
+            issue = json.loads(json.dumps(issue))
+            for name in drop:
+                issue["fields"].pop(name, None)
+            return issue
+        cases = (
+            ([compact(x, ("parent", "issuelinks")) for x in TREE[1:5]], "no `parent` or `issuelinks` field on any issue"),
+            ([compact(x, ("issuelinks",)) for x in TREE], "no `issuelinks` field on any issue"),
+        )
+        for issues, words in cases:
+            with self.subTest(words=words):
+                text = self.refused(self.pages(issues))
+                self.assertIn(words, text)
+                self.assertIn("the search likely used the compact view", text)
+                self.assertIn("view `full` and the fields summary, status, issuetype, parent, issuelinks, assignee", text)
+                self.assertEqual(self.snap.read_text(), before)
+        with contextlib.redirect_stdout(io.StringIO()):
+            orch.cmd_jira_import(self.pages([compact(x, ("issuelinks",)) for x in TREE[1:4]] + TREE[4:]))
+        self.assertIn("ACME-4", orch.fetch_tree(), "one issue with its links is enough: the others have none")
 
 
 if __name__ == "__main__":

@@ -155,7 +155,8 @@ WAKE_PREFIXES = (
     "ACTIONS_NEAR_LIMIT", "ACTIONS_BLOCKED", "CREDITS_NEAR_LIMIT", "DISK_LOW", "DISK_DROP", "ALL_DONE", "ONLY_HELD",
     "MERGE_BLOCKED", "MERGE_HOLD", "MERGE_STALLED", "CI_STUCK", "CAP_LOWERED", "POLICY_CHANGED", "LOOP_FAILING",
     "OUTSIDE_COMMENT", "SAFETY_DENIED", "VERIFY_STUCK", "MAIN_RED",
-    "JIRA_STALE", "JIRA_TRANSITION", "JIRA_SYNC", "MERGE_LEFT", "MERGE_UNSURE", "MERGE_UI", "NOT_FLAKY", "RELEASED",
+    "JIRA_STALE", "JIRA_TRANSITION", "JIRA_SYNC", "JIRA_TODO", "MERGE_LEFT", "MERGE_UNSURE", "MERGE_UI", "NOT_FLAKY",
+    "RELEASED",
 )
 # Only accounts that can push to the repository may wake a worker; anyone else's text goes to the orchestrator as
 # an OUTSIDE_COMMENT line, never into a session that runs unattended. These associations are the only ones that
@@ -196,6 +197,15 @@ def item_id(text):
     if ITEM_KEY_RE.match(text):
         return text
     raise argparse.ArgumentTypeError(f"{text[:40]!r} is neither an issue number nor a Jira key such as ACME-12")
+
+
+def key_list(text):
+    """A `--subtree` argument: Jira keys, comma-separated, each checked before it reaches a search."""
+    keys = [k.strip() for k in str(text).split(",") if k.strip()]
+    bad = [k for k in keys if not ITEM_KEY_RE.match(k)]
+    if not keys or bad:
+        raise argparse.ArgumentTypeError(f"{(bad[0] if bad else text)[:40]!r} isn't a Jira key such as ACME-12")
+    return list(dict.fromkeys(keys))
 
 
 def parse_item(key):
@@ -583,7 +593,18 @@ def bb_conf():
 
 def jira_conf():
     return {"work_types": list(JIRA_WORK_TYPES), "record_parents": [], "stale_minutes": 30, "assignee": "",
-            "followups_parent": "", "site": "", **(CFG.get("jira") or {})}
+            "followups_parent": "", "site": "", "todo": True, **(CFG.get("jira") or {})}
+
+
+JIRA_TODO_KEYS = ("review_statuses", "ready_statuses", "follow_children")
+
+
+def jira_todo_conf():
+    """`jira.todo`: None when it is `false`, else its status and type names, each an empty list when unset."""
+    todo = jira_conf()["todo"]
+    if todo is False:
+        return None
+    return {k: list((todo if isinstance(todo, dict) else {}).get(k) or []) for k in JIRA_TODO_KEYS}
 
 
 def main_branch():
@@ -674,6 +695,15 @@ def configure_jira():
     for name in ("assignee",):
         if not isinstance(conf[name], str) or CONTROL_CHARS.search(conf[name]):
             sys.exit(f"`jira.{name}` must be text")
+    todo = conf["todo"]
+    if not isinstance(todo, (bool, dict)):
+        sys.exit("`jira.todo` must be `false`, or an object with `review_statuses`, `ready_statuses` and "
+                 "`follow_children`")
+    for name, value in (todo.items() if isinstance(todo, dict) else ()):
+        if name not in JIRA_TODO_KEYS:
+            sys.exit(f"`jira.todo.{name}` isn't a key; use {', '.join(JIRA_TODO_KEYS)}")
+        if not (isinstance(value, list) and all(plain_text(x) for x in value)):
+            sys.exit(f"`jira.todo.{name}` must be a list of Jira status or issue type names")
     decisions = CFG.get("decisions")
     if decisions and not decisions.get("file"):
         sys.exit("`tracker: jira` records decisions in a file: set `decisions.file`; no script writes to Jira")
@@ -915,7 +945,7 @@ def open_pr_closers():
 JIRA_CATEGORIES = ("new", "indeterminate", "done")
 # The categories' own names, which the MCP server's compact view gives instead of their keys.
 JIRA_CATEGORY_NAMES = {"to do": "new", "in progress": "indeterminate", "done": "done"}
-JIRA_FIELDS = ("summary", "status", "issuetype", "parent", "issuelinks")
+JIRA_FIELDS = ("summary", "status", "issuetype", "parent", "issuelinks", "assignee")
 # What a delta import allows for the time between the search and the import.
 JIRA_MARGIN_SECONDS = 60
 _SNAPSHOT = {}
@@ -1005,15 +1035,37 @@ def jira_issue_record(raw, epic, parent_optional=False):
         blocked_by.append({"key": inward["key"], "category": jira_category(status, inward["key"]) if status else None})
     status = f.get("status") or {}
     level = itype.get("hierarchyLevel")
-    return key, {"summary": CONTROL_CHARS.sub(" ", f["summary"]).strip(), "status": str(status.get("name") or ""),
-                 "category": category, "type": type_name, "parent": parent, "blocked_by": blocked_by,
-                 "level": level if isinstance(level, int) and not isinstance(level, bool) else None}
+    rec = {"summary": CONTROL_CHARS.sub(" ", f["summary"]).strip(), "status": str(status.get("name") or ""),
+           "category": category, "type": type_name, "parent": parent, "blocked_by": blocked_by,
+           "level": level if isinstance(level, int) and not isinstance(level, bool) else None}
+    # The account id only, and only when the search asked for the field: `JIRA_TODO` skips an issue without it, and
+    # one whose assignee has no account id.
+    if "assignee" in f:
+        who = f["assignee"]
+        account = who.get("accountId") if isinstance(who, dict) else None
+        if who is None or plain_text(account):
+            rec["assignee"] = account
+    return key, rec
+
+
+def jira_compact_view(loaded, epic, blockers):
+    """Why the pages look like the search's compact view, or None: it leaves out `parent` and `issuelinks`, so no
+    issue that needs one has it. An issue without links still has `issuelinks` in the full view, as an empty list."""
+    raws = [r for _, _, page in loaded for r in page["issues"]
+            if isinstance(r, dict) and isinstance(r.get("fields"), dict)]
+    need_parent = [r for r in raws if r.get("key") != epic and r.get("key") not in blockers]
+    missing = ([] if not need_parent or any("parent" in r["fields"] for r in need_parent) else ["`parent`"]) + (
+        [] if not raws or any("issuelinks" in r["fields"] for r in raws) else ["`issuelinks`"])
+    if not missing:
+        return None
+    return (f"the pages have no {' or '.join(missing)} field on any issue: the search likely used the compact view, "
+            f"which leaves them out; search again with view `full` and the fields {', '.join(JIRA_FIELDS)}")
 
 
 def jira_read_pages(paths, epic, blockers=()):
-    """Every issue of one search's pages, or ValueError: a page that isn't a search result, a key on two pages, a
-    count the pages don't hold, or a last page that still names a next one."""
-    issues, claims, pages = {}, [], []
+    """Every issue of one search's pages, or ValueError: a page that isn't a search result, pages from the compact
+    view, a key on two pages, a count the pages don't hold, or a last page that still names a next one."""
+    loaded = []
     for i, path in enumerate(paths, 1):
         try:
             doc = json.loads(pathlib.Path(path).read_text())
@@ -1022,6 +1074,12 @@ def jira_read_pages(paths, epic, blockers=()):
         page = doc.get("data") if isinstance(doc, dict) and isinstance(doc.get("data"), dict) else doc
         if not (isinstance(page, dict) and isinstance(page.get("issues"), list)):
             raise ValueError(f"page {i} ({path}) holds no `issues` list")
+        loaded.append((i, path, page))
+    compact = jira_compact_view(loaded, epic, blockers)
+    if compact:
+        raise ValueError(compact)
+    issues, claims, pages = {}, [], []
+    for i, path, page in loaded:
         if pages and jira_last_page(pages[-1]):
             raise ValueError(f"page {i - 1} says it is the last, but more pages follow")
         here = set()
@@ -1070,18 +1128,57 @@ def utc_text(ts):
     return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def cmd_jira_import(files, delta=False, window=None):
+def pages_dir():
+    """Where the orchestrator saves a search's pages; `jira-import` deletes the ones it imported from here."""
+    return DIR / "jira" / "pages"
+
+
+def remove_page_files(files):
+    """Delete the imported page files that are regular files directly in `pages_dir()`, judged by their resolved
+    paths, never by a string prefix: a link out of the folder, or a file elsewhere, stays. Returns how many went."""
+    try:
+        folder = pages_dir().resolve(strict=True)
+    except OSError:
+        return 0
+    removed = 0
+    for f in files:
+        try:
+            real = pathlib.Path(f).resolve(strict=True)
+            if real.parent != folder or not stat.S_ISREG(os.lstat(real).st_mode):
+                continue
+            real.unlink()
+            removed += 1
+        except OSError:
+            continue
+    return removed
+
+
+def check_subtree(subtree, delta):
+    """The `--subtree` keys, checked before they reach a search or a snapshot."""
+    subtree = list(subtree or [])
+    for k in subtree:
+        if not (isinstance(k, str) and ITEM_KEY_RE.match(k)):
+            raise ValueError(f"--subtree takes Jira keys such as ACME-12, not {str(k)[:40]!r}")
+    if subtree and not delta:
+        raise ValueError("--subtree goes with --delta: a full search already holds every subtree")
+    return list(dict.fromkeys(subtree))
+
+
+def cmd_jira_import(files, delta=False, window=None, subtree=()):
     """Publish one Jira snapshot from every page of one search, or keep the last one.
 
     A full import replaces the snapshot. A delta import (`--delta --window-minutes N`) merges the issues one search
     of `jira-jql --delta` returned into the last complete snapshot by key, and only when that snapshot was complete
     no earlier than N minutes ago, plus a minute for the search: otherwise an update in between would be missing.
-    Either way the snapshot counts as complete as of a minute before the import."""
+    With `--subtree` the search also holds each listed key's whole subtree, so new issues under them may enter.
+    Either way the snapshot counts as complete as of a minute before the import, and the page files in
+    `<run>/jira/pages/` go once it is written."""
     if not jira_on():
         sys.exit("jira-import needs `tracker: jira` in config.json")
     now = time.time()
     old = jira_snapshot()
     try:
+        subtree = check_subtree(subtree, delta)
         if delta:
             if not window or window <= 0:
                 raise ValueError("--delta needs --window-minutes N, the N of the search's `updated >= -Nm`")
@@ -1093,23 +1190,26 @@ def cmd_jira_import(files, delta=False, window=None):
                                  "enough window, or run a full import")
         issues, pages = jira_read_pages(files, CFG["epic"], blockers=outside_blocker_keys(old["issues"]) if delta else ())
         if delta:
-            delta_merge(old, issues)  # refuses an issue entering the tree before anything is written
+            merged, blockers = delta_merge(old, issues, subtree)  # refuses an issue entering the tree it can't cover
     except ValueError as e:
         sys.exit(f"JIRA_IMPORT_REFUSED: {e}; the previous snapshot stays")
     as_of = utc_text(now - JIRA_MARGIN_SECONDS)
     if delta:
-        merged, blockers = delta_merge(old, issues)
+        last = {"kind": "delta", "pages": pages, "issues": len(issues), "window_minutes": window}
+        if subtree:
+            last["subtree"] = subtree
         snap = {**old, "issues": merged, "blockers": blockers, "count": len(merged), "complete_as_of": as_of,
-                "imported_at": utc_text(now),
-                "last_import": {"kind": "delta", "pages": pages, "issues": len(issues), "window_minutes": window}}
+                "imported_at": utc_text(now), "last_import": last}
     else:
         snap = {"complete": True, "issues": issues, "count": len(issues), "complete_as_of": as_of,
                 "imported_at": utc_text(now), "last_import": {"kind": "full", "pages": pages, "issues": len(issues)}}
     write_private_json(snapshot_file(), snap)
+    removed = remove_page_files(files)
     tree = jira_tree()
     work = sum(1 for v in tree.values() if v["work"] and not v["record"])
     print(f"JIRA_IMPORTED: {'delta of ' if delta else ''}{len(issues)} issue(s) from {pages} page(s); the snapshot holds "
-          f"{len(snap['issues'])}, {len(tree)} under the parents, {work} of them work; complete as of {as_of}")
+          f"{len(snap['issues'])}, {len(tree)} under the parents, {work} of them work; complete as of {as_of}"
+          + (f"; removed {removed} page file(s) from {pages_dir()}" if removed else ""))
 
 
 def outside_blocker_keys(issues):
@@ -1117,41 +1217,81 @@ def outside_blocker_keys(issues):
     return {b["key"] for v in issues.values() for b in v.get("blocked_by") or []} - set(issues)
 
 
-def delta_merge(old, issues):
+def delta_merge(old, issues, subtree=()):
     """(issues, outside blockers) after a delta. A delta search returns what changed, not what lies under it: an
-    issue that enters the tree, new or moved in, may bring children the search never returned, so that refuses the
-    delta and asks for a full import. A Sub-task (hierarchy level -1) has no children, so it may enter, and so may a
-    level-0 record (a direct child of `jira.record_parents`), since only Sub-tasks, never work, can lie under it. An
-    outside blocker the search returned only updates its status."""
+    issue that enters the tree, new or moved in, may bring children the search never returned. A Sub-task (hierarchy
+    level -1) has no children, so it may enter, and so may a level-0 record (a direct child of
+    `jira.record_parents`), since only Sub-tasks, never work, can lie under it. With `subtree`, the search also
+    returned the whole subtree of each listed key, so an issue in the pages whose parent chain reaches a listed key in
+    the pages may enter too; such an issue the snapshot knew as an outside blocker moves into the tree first. Any
+    other issue entering the tree refuses the whole delta, and the refusal names the subtrees to search. An outside
+    blocker the search returned otherwise only updates its status."""
     records = set(jira_conf()["record_parents"])
+    listed = {k for k in subtree if k in issues}
 
     def may_enter(v):
         level = v.get("level")
         return level == -1 or (level == 0 and v.get("parent") in records)
 
+    def chain_reaches_listed(k, pool):
+        seen = set()
+        while k and k not in seen:
+            if k in listed:
+                return True
+            seen.add(k)
+            k = (pool.get(k) or {}).get("parent")
+        return False
+
     outside = outside_blocker_keys(old["issues"])
-    blockers = dict(old.get("blockers") or {})
-    tree_members = {k: v for k, v in issues.items() if k in old["issues"] or k not in outside}
+    pool = {**old["issues"], **issues}
+    promoted = {k for k in issues if k in outside and chain_reaches_listed(k, pool)}
+    blockers = {k: c for k, c in (old.get("blockers") or {}).items() if k not in promoted}
+    tree_members = {k: v for k, v in issues.items() if k in old["issues"] or k not in outside or k in promoted}
     for k, v in issues.items():
         if k not in tree_members:
             blockers[k] = v["category"]
     merged = {**old["issues"], **tree_members}
     before, after = set(jira_walk(old["issues"])), jira_walk(merged)
-    entering = sorted((k for k in set(after) - before if not may_enter(merged[k])), key=item_order)
+    new_members = set(after) - before
+    # Only an issue the pages hold counts as searched: an older record under a listed key that the subtree search
+    # didn't return has moved away or is gone.
+    entering = sorted((k for k in new_members if not may_enter(merged[k])
+                       and not (k in issues and chain_reaches_listed(k, merged))), key=item_order)
     # An outside blocker that moved into the tree is a tree member too.
-    entering += sorted((k for k in set(issues) - set(tree_members) if k in jira_walk({**merged, k: issues[k]})),
-                       key=item_order)
-    if entering:
-        raise ValueError(f"{', '.join(entering[:5])}{' ...' if len(entering) > 5 else ''} entered the epic's tree, and "
-                         "a delta can't bring what lies under them; run a full import (`jira-jql` with no flag)")
-    return merged, {k: c for k, c in blockers.items() if k in outside_blocker_keys(merged)}
+    for k in set(issues) - set(tree_members):
+        walked = jira_walk({**merged, k: issues[k]})
+        if k in walked:
+            entering.append(k)
+            new_members |= set(walked) - before
+    if not entering:
+        return merged, {k: c for k, c in blockers.items() if k in outside_blocker_keys(merged)}
+    names = f"{', '.join(entering[:5])}{' ...' if len(entering) > 5 else ''}"
+    gone = [k for k in entering if k not in issues and chain_reaches_listed(k, merged)]
+    if gone:
+        raise ValueError(f"{', '.join(gone[:5])} lies under a --subtree key in the snapshot, but the subtree search "
+                         "didn't return it: it moved away or is gone; run a full import (`jira-jql` with no flag)")
+    pool = {**merged, **issues}
+    roots = []
+    for k in entering:
+        seen = {k}
+        while (pool.get(k) or {}).get("parent") in new_members and pool[k]["parent"] not in seen:
+            k = pool[k]["parent"]
+            seen.add(k)
+        roots.append(k)
+    keys = ",".join(dict.fromkeys([*subtree, *sorted(roots, key=item_order)]))
+    raise ValueError(f"{names} entered the epic's tree, and a delta can't bring what lies under them; search their "
+                     f"subtrees with `orch.py jira-jql --delta --subtree {keys}` and import those pages with "
+                     f"`jira-import --delta --window-minutes <N> --subtree {keys}`, or run a full import (`jira-jql` "
+                     "with no flag)")
 
 
-def jira_jql(delta=False, window=None):
+def jira_jql(delta=False, window=None, subtree=()):
     """(JQL, window minutes): the full search of the epic's tree and the epic itself, or with `delta` the issues of
     the tree or the snapshot updated in the last `window` minutes. The snapshot's keys bring back an issue that moved
     out of the tree, so the walk stops reaching it. Without a window it covers the time since the snapshot was
-    complete, plus five minutes for the search and the import."""
+    complete, plus five minutes for the search and the import. With `subtree`, the delta also takes each listed key's
+    whole subtree, whatever changed in it, so `jira-import --subtree` can let a new Story and its children in."""
+    subtree = check_subtree(subtree, delta)
     epic = CFG["epic"]
     tree = f'issue in portfolioChildIssuesOf("{epic}")'
     if not delta:
@@ -1164,20 +1304,30 @@ def jira_jql(delta=False, window=None):
     # The snapshot's keys bring back an issue that moved out; its blockers' keys, the statuses of those outside it.
     keys = sorted(set(snap["issues"]) | outside_blocker_keys(snap["issues"]), key=item_order)
     known = f" OR key in ({', '.join(keys)})" if keys else ""
-    return f"({tree}{known}) AND updated >= -{window}m", window
+    jql = f"({tree}{known}) AND updated >= -{window}m"
+    if subtree:
+        jql = f"({jql}) OR " + " OR ".join(
+            f'(issue in portfolioChildIssuesOf("{k}") OR parent = {k} OR key = {k})' for k in subtree)
+    return jql, window
 
 
-def cmd_jira_jql(delta=False, window=None):
+def cmd_jira_jql(delta=False, window=None, subtree=()):
     if not jira_on():
         sys.exit("jira-jql needs `tracker: jira` in config.json")
     try:
-        jql, window = jira_jql(delta, window)
+        jql, window = jira_jql(delta, window, subtree)
     except ValueError as e:
         sys.exit(str(e))
     print(jql)
-    then = (f"jira-import --delta --window-minutes {window} <page>..." if delta else "jira-import <page>...")
-    print(f"search with fields {', '.join(JIRA_FIELDS)} and view `full`, every page until `isLast` is true; then "
-          f"`{then}`", file=sys.stderr)
+    pages = pages_dir()
+    pages.parent.mkdir(mode=0o700, exist_ok=True)
+    pages.mkdir(mode=0o700, exist_ok=True)
+    sub = f" --subtree {','.join(dict.fromkeys(subtree))}" if subtree else ""
+    then = (f"jira-import --delta --window-minutes {window}{sub} {pages}/<page>..." if delta
+            else f"jira-import {pages}/<page>...")
+    print(f"search with fields {', '.join(JIRA_FIELDS)} and view `full`, every page until `isLast` is true; save each "
+          f"page as a file in {pages}/, which the import empties once the snapshot is written; then `{then}`",
+          file=sys.stderr)
 
 
 def jira_open_blockers(key, issues=None):
@@ -1609,6 +1759,65 @@ def bb_open_pr_closers():
         if key and isinstance(d.get("id"), int):
             closers.setdefault(key, []).append((d["id"], branch))
     return closers
+
+
+def bb_item_prs(keys, since=None):
+    """{key: [(PR, branch, state)]}: the run's open and merged PRs from a branch `<branch_prefix>/<KEY>/<slug>` of one
+    of `keys`, updated on or after the day `since` when given. Bitbucket ignores the `state` parameter when `q` is set,
+    so the states go in `q`, and each PR's own state and owner are checked again."""
+    q = f'source.branch.name ~ "{bb_quote(CFG["branch_prefix"] + "/")}" AND (state = "OPEN" OR state = "MERGED")'
+    if since:
+        q += f" AND updated_on >= {since}"
+    found = {}
+    for d in bb_pages("pullrequests", [("q", q), ("pagelen", "50")]):
+        if not (isinstance(d, dict) and isinstance(d.get("id"), int)) or isinstance(d.get("id"), bool):
+            continue
+        state = BB_STATES.get(d.get("state"))
+        src, author = d.get("source") or {}, d.get("author") or {}
+        branch = (src.get("branch") or {}).get("name") or ""
+        key = key_from_branch(branch)
+        pr = {"headRefName": branch, "headRepo": (src.get("repository") or {}).get("full_name"),
+              "baseRefName": ((d.get("destination") or {}).get("branch") or {}).get("name"),
+              "author": author.get("uuid"), "authorAccount": author.get("account_id")}
+        if state in ("OPEN", "MERGED") and key in keys and bb_run_owns(pr, keys):
+            found.setdefault(key, []).append((d["id"], branch, state))
+    return found
+
+
+def find_item_prs(st, items, out, attention):
+    """`tracker: jira`: add each open or merged run PR from a branch `<branch_prefix>/<KEY>/<slug>` of an item, other
+    than the item's own branch, to the item's `prs`, saying `EXTRA_PR` once. A worker may open a second PR for its
+    ticket and never list it; unseen, its ticket would close, its dependents start, and its Jira move be asked for
+    while that PR is still open. The first read lists every such PR; later ones only those updated since the day
+    before the last read, unless the run has new items. It also notes each PR's state for `deps_done`."""
+    if not (jira_on() and bitbucket_on()):
+        return
+    by_key = {str(it["n"]): (it, rt) for it, rt in items if rt.get("status") != "skipped"}
+    if not any(rt.get("status") in ("active", "parked", "done", "held") for _, rt in by_key.values()):
+        return  # no worker has started yet, so no PR is the run's
+    last = st.get("item_prs_read") or {}
+    keys = sorted(by_key, key=item_order)
+    since = None
+    if isinstance(last.get("at"), str) and set(keys) <= set(last.get("keys") or []):
+        since = utc_text(parse_ts(last["at"]).timestamp() - 3600)[:10]
+    started = stamp()
+    try:
+        found = bb_item_prs(set(keys), since)
+    except RuntimeError as e:
+        attention.append(f"ATTENTION jira: couldn't list the run's PRs to find a ticket's other PRs; the next tick "
+                         f"tries again: {str(e)[:120]}")
+        return
+    for key, prs in sorted(found.items(), key=lambda kv: item_order(kv[0])):
+        it, rt = by_key[key]
+        for p, branch, state in sorted(prs):
+            note_pr_state(p, state)
+            if p == rt.get("pr") or branch == it["branch"] or p in (rt.get("found_prs") or []):
+                continue
+            rt["found_prs"] = sorted({*(rt.get("found_prs") or []), p})
+            rt["prs"] = sorted({*(rt.get("prs") or []), p} - {rt.get("pr")})
+            out.append(f"EXTRA_PR {key}: #{p} ({state.lower()}) is from another branch of the ticket"
+                       + ("; the ticket waits for it to merge" if state == "OPEN" else ""))
+    st["item_prs_read"] = {"at": started, "keys": keys}
 
 
 def bb_ci_gate(sha):
@@ -2369,7 +2578,7 @@ def jira_pending():
 
 def note_merged(key, pr):
     """Record that item `key`'s PR merged: its Jira move is owed until the snapshot shows it Done, and it counts as
-    done for the queue once its worker has closed or reports `done` (`done_items`)."""
+    done for the queue once it is complete (`deps_done`, `item_complete`)."""
     if not jira_on() or not (isinstance(key, str) and ITEM_KEY_RE.match(key)) or DRY:
         return
     pending = jira_pending()
@@ -2378,35 +2587,173 @@ def note_merged(key, pr):
         write_private_json(pending_file(), pending)
 
 
-def done_items(st):
-    """Items the queue counts as done: finished or skipped, or with `tracker: jira` merged and owed a Jira move.
+class Deps(set):
+    """`deps_done`'s answer: the items an `after` or an early start counts as done. With `tracker: jira`, `busy` holds
+    the keys with an open run PR, whatever Jira says."""
 
-    A merged item whose worker is still active counts only once the worker reports `done`: a ticket split into
-    several PRs is merged after its first one, and its dependents must wait for the rest."""
-    done = {parse_item(k) for k, v in st["items"].items() if v.get("status") in TERMINAL}
+    busy = frozenset()
+
+
+def item_prs(key, rt, pending=None):
+    """Every PR the run knows for item `key`: its own, the others its worker listed or the tick found on its branches
+    (`prs`), and the one whose merge made its Jira move owed."""
+    pending = jira_pending() if pending is None else pending
+    found = [rt.get("pr"), *(rt.get("prs") or []), (pending.get(str(key)) or {}).get("pr")]
+    return sorted({int(p) for p in found if not isinstance(p, bool) and str(p).isdigit()})
+
+
+def item_pr_states(key, rt, memo=None, pending=None):
+    """{PR: MERGED, CLOSED or OPEN} for `item_prs`, from what the tick last read; a PR not known to have finished
+    counts as OPEN. Reads no forge, so a round between ticks can use it."""
+    memo = finished_memo() if memo is None else memo
+    pending = jira_pending() if pending is None else pending
+    merged = {(v or {}).get("pr") for v in pending.values()}
+    return {p: "MERGED" if p in merged else (memo.get(str(p)) or {}).get("state") or "OPEN"
+            for p in item_prs(key, rt, pending)}
+
+
+def item_complete(key, rt, memo=None, pending=None):
+    """Whether item `key` delivered all it will: a known PR merged, every other one merged or closed without merging,
+    and its worker no longer at work (closed, parked, or reporting `done`). Jira's status doesn't count: any session
+    can move an issue. A ticket split into several PRs is merged after its first one; this waits for the rest, and
+    for the worker that may still open one. Decides `JIRA_TRANSITION` and the `JIRA_TODO` moves of its children."""
+    states = set(item_pr_states(key, rt, memo, pending).values())
+    if "MERGED" not in states or "OPEN" in states:
+        return False
+    return rt.get("status") != "active" or read_status(key).get("phase") == "done"
+
+
+def deps_done(st):
+    """Items an `after` or an early start counts as done: finished or skipped. With `tracker: jira`: skipped,
+    complete (`item_complete`), or closed or Done in Jira while none of its run PRs is open, because Jira's Done can
+    come from any session, and only a merge shows the run delivered."""
+    done = Deps(parse_item(k) for k, v in st["items"].items() if v.get("status") in TERMINAL)
     if not jira_on():
         return done
-    merged = {k for k in jira_pending()
-              if (st["items"].get(k) or {}).get("status") != "active" or read_status(k).get("phase") == "done"}
-    return done | merged
+    memo, pending = finished_memo(), jira_pending()
+    issues = (jira_snapshot() or {}).get("issues") or {}
+    keys = set(st["items"]) | set(pending)
+    busy = {k for k in keys if "OPEN" in item_pr_states(k, st["items"].get(k) or {}, memo, pending).values()}
+    done = Deps()
+    for k in keys:
+        rt = st["items"].get(k) or {}
+        if rt.get("status") == "skipped" or item_complete(k, rt, memo, pending):
+            done.add(parse_item(k))
+        elif k not in busy and (rt.get("status") == "done" or (issues.get(k) or {}).get("category") == "done"):
+            done.add(parse_item(k))
+    done.update(k for k, v in issues.items() if v.get("category") == "done" and k not in busy)
+    done.busy = frozenset(busy)
+    return done
 
 
-def jira_pending_lines(tree, attention):
-    """`JIRA_TRANSITION` for every merged item the snapshot doesn't show Done; one the snapshot shows Done is
-    dropped. Printed whether or not its worker is still open."""
+def waits_on(it, done):
+    """The items `it` still waits on: its `after` not in `done` (from `deps_done`). With `tracker: jira`, also an
+    issue that blocks it through a `Blocks` link and has an open run PR: Jira shows it Done, but the run hasn't
+    merged it all yet."""
+    after = list(it.get("after") or [])
+    busy = getattr(done, "busy", ())
+    if busy and jira_on():
+        rec = ((jira_snapshot() or {}).get("issues") or {}).get(str(it["n"])) or {}
+        after += [b["key"] for b in rec.get("blocked_by") or [] if b["key"] in busy]
+    return [d for d in dict.fromkeys(after) if d not in done]
+
+
+def jira_pending_lines(st, tree, attention):
+    """`JIRA_TRANSITION` for every merged item the snapshot doesn't show Done, once it is complete
+    (`item_complete`); one the snapshot shows Done is dropped. A ticket split into several PRs owes its move only
+    after every PR the run knows of merged and its worker finished."""
     pending = jira_pending()
     if not pending:
         return
     issues = (jira_snapshot() or {}).get("issues") or {}
+    memo = finished_memo()
     kept = {}
     for key, v in sorted(pending.items(), key=lambda kv: item_order(kv[0])):
         state = (tree.get(key) or {}).get("state") or ("CLOSED" if (issues.get(key) or {}).get("category") == "done" else "OPEN")
         if state == "CLOSED":
             continue
         kept[key] = v
-        attention.append(f"JIRA_TRANSITION: {key}: PR #{v.get('pr')} merged; move it to Done")
+        rt = st["items"].get(key) or {}
+        if item_complete(key, rt, memo, pending):
+            merged = [p for p, s in item_pr_states(key, rt, memo, pending).items() if s == "MERGED"]
+            prs = f"PR #{merged[0]}" if len(merged) == 1 else "PRs " + ", ".join(f"#{p}" for p in merged)
+            attention.append(f"JIRA_TRANSITION: {key}: {prs} merged; move it to Done")
     if kept != pending and not DRY:
         write_private_json(pending_file(), kept)
+
+
+JIRA_TODO_MAX = 20
+
+
+def jira_todo_lines(st, items, tree, stale, attention):
+    """`JIRA_TODO`: the Jira upkeep the snapshot and the run's state say is owed, which the orchestrator makes through
+    the Atlassian MCP server as `policy.md` says; the next import clears a line. Per item the run works on, at most one
+    status line (an in-review status for an open PR, an in-progress status for a started worker, a ready status for a
+    queued item; Done is `JIRA_TRANSITION`'s) and one assignee line. With a fresh snapshot only, a parent that isn't
+    work, such as a Feature, behind its children, and a child of a complete item whose type is in
+    `jira.todo.follow_children`. Jira text in a line is only a key and a status name."""
+    conf, snap = jira_todo_conf(), jira_snapshot()
+    if conf is None or snap is None:
+        return
+    issues = snap.get("issues") or {}
+    assignee = jira_conf()["assignee"]
+    memo, pending = finished_memo(), jira_pending()
+    review, ready = conf["review_statuses"], conf["ready_statuses"]
+    lines = []
+
+    def now(rec):
+        name = CONTROL_CHARS.sub(" ", str(rec.get("status") or "")).strip()[:40]
+        return f" (now {name})" if name else ""
+
+    for it, rt in sorted(items, key=lambda x: item_order(x[0]["n"])):
+        key, status = str(it["n"]), rt.get("status")
+        rec = issues.get(key)
+        if rec is None or status in ("skipped", "triage"):
+            continue
+        open_prs = [p for p, s in item_pr_states(key, rt, memo, pending).items() if s == "OPEN"]
+        pr = rt.get("pr") if rt.get("pr") in open_prs else (open_prs[0] if open_prs else None)
+        working = status in ("active", "parked")
+        if rec["category"] != "done":
+            if pr and review:
+                if rec["status"] not in review:
+                    lines.append(f"JIRA_TODO: {key}: PR #{pr} is open; move it to an in-review status{now(rec)}")
+            elif working and rec["category"] == "new":
+                since = rt.get("spawned_at")
+                when = f"{minutes_since(since):.0f} min ago" if since else "earlier"
+                lines.append(f"JIRA_TODO: {key}: a worker started {when}; move it to an in-progress status{now(rec)}")
+            elif status == "queued" and ready and rec["category"] == "new" and rec["status"] not in ready:
+                lines.append(f"JIRA_TODO: {key}: queued; move it to a ready status{now(rec)}")
+        if assignee and "assignee" in rec and (working or open_prs) and rec["assignee"] != assignee:
+            who = "unassigned" if rec["assignee"] is None else "assigned to someone else"
+            lines.append(f"JIRA_TODO: {key}: {who}; assign it to `jira.assignee`")
+    if not stale:
+        roots = set(CFG["parents"]) | set(jira_conf()["record_parents"])
+        children = {}
+        for k, v in tree.items():
+            if not v["record"]:
+                children.setdefault(v["parent"], []).append(k)
+        for p in sorted(children, key=item_order):
+            prec, kids = issues.get(p), children[p]
+            if (p in roots or prec is None or prec["category"] == "done" or (tree.get(p) or {}).get("work")
+                    or not any(tree[c]["work"] for c in kids)):
+                continue
+            cats = [(issues.get(c) or {}).get("category") for c in kids]
+            if all(c == "done" for c in cats):
+                lines.append(f"JIRA_TODO: {p}: every child is Done; move it to Done{now(prec)}")
+            elif prec["category"] == "new" and "indeterminate" in cats:
+                lines.append(f"JIRA_TODO: {p}: a child is in progress; move it to an in-progress status{now(prec)}")
+        follow = set(conf["follow_children"])
+        under = {}
+        for k, v in issues.items():
+            if v.get("parent") and v.get("type") in follow and v.get("category") != "done":
+                under.setdefault(v["parent"], []).append(k)
+        for key in sorted(set(under) & set(st["items"]), key=item_order):
+            if item_complete(key, st["items"][key], memo, pending):
+                lines += [f"JIRA_TODO: {c}: move it to Done with its parent {key}{now(issues[c])}"
+                          for c in sorted(under[key], key=item_order)]
+    if len(lines) > JIRA_TODO_MAX:
+        lines = lines[:JIRA_TODO_MAX] + [f"JIRA_TODO: ... and {len(lines) - JIRA_TODO_MAX} more"]
+    attention.extend(lines)
 
 
 # ---------- Jira: the decision log and the human checklist, mirrored by the orchestrator ----------
@@ -2838,8 +3185,8 @@ def bb_merge_step(st, items, out, attention):
     # again until the PR shows its branch head, or the queue would take the old head once more.
     frozen = ms.setdefault("frozen_heads", {})
     records = merge_queue_records()
-    done = done_items(st)
-    after = {it["n"]: it.get("after", []) for it, _ in items}
+    done = deps_done(st)
+    run_items = {it["n"]: it for it, _ in items}
     prs = review_prs(st)
     skip = skip_prs_now()
     cache = {}
@@ -3101,7 +3448,7 @@ def bb_merge_step(st, items, out, attention):
                 continue
             # A gate that stops a retry at the head the PR left the queue at sends it back to its worker.
             why, hold = None, False
-            deps = [d for d in after.get(n, []) if d not in done]
+            deps = waits_on(run_items[n], done) if n in run_items else []
             gate = None if deps else bb_ci_gate(head)
             blocker = None if deps or gate["conclusion"] != "success" else bb_review_blocker(st, p, pr)
             if deps:
@@ -4284,8 +4631,12 @@ def check_parked(it, rt, out, attention):
     `return`, a later `classify`, and a head that moved send it back. So does an `unsure` post."""
     n, p = it["n"], rt.get("pr")
     if (it["_state"] or issue_view(n)["state"]) == "CLOSED":
-        out.append(close_worker(n, rt, "ticket closed"))
-        return
+        # With `tracker: jira` any session can move the issue to Done: a parked worker closes only once no PR of its
+        # ticket is open.
+        still_open = open_other_prs(n, rt, None, attention) if jira_on() else []
+        if not still_open:
+            out.append(close_worker(n, rt, "ticket closed"))
+            return
     if rt.get("returned"):
         return
     rec = merge_queue_records().get(str(p)) or {}
@@ -4333,7 +4684,7 @@ def reclaim_slots(it, rt, items, done):
             o.get("heavy_lock_file") and o.get("heavy_lock_file") == rt.get("heavy_lock_file") for o in others):
         assign_slots(it, rt, items)
         if it.get("early_start"):
-            it["_open_after"] = [d for d in it["after"] if d not in done]
+            it["_open_after"] = waits_on(it, done)
         files_for(n)["prompt"].write_text(render_prompt(it))
         if events_on():
             files_for(n)["loop"].write_text(render_loop_prompt(it, rt))
@@ -4538,15 +4889,22 @@ def note_phase(n, rt, phase, attention):
 def open_other_prs(n, rt, own, attention):
     """The PRs other than its own that a closed ticket's worker lists in its status `prs` and that are still open.
     A worker files a follow-up PR when a review fix misses its PR's merge; closing it then would leave that PR
-    without anyone to answer its review. A PR that can't be read keeps the worker for this tick, except a 404,
-    which isn't a PR."""
+    without anyone to answer its review. With `tracker: jira` its own PR counts too, and the PRs the tick found on
+    the ticket's other branches: any session can move a Jira issue to Done. A PR that can't be read keeps the
+    worker for this tick, except a 404, which isn't a PR."""
     listed = read_status(n).get("prs")
     listed = {int(p) for p in listed if str(p).isdigit()} if isinstance(listed, list) else set()
     mine = own["number"] if own else rt.get("pr")
+    prs = listed | set(rt.get("prs", []))
+    if jira_on():
+        prs |= {mine} if mine else set()
+    else:
+        prs -= {mine}
     still_open = []
-    for p in sorted((listed | set(rt.get("prs", []))) - {mine}):
+    for p in sorted(prs):
         try:
-            state = known_finished(p, active=True) or pr_view(p)["state"]
+            state = (own["state"] if own and p == own["number"] else None) or known_finished(p, active=True) or \
+                pr_view(p)["state"]
         except RuntimeError as e:
             if getattr(e, "status", None) == 404 or "(HTTP 404)" in str(e):
                 continue
@@ -4583,6 +4941,8 @@ def check_worker(it, rt, wss, procs, out, attention):
         return
     if pr:
         rt["pr"] = pr["number"]
+        if jira_on():
+            note_pr_state(pr["number"], pr["state"])  # `deps_done` reads PR states without the forge
         if finished:
             pass  # the ticket closed; the worker stays only for its other open PRs
         elif pr["state"] == "MERGED" and jira_on():
@@ -4607,7 +4967,9 @@ def check_worker(it, rt, wss, procs, out, attention):
     phase = status.get("phase", "starting")
     listed = status.get("prs")
     listed = listed if isinstance(listed, list) else []
-    extra_prs = sorted({int(p) for p in listed if str(p).isdigit()} - {rt.get("pr")})
+    # With `tracker: jira`, the PRs the tick found on the ticket's other branches stay, whatever the status lists.
+    found = set(rt.get("found_prs") or []) if jira_on() else set()
+    extra_prs = sorted(({int(p) for p in listed if str(p).isdigit()} | found) - {rt.get("pr")})
     if extra_prs != rt.get("prs", []):
         rt["prs"] = extra_prs
     waiting = question_pending(n)
@@ -4762,6 +5124,11 @@ def tick(roles=True):
             rt["title"], rt["parent"] = it.get("title"), it.get("parent")
         items.append((it, rt))
 
+    try:
+        find_item_prs(st, items, out, attention)  # before closing, parking and the dependency checks
+    except Exception as e:  # noqa: BLE001 - the workers are still checked
+        attention.append(f"ATTENTION jira: the search for a ticket's other PRs failed: {type(e).__name__}: "
+                         f"{str(e)[:160]}")
     unknown = set()
     for it, rt in items:
         if rt["status"] == "queued":
@@ -4814,7 +5181,7 @@ def tick(roles=True):
     # A parked worker keeps its lane: it restarts there if its PR comes back.
     for it in active + [it for it, rt in items if rt["status"] == "parked"]:
         lane_count[it["lane"]] = lane_count.get(it["lane"], 0) + 1
-    done = done_items(st)
+    done = deps_done(st)
     closers = None
     slots = 0 if stale else CFG.get("max_active", 3) - len(active)
     # Returned workers first: their PRs were next to merge.
@@ -4852,7 +5219,7 @@ def tick(roles=True):
             slots -= 1
             lane_count[lane] = lane_count.get(lane, 0) + 1
             continue
-        open_after = [d for d in it["after"] if d not in done]
+        open_after = waits_on(it, done)
         if open_after and not it.get("early_start"):
             continue
         it["_open_after"] = open_after
@@ -4890,7 +5257,8 @@ def tick(roles=True):
     owed = False
     if jira_on():
         # After the merge step, so a PR merged in this tick is owed its Jira move in this tick's lines.
-        jira_pending_lines(tree, attention)
+        jira_pending_lines(st, tree, attention)
+        jira_todo_lines(st, items, tree, stale, attention)
         sync = jira_sync_line()
         if sync:
             attention.append(sync)
@@ -4967,8 +5335,9 @@ def quiet_eligible(st):
 def quiet_line(st, lines):
     """`QUIET`, once, when a tick that ends in ONLY_HELD, with nothing in flight, prints the same lines as the two
     before it, the status lines and the times aside: a run that can't finish yet, because a held item isn't the
-    user's or a goal fails, and has nothing to do until a person acts. Any other tick ends the quiet."""
-    if ONLY_HELD_LINE not in lines or not quiet_eligible(st):
+    user's or a goal fails, and has nothing to do until a person acts. Any other tick ends the quiet, and so does a
+    `JIRA_TODO` line: like a Jira move owed, it is work for the orchestrator."""
+    if ONLY_HELD_LINE not in lines or any(x.startswith("JIRA_TODO") for x in lines) or not quiet_eligible(st):
         st["quiet"] = {}
         return None
     words = sorted({QUIET_NOISE.sub("", x).strip() for x in lines if not x.startswith(STATUS_LINES)})
@@ -7261,7 +7630,7 @@ def quick_tick(reads=True):
     _HTTP_MEMO.clear()
     st, raw_items = load_all()
     out, attention = [], []
-    done = done_items(st)
+    done = deps_done(st)
     for raw in raw_items:
         rt = st["items"].get(str(raw["n"]))
         if not rt or rt.get("status") != "active":
@@ -7274,7 +7643,7 @@ def quick_tick(reads=True):
                 if rt.get(key):
                     it[key] = rt[key]
             if it.get("early_start"):
-                it["_open_after"] = [d for d in it["after"] if d not in done]
+                it["_open_after"] = waits_on(it, done)
             adopt_local_prs(it, rt)
             if question_pending(n):
                 try:
@@ -8911,7 +9280,7 @@ def cmd_fresh_session(n, force):
 def cmd_rerender():
     """Rewrite active workers' briefs after a rule or config change. Tell them with `say workers`."""
     st, raw_items = load_all()
-    done = done_items(st)
+    done = deps_done(st)
     for raw in raw_items:
         rt = st["items"].get(str(raw["n"]), {})
         if rt.get("status") != "active":
@@ -8921,7 +9290,7 @@ def cmd_rerender():
             if rt.get(key):
                 it[key] = rt[key]
         if it.get("early_start"):
-            it["_open_after"] = [d for d in it["after"] if d not in done]
+            it["_open_after"] = waits_on(it, done)
         files_for(raw["n"])["prompt"].write_text(render_prompt(it))
         if events_on():
             files_for(raw["n"])["loop"].write_text(render_loop_prompt(it, rt))
@@ -9391,9 +9760,13 @@ def build_parser():
     ji.add_argument("pages", nargs="+", help="the search's page files, in order")
     ji.add_argument("--delta", action="store_true", help="merge a `jira-jql --delta` search into the last snapshot")
     ji.add_argument("--window-minutes", type=float, help="with --delta: the N of the search's `updated >= -Nm`")
+    ji.add_argument("--subtree", type=key_list, default=[],
+                    help="with --delta: the keys whose whole subtrees the search holds, comma-separated")
     jq = sub.add_parser("jira-jql", help="print the JQL of the full search, or with --delta of a delta search")
     jq.add_argument("--delta", action="store_true")
     jq.add_argument("--window-minutes", type=int)
+    jq.add_argument("--subtree", type=key_list, default=[],
+                    help="with --delta: also search each key's whole subtree, comma-separated")
     sub.add_parser("bb-smoke", help="read-only Bitbucket checks: account, open PRs, CI on main, merge queue")
     js = sub.add_parser("jira-synced", help="record the decisions and checklist items mirrored into jira.records_issue")
     js.add_argument("--decisions", help="the last decision mirrored, D-<n>")
@@ -9632,9 +10005,9 @@ def dispatch(args):
             sys.exit("verify-run isn't supported with `forge: bitbucket`: the merge queue's own build is CI")
         cmd_verify_run(args.pr, args.head, args.job)
     elif args.cmd == "jira-import":
-        cmd_jira_import(args.pages, args.delta, args.window_minutes)
+        cmd_jira_import(args.pages, args.delta, args.window_minutes, args.subtree)
     elif args.cmd == "jira-jql":
-        cmd_jira_jql(args.delta, args.window_minutes)
+        cmd_jira_jql(args.delta, args.window_minutes, args.subtree)
     elif args.cmd == "bb-smoke":
         cmd_bb_smoke()
     elif args.cmd == "jira-synced":

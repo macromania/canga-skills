@@ -39,7 +39,12 @@
       "Bug",
       "Task"
     ],
-    "stale_minutes": 30
+    "stale_minutes": 30,
+    "todo": {
+      "review_statuses": [],
+      "ready_statuses": [],
+      "follow_children": []
+    }
   },
   "bitbucket": {
     "workspace": "example-ws",

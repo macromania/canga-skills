@@ -154,7 +154,9 @@ Each `tick`:
      done. A ticket whose worker lists another PR in its status `prs` that is still
      open keeps its worker, reported once as `KEPT`, until that PR merges or closes:
      a review fix that missed its PR's merge goes out as a follow-up PR, and that
-     PR's review needs its author. If the
+     PR's review needs its author. With `tracker: jira`, the ticket's own open PR,
+     and an open PR the tick found on another of its branches, keep it too: any
+     session can move a Jira issue to Done. If the
      close fails and the workspace is still open, the worker stays active with
      its slot and worktree, the tick reports `ATTENTION`, and the next tick
      tries the close again. After a successful close, it removes the worker's
@@ -172,7 +174,9 @@ Each `tick`:
    - Event log silent longer than `stale_minutes` and not waiting for the user:
      types a check-in, up to four times, then reports `ATTENTION`.
    - Records every PR the worker lists in its status `prs`, beside its ticket's
-     PR, so each one reaches the Reviewers and the rebase check.
+     PR, so each one reaches the Reviewers and the rebase check. With
+     `tracker: jira`, the PRs the tick found on the ticket's branches stay there
+     whatever the status lists.
    - Takes one sample: is the worker working, or waiting, and on what. The
      minutes since the last tick count toward its phase only when the last
      sample was work, so a wait that ends just before a tick counts nothing.
@@ -226,9 +230,9 @@ Each `tick`:
 10. Prints `SUMMARY`, one line per active worker, the event lines, and `ALL_DONE`
    when nothing is left, or `ONLY_HELD` when only held items remain. With
    `ONLY_HELD`, no PR on its way through the merge queue, no review job running,
-   no Jira move owed, and no held item with an open PR, a third tick in a row
-   whose lines are the same (the `SUMMARY`, `MACHINE` and `BUDGET` lines, times
-   and minute counts aside) also prints `QUIET` once. With `events`, the loop
+   no Jira move or `JIRA_TODO` line owed, and no held item with an open PR, a
+   third tick in a row whose lines are the same (the `SUMMARY`, `MACHINE` and
+   `BUDGET` lines, times and minute counts aside) also prints `QUIET` once. With `events`, the loop
    then wakes nobody for `ONLY_HELD`; any other wake line ends the quiet.
 
 A tick that finds another orch.py command running prints `BUSY` and stops.
@@ -330,6 +334,7 @@ The keys:
 | `jira.followups_parent` | where workers and Reviewers file follow-ups |
 | `jira.records_issue` | the issue whose description you mirror the decision log and the human checklist into (`JIRA_SYNC`) |
 | `jira.stale_minutes` | how old the snapshot may be before `JIRA_STALE` stops new starts (30) |
+| `jira.todo` | `false` turns `JIRA_TODO` off; on by default. An object may name `review_statuses` (the status names that count as in review), `ready_statuses` (the names of a ready status, since Backlog and To Do share the `new` category), and `follow_children` (child issue types, such as a test Sub-task, that move to Done with their parent). Any other workflow name stays in `policy.md` |
 | `bitbucket.workspace`, `bitbucket.repo` | the repository; `repo` defaults to `<workspace>/<repo>` and must equal it |
 | `bitbucket.main_branch` | the branch PRs merge into (`main`) |
 | `bitbucket.required_status_keys` | required: the commit status keys CI must report `SUCCESSFUL` on a PR's head. Anyone with write access can post a status, so only these count. `bb-smoke` shows the keys on main's head, which carries the merge queue's own key |
@@ -353,7 +358,9 @@ variables it and `orch.py` tell sessions apart by. Every session runs as the sam
 user, so this stops a worker's direct commands, not a script it writes and runs. The run folder also holds:
 
 ```text
-jira/snapshot.json   # the last complete import: every issue's summary, status category, type, parent, blockers
+jira/snapshot.json   # the last complete import: every issue's summary, status and its category, type, parent,
+                     # blockers, and assignee's account id
+jira/pages/          # where you save a search's pages; jira-import deletes the ones it imported
 jira/pending.json    # items whose PR merged before Jira showed them Done
 jira/synced.json     # the last D-<n> and H-<n> you mirrored into jira.records_issue
 reviews/<pr>.json    # each review job's record: head, patch id, verdict, its comments
@@ -367,9 +374,9 @@ The commands:
 
 | Command | Does |
 |---|---|
-| `jira-jql [--delta [--window-minutes N]]` | prints the search: the epic's whole tree, or with `--delta` the tree, every snapshot key, and every blocker they name, updated in the last N minutes (by default since the snapshot was complete, plus a margin) |
-| `jira-import <page>...` | publishes every page of one full search as the snapshot, or nothing: it refuses a set whose last page names a next page, whose pages overlap, whose count differs, or with a malformed key or field, and an issue without its `parent` field unless it's the epic |
-| `jira-import --delta --window-minutes N <page>...` | merges one delta search into the snapshot by key, and takes the status of blockers outside the tree from it; refused without a complete snapshot, when the snapshot is older than N minutes less a minute, or when an issue other than a Sub-task, or a level-0 issue (a Story, Task or Bug) directly under a `jira.record_parents` key, enters the epic's tree, because a delta doesn't bring what lies under it: run a full import then |
+| `jira-jql [--delta [--window-minutes N] [--subtree <key>,...]]` | prints the search: the epic's whole tree, or with `--delta` the tree, every snapshot key, and every blocker they name, updated in the last N minutes (by default since the snapshot was complete, plus a margin). `--subtree` adds each key's whole subtree, whatever changed in it: `issue in portfolioChildIssuesOf("<key>") OR parent = <key> OR key = <key>`. It checks each key first, creates `jira/pages/`, and says to save the pages there |
+| `jira-import <page>...` | publishes every page of one full search as the snapshot, or nothing: it refuses a set whose last page names a next page, whose pages overlap, whose count differs, or with a malformed key or field, and an issue without its `parent` field unless it's the epic. When no issue has `parent`, or none has `issuelinks`, it says the search used the compact view. Once the snapshot is written, it deletes the page files that are regular files directly in `jira/pages/`, judged by their resolved paths; a page anywhere else stays |
+| `jira-import --delta --window-minutes N [--subtree <key>,...] <page>...` | merges one delta search into the snapshot by key, and takes the status of blockers outside the tree from it; refused without a complete snapshot, when the snapshot is older than N minutes less a minute, or when an issue enters the epic's tree that the search can't vouch for, because a delta doesn't bring what lies under it. A Sub-task may enter, and so may a level-0 issue (a Story, Task or Bug) directly under a `jira.record_parents` key. With `--subtree`, so may an issue in the pages that is a listed key, or whose parent chain reaches one; a listed key the snapshot knew as an outside blocker, and the issues under it, move into the tree first. Any other entering issue refuses the whole import, and the refusal names the `jira-jql --delta --subtree` search to run |
 | `jira-synced [--decisions D-<n>] [--human H-<n>]` | records the entries you mirrored into `jira.records_issue` |
 | `bb-smoke` | read-only: the account, the open PRs, the statuses on main's head, and the merge queue's state |
 | `bb-ci --pr <pr>` | CI on the PR's head; exits 0 passed, 1 failed, 2 waiting |
@@ -400,11 +407,38 @@ because the branch has a merge queue, the step keeps a `ui` record at the head
 the gates passed and prints `MERGE_UI` with the PR's link. A person presses "Add
 to merge queue", and the next tick follows the PR in the queue at that head. The
 step asks again each tick while the gates pass, and withdraws the request when
-one fails. A merged item counts as done for the
-queue before Jira shows it Done, once its worker has closed or reports `done`:
-a ticket split into several PRs is merged after its first one, and its
-dependents wait for the rest. The tick asks for its Jira move until Jira shows
-it Done.
+one fails.
+
+A ticket can have several PRs. Before it checks the workers, each tick lists the
+run's open and merged PRs from branches `<branch_prefix>/<KEY>/<slug>`, and adds
+one from a branch other than the ticket's own to the ticket's `prs`, saying
+`EXTRA_PR` once. The first list holds every such PR; later ones only those
+updated since the day before the last list, unless the run has new items. Two
+checks then use every PR the run knows of a ticket:
+
+- **Complete:** a PR merged, every other one merged or closed without merging,
+  and the worker closed, parked, or reporting `done`. Jira's status doesn't
+  count. Only a complete ticket is asked for its Jira move (`JIRA_TRANSITION`),
+  until Jira shows it Done; so a ticket split into several PRs waits for the
+  rest.
+- **Done for an `after` or an early start:** complete, skipped, or closed or Done
+  in Jira while none of its run PRs is open. Any session can move a Jira issue,
+  so a `Blocks` link whose issue Jira shows Done still holds its dependent while
+  that issue has an open run PR.
+
+With `jira.todo` on, each tick also lists the Jira upkeep the run owes, as
+`JIRA_TODO` lines, from the snapshot and the run's state; the next import clears
+a line once Jira shows the change. For each item the run works on, at most one
+status line, in this order: an open PR whose issue isn't in one of
+`review_statuses`, when they are set; a started worker whose issue is still in the
+`new` category; a queued item whose `new` issue isn't in one of `ready_statuses`,
+when they are set. Done is
+`JIRA_TRANSITION`'s. Then an assignee line when `jira.assignee` is set and the
+issue has another assignee or none. With a fresh snapshot only: a parent that
+isn't work, such as a Feature, whose children are all Done, or one still in
+`new` with a child in progress; and each child of a complete item whose type is in
+`follow_children`. At most 20 lines, then a count of the rest. The lines hold
+only keys and status names from Jira.
 
 While a PR is in the queue, Bitbucket freezes its head: a later push to its
 branch doesn't show on the PR, and the queue merges the frozen head without the
