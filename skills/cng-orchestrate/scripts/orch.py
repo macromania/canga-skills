@@ -1791,6 +1791,9 @@ def cmd_bb_ci(pr):
 REVIEW_MARKER_RE = re.compile(
     r"\[orch-review job=(review-\d{1,9}-[0-9a-f]{7}) head=([0-9a-f]{40}) verdict=(ready|blocking|not-ready)\]\s*\Z")
 VERDICTS = ("ready", "blocking", "not-ready")
+# The last line of every finding the run posts. A finding is exempt from holding the merge only when its own comment,
+# which no session can rewrite, says `blocking=false` for a review whose summary checks out.
+FINDING_MARKER_RE = re.compile(r"\[orch-finding job=(review-\d{1,9}-[0-9a-f]{7}) blocking=(true|false)\]\s*\Z")
 
 
 def reviews_file(p):
@@ -1885,6 +1888,25 @@ def verified_records(p, comments):
     return [r["record"] for r in bb_full_reviews(p, comments)]
 
 
+def finding_marker(job_id, blocking):
+    return f"[orch-finding job={job_id} blocking={'true' if blocking else 'false'}]"
+
+
+def authentic_findings(comments, verified):
+    """{comment id: blocking} for the findings of verified reviews, read from each finding's own comment: an inline
+    comment by the run account, written since its job began, whose marker names that job. A record's findings list
+    is never trusted for this: any session can edit it."""
+    jobs = {r.get("job"): r for r in verified}
+    me = bb_account()["uuid"]
+    found = {}
+    for c in comments:
+        m = FINDING_MARKER_RE.search((c.get("content") or {}).get("raw") or "")
+        r = jobs.get(m.group(1)) if m else None
+        if r and c.get("inline") and not c.get("parent") and bb_author(c) == me and written_after(c, r.get("job_started_at")):
+            found[c["id"]] = m.group(2) == "true"
+    return found
+
+
 def bb_open_blocking_threads(p, comments=None):
     """Unresolved top-level comments that hold PR `p`'s merge: any by the run account or a trusted account, except
     the run's review summaries and the non-blocking findings of its review records. A blocking finding stays until
@@ -1892,7 +1914,7 @@ def bb_open_blocking_threads(p, comments=None):
     comments = bb_comments(p) if comments is None else comments
     verified = verified_records(p, comments)
     summaries = {r.get("summary_id") for r in verified}
-    findings = recorded_findings(p, verified)
+    findings = authentic_findings(comments, verified)
     count = 0
     for c in comments:
         if c.get("parent") or c.get("resolution") or c["id"] in summaries or not bb_trusted(bb_author(c)):
@@ -1919,7 +1941,7 @@ def bb_pr_changes(p, pr, prev):
     comments, tasks = bb_comments(p), bb_tasks(p)
     verified = verified_records(p, comments)
     recs = {r.get("summary_id"): r for r in verified}
-    findings = recorded_findings(p, verified)
+    findings = authentic_findings(comments, verified)
     top = [c for c in comments if not c.get("parent")]
     trusted_top = [c for c in top if bb_trusted(bb_author(c))]
     trusted_tasks = [t for t in tasks if bb_trusted(bb_author(t))]
@@ -2055,7 +2077,7 @@ def cmd_bb_review(job_id, p, head, verdict, body_file, findings_file, dry):
     if why:
         sys.exit(f"bb-review: {why}; nothing posted")
     summary_text = comment_body(f"{body.strip()}\n\n[orch-review job={job_id} head={head} verdict={verdict}]")
-    inline = [({"raw": comment_body(f["body"])},
+    inline = [({"raw": comment_body(f"{f['body'].strip()}\n\n{finding_marker(job_id, f['blocking'])}")},
                {"path": f["path"], ("from" if f.get("side") == "old" else "to"): f["line"]}, f) for f in findings]
     if dry:
         print(f"BB_REVIEW (dry run) PR #{p} at {head[:9]}: {verdict}, {len(findings)} finding(s), {blocking} blocking")
@@ -2077,6 +2099,33 @@ def cmd_bb_review(job_id, p, head, verdict, body_file, findings_file, dry):
     pathlib.Path(job["result"]).write_text(json.dumps(result) + "\n")
     print(f"REVIEW_POSTED PR #{p} at {head[:9]}: {verdict}, comment {rec['summary_id']}, {len(rec['findings'])} "
           f"finding(s), {blocking} blocking; recorded in {reviews_file(p)}")
+
+
+def earliest(*stamps):
+    """The earliest of the time stamps that parse, or None."""
+    good = []
+    for t in stamps:
+        with contextlib.suppress(ValueError, TypeError, AttributeError):
+            good.append((parse_ts(t), t))
+    return min(good)[1] if good else None
+
+
+def first_job_start(p, job_id, now):
+    """When job `job_id` first started, kept in `reviews/jobs.json` across replacement sessions; an earlier record of
+    the job counts too."""
+    path = reviews_file(p).parent / "jobs.json"
+    with FileLock(DIR / ".reviews.lock"):
+        try:
+            known = json.loads(path.read_text())
+        except (OSError, ValueError):
+            known = {}
+        known = known if isinstance(known, dict) else {}
+        rec = next((r for r in review_records(p) if r.get("job") == job_id), None)
+        first = earliest(known.get(job_id), (rec or {}).get("job_started_at"), now)
+        if known.get(job_id) != first:
+            known[job_id] = first
+            write_private_json(path, known)
+    return first
 
 
 def save_review_record(p, rec):
@@ -2102,16 +2151,20 @@ def post_review(p, job_id, slot, job, head, verdict, blocking, summary_text, inl
         if old.get("body_sha256") != text_sha(summary_text) or len(old.get("findings") or []) != len(inline):
             sys.exit(f"bb-review: job {job_id} already posted its review (comment {old.get('summary_id')}); nothing posted")
         return old, None
+    # A replacement session for the same job keeps the first attempt's time, so what that attempt posted still counts.
+    started = earliest(job.get("first_started_at"), job.get("started_at"), (old or {}).get("job_started_at"))
     rec = {"pr": p, "head": head, "verdict": verdict, "blocking": blocking, "job": job_id, "slot": slot,
-           "job_started_at": job.get("started_at"), "at": stamp(), "patch_id": None, "findings": [],
+           "job_started_at": started, "at": stamp(), "patch_id": None, "findings": [],
            "body_sha256": text_sha(summary_text), "incomplete": True, "summary_id": None}
     failed = None
     try:
         others = {i for r in review_records(p) if r.get("job") != job_id
                   for i in [r.get("summary_id"), *(f.get("id") for f in r.get("findings") or [])]}
-        started = job.get("started_at") or ""
-        posted = [c for c in bb_comments(p) if bb_author(c) == mine and c["id"] not in others
-                  and written_after(c, started) and not c.get("parent")]
+        # The comments the earlier attempt saved come first, whatever the time; then any others since the job began.
+        saved = {(old or {}).get("summary_id"), *(f.get("id") for f in (old or {}).get("findings") or [])} - {None}
+        posted = [c for c in bb_comments(p) if bb_author(c) == mine and c["id"] not in others and not c.get("parent")
+                  and (c["id"] in saved or written_after(c, started))]
+        posted.sort(key=lambda c: c["id"] not in saved)
         used = set()
 
         def find(raw, where=None):
@@ -2509,10 +2562,17 @@ def bb_merge_step(st, items, out, attention):
     for key, rec in sorted(records.items()):
         if rec.get("state") not in ("posting", "pending", "queued"):
             continue
-        p, n = int(key), prs.get(int(key)) or rec.get("item")
+        p = int(key)
         try:
             forget_pr(p)
             pr = pr_view(p)
+            # The record is a file any session can write: a PR that isn't the run's is never dequeued or counted.
+            if not bb_run_owns(pr):
+                rec.update(state="held", held_why="not one of the run's PRs", held_at=stamp())
+                attention.append(f"ATTENTION merge: merge-queue.json names #{p}, which isn't one of the run's PRs; "
+                                 "held, and nothing was written to Bitbucket")
+                continue
+            n = prs.get(p) or key_from_branch(pr.get("headRefName"))
             if pr["state"] == "MERGED":
                 rec.update(state="merged", merged_at=stamp(), merged_head=pr["headSha"])
                 out.append(f"MERGED #{p}: the merge queue merged it at {pr['headSha'][:9]}")
@@ -4995,6 +5055,8 @@ def start_review_job(st, slot, p, head, rec):
     sid = str(uuid.uuid4())
     rec["job"] = {"pr": p, "head": head, "item": n, "session": sid, "brief": str(brief), "result": str(result),
                   "started_at": stamp()}
+    if bitbucket_on():
+        rec["job"]["first_started_at"] = first_job_start(p, job_id, rec["job"]["started_at"])
     rec["last_session"] = sid
     rec["sessions"] = [*rec.get("sessions", []), sid]
     save_json(role_file(slot), rec)

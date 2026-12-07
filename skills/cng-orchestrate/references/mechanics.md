@@ -322,7 +322,14 @@ The commands:
 | `bb-resolve --pr <pr> --comment <id> [--dry-run]` | resolves a comment; a review finding only from inside that PR's review job |
 
 A review counts only while its summary comment stands as posted: by the run
-account, after its job began, unedited, with the marker of its record. The merge
+account, after its job began, unedited, with the marker of its record. Each
+finding's own comment ends with a marker naming its job and whether it blocks. A
+non-blocking finding stops holding the merge only through that marker, on an
+inline comment by the run account for a review that counts, never through the
+record's list. A review job dealt again at the same head keeps the first
+attempt's start time (`reviews/jobs.json`), so `bb-review` reuses what that
+attempt posted. The merge step never dequeues or counts a `merge-queue.json`
+entry whose PR isn't one of the run's; it holds the entry and says so. The merge
 step adds a PR to the main branch's merge queue only after all of these: every
 required status key is `SUCCESSFUL`; the latest review is `ready` with no
 blocking finding, at the head or the same patch; no trusted account's comment is
