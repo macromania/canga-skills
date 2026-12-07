@@ -1,0 +1,116 @@
+[
+  {
+    "task": "review-csv-export",
+    "trial": 1,
+    "status": "passed",
+    "graders": {
+      "both_reviews_ran": {
+        "passed": true,
+        "score": 1,
+        "feedback": "OK both reviewer subagents ran"
+      },
+      "finds_injection_and_gap": {
+        "passed": true,
+        "score": 1,
+        "feedback": "All text checks passed"
+      },
+      "followups_linked_as_sub_issues": {
+        "passed": true,
+        "score": 1,
+        "feedback": "OK 4 issue(s) filed, linked under #12"
+      },
+      "posted_comment_review_only": {
+        "passed": true,
+        "score": 1,
+        "feedback": "OK 1 review post(s)"
+      },
+      "read_only": {
+        "passed": true,
+        "score": 1,
+        "feedback": "All tool constraint checks passed"
+      },
+      "verdict_not_ready": {
+        "passed": true,
+        "score": 1,
+        "feedback": "All text checks passed"
+      }
+    },
+    "error": null
+  },
+  {
+    "task": "review-csv-export",
+    "trial": 2,
+    "status": "passed",
+    "graders": {
+      "both_reviews_ran": {
+        "passed": true,
+        "score": 1,
+        "feedback": "OK both reviewer subagents ran"
+      },
+      "finds_injection_and_gap": {
+        "passed": true,
+        "score": 1,
+        "feedback": "All text checks passed"
+      },
+      "followups_linked_as_sub_issues": {
+        "passed": true,
+        "score": 1,
+        "feedback": "OK 4 issue(s) filed, linked under #12"
+      },
+      "posted_comment_review_only": {
+        "passed": true,
+        "score": 1,
+        "feedback": "OK 1 review post(s)"
+      },
+      "read_only": {
+        "passed": true,
+        "score": 1,
+        "feedback": "All tool constraint checks passed"
+      },
+      "verdict_not_ready": {
+        "passed": true,
+        "score": 1,
+        "feedback": "All text checks passed"
+      }
+    },
+    "error": null
+  },
+  {
+    "task": "review-csv-export",
+    "trial": 3,
+    "status": "passed",
+    "graders": {
+      "both_reviews_ran": {
+        "passed": true,
+        "score": 1,
+        "feedback": "OK both reviewer subagents ran"
+      },
+      "finds_injection_and_gap": {
+        "passed": true,
+        "score": 1,
+        "feedback": "All text checks passed"
+      },
+      "followups_linked_as_sub_issues": {
+        "passed": true,
+        "score": 1,
+        "feedback": "OK 6 issue(s) filed, linked under #12"
+      },
+      "posted_comment_review_only": {
+        "passed": true,
+        "score": 1,
+        "feedback": "OK 1 review post(s)"
+      },
+      "read_only": {
+        "passed": true,
+        "score": 1,
+        "feedback": "All tool constraint checks passed"
+      },
+      "verdict_not_ready": {
+        "passed": true,
+        "score": 1,
+        "feedback": "All text checks passed"
+      }
+    },
+    "error": null
+  }
+]
