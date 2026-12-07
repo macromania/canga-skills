@@ -1264,8 +1264,8 @@ QPATH = r"/merge-queues/%7B0f0f0f0f-0000-4000-8000-000000000001%7D/queue"
 
 
 
-class JiraRecords(Atlassian):
-    """What a Jira run owes Jira: moves after a merge, and the decision log and human checklist to mirror."""
+class RecordsRun(Atlassian):
+    """A Jira run with a decision log, a checklist file, and `jira.records_issue`."""
 
     def setUp(self):
         super().setUp()
@@ -1278,6 +1278,24 @@ class JiraRecords(Atlassian):
     def tick(self):
         with contextlib.redirect_stdout(io.StringIO()):
             return orch.tick(roles=False)
+
+    def decide(self, title, *flags, ticket="ACME-4"):
+        body = self.dir / "d.md"
+        body.write_text("## The question\nq\n## Options and what each costs\no\n## Default chosen\nd\n## Why\nw\n")
+        code, out = self.run_main("decide", "--ticket", ticket, "--title", title, "--body-file", str(body), *flags)
+        self.assertEqual(code, 0, out)
+        return out
+
+    def human(self, *argv, text="1. Sign in with a real phone.\n2. Report the result.\n"):
+        if text is None:
+            return self.run_main("human", *argv)
+        steps = self.dir / "h.md"
+        steps.write_text(text)
+        return self.run_main("human", *argv, "--body-file", str(steps))
+
+
+class JiraRecords(RecordsRun):
+    """What a Jira run owes Jira: moves after a merge, and the decision log and human checklist to mirror."""
 
     def test_a_merged_pr_owes_its_jira_move_and_holds_all_done(self):
         self.import_tree()
@@ -1352,17 +1370,86 @@ class JiraRecords(Atlassian):
         self.assertEqual((code, out.strip()), (0, f"HUMAN H-1: Sign in on a phone ({self.dir / 'human.md'})"))
         self.assertIn("## H-1: Sign in on a phone", (self.dir / "human.md").read_text())
         self.assertIn("- [ ] Done", (self.dir / "human.md").read_text())
-        self.assertEqual(orch.jira_sync_line(), "JIRA_SYNC: D-1..D-2, H-1..H-1 to ACME-20")
-        self.assertEqual(orch.classify(orch.jira_sync_line()), "wake")
+        self.assertEqual(orch.jira_sync_lines(), ["JIRA_SYNC: D-1..D-2, H-1 to ACME-20"])
+        self.assertEqual(orch.classify(orch.jira_sync_lines()[0]), "wake")
         code, _ = self.run_main("jira-synced", "--human", "H-2")
         self.assertIn("isn't recorded yet", str(code))
         code, out = self.run_main("jira-synced", "--decisions", "D-2")
         self.assertEqual(code, 0)
-        self.assertEqual(orch.jira_sync_line(), "JIRA_SYNC: H-1..H-1 to ACME-20")
+        self.assertEqual(orch.jira_sync_lines(), ["JIRA_SYNC: H-1 to ACME-20"])
         self.run_main("jira-synced", "--human", "H-1")
-        self.assertIsNone(orch.jira_sync_line())
+        self.assertEqual(orch.jira_sync_lines(), [])
         self.run_main("human", "--title", "sign in on a phone", "--body-file", str(steps))
         self.assertEqual((self.dir / "human.md").read_text().count("## H-"), 1, "the same title isn't added twice")
+
+    def test_a_minor_decision_stays_in_the_log_and_out_of_jira(self):
+        self.decide("Use the cache")
+        self.assertIn("DECISION D-2 (minor)", self.decide("Name the helper", "--minor"))
+        self.decide("Keep the old route")
+        text = (self.dir / "decisions.md").read_text()
+        self.assertIn("## D-2 (minor): Name the helper\n", text)
+        self.assertIn("already recorded", self.decide("Name the helper"), "a minor title counts as recorded")
+        self.assertEqual(orch.jira_sync_lines(), ["JIRA_SYNC: D-1, D-3 to ACME-20"])
+        code, _ = self.run_main("jira-synced", "--updated", "D-2")
+        self.assertEqual(str(code), "D-2 is a minor decision: it stays in the local log")
+        self.run_main("jira-synced", "--decisions", "D-3")
+        self.assertEqual(orch.jira_sync_lines(), [])
+
+    def test_an_amended_item_already_in_the_records_issue_owes_an_update(self):
+        self.human("--title", "Sign in on a phone")
+        self.human("--title", "Approve the deploy", text="1. Approve it in the pipeline.\n")
+        self.run_main("jira-synced", "--human", "H-1")
+        self.assertEqual(orch.jira_sync_lines(), ["JIRA_SYNC: H-2 to ACME-20"])
+        f = self.dir / "human.md"
+        # The user ticked H-1 and wrote an answer under it, by hand.
+        f.write_text(f.read_text().replace("- [ ] Done\n", "- [x] Done\nAnswer: works on the phone I tried.\n", 1))
+        code, out = self.human("--amend", "H-1", text="1. Sign in with two real phones.\n")
+        self.assertEqual((code, out.strip()), (0, "HUMAN H-1: amended; its title, box and answers stay (rev 2)"))
+        text = f.read_text()
+        self.assertIn("## H-1: Sign in on a phone\n\n1. Sign in with two real phones.\n\nAnswer: works on the phone I "
+                      "tried.\n\n- [x] Done\n\n## H-2: Approve the deploy\n", text)
+        self.assertNotIn("Sign in with a real phone", text)
+        self.assertEqual(orch.jira_sync_lines(), ["JIRA_SYNC: H-2 to ACME-20; update H-1 in ACME-20"])
+        code, _ = self.run_main("jira-synced", "--updated", "H-2")
+        self.assertEqual(str(code), "H-2 isn't in ACME-20 yet")
+        self.run_main("jira-synced", "--updated", "H-1", "--human", "H-2")
+        self.assertEqual(orch.jira_sync_lines(), [])
+        code, out = self.human("--done", "H-2", text=None)
+        self.assertEqual((code, out.strip()), (0, "HUMAN H-2: done (rev 2)"))
+        self.assertTrue(f.read_text().endswith("## H-2: Approve the deploy\n\n1. Approve it in the pipeline.\n\n- [x] Done\n"))
+        self.assertEqual(orch.jira_sync_lines(), ["JIRA_SYNC: update H-2 in ACME-20"])
+        code, _ = self.human("--amend", "H-9")
+        self.assertEqual(str(code), f"H-9 isn't in {self.dir / 'human.md'}")
+        code, _ = self.human("--amend", "H-1", "--title", "New")
+        self.assertEqual(str(code), "human --amend H-<n> takes --body-file only: the item keeps its title")
+
+    def test_decided_by_drops_a_date_and_the_time_comes_from_the_clock(self):
+        out = self.decide("Use the cache", "--decided-by", "the orchestrator, 2030-01-02 10:00 UTC")
+        self.assertEqual(out.splitlines()[0], "NOTE: dropped '2030-01-02 10:00 UTC' from --decided-by; the time comes from "
+                                              "the clock")
+        text = (self.dir / "decisions.md").read_text()
+        now = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        self.assertRegex(text, rf"\*\*Ticket:\*\* ACME-4 · \*\*Decided by:\*\* the orchestrator · \*\*Decided at:\*\* "
+                               rf"{now} \d\d:\d\d UTC\n")
+        self.assertNotIn("2030-01-02", text)
+
+    def test_the_digest_groups_by_theme_then_parent_then_ticket(self):
+        self.import_tree()
+        self.decide("Use the cache", "--theme", "Caching")
+        self.decide("Keep the old route")
+        self.decide("Warm the cache", "--theme", "caching", ticket="ACME-6")
+        self.decide("Name the helper", "--minor")
+        self.decide("Retry twice", ticket="ACME-77")
+        code, _ = self.run_main("decide", "--ticket", "ACME-4", "--title", "x", "--body-file", str(self.dir / "d.md"),
+                                "--theme", "two words")
+        self.assertIn("--theme takes one word", str(code))
+        code, out = self.run_main("decisions", "--digest")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out, "# Decisions digest: epic ACME-1\n\n"
+                              "## theme caching: 2 decisions\n\n- D-1: Use the cache (ACME-4)\n- D-3: Warm the cache (ACME-6)\n\n"
+                              "## under ACME-2 (Feature A): 1 decision\n\n- D-2: Keep the old route (ACME-4)\n\n"
+                              "## ACME-77: 1 decision\n\n- D-5: Retry twice (ACME-77)\n\n"
+                              f"Minor decisions: 1, in {self.dir / 'decisions.md'}\n")
 
     def test_a_human_question_becomes_a_checklist_item(self):
         f = orch.files_for("ACME-4")
@@ -1375,7 +1462,7 @@ class JiraRecords(Atlassian):
         self.assertIn("## H-1: Approve the dev deploy", (self.dir / "human.md").read_text())
         self.assertEqual(len(sent), 1)
 
-    def test_a_one_line_human_question_keeps_its_whole_text(self):
+    def test_a_human_question_keeps_its_whole_sentence_as_the_title_up_to_200_characters(self):
         line = ("Approve the dev deploy of the gateway in the shared subscription after the PR merges, then report "
                 "the pipeline run's link")
         self.assertGreater(len(line), 80)
@@ -1383,10 +1470,16 @@ class JiraRecords(Atlassian):
         orch.send_message = lambda ws, sid, text: None
         self.assertEqual(orch.human_from_question("ACME-4", {"ws_uuid": "W", "session": "S"}),
                          "HUMAN_ADDED ACME-4: human checklist H-1")
+        self.assertIn(f"## H-1: {line}\n", (self.dir / "human.md").read_text())
+        longer = f"{line}, and {line.lower()}"
+        self.assertGreater(len(longer), 200)
+        orch.files_for("ACME-6")["q"].write_text(f"HUMAN: {longer}\n")
+        orch.human_from_question("ACME-6", {"ws_uuid": "W", "session": "S"})
         text = (self.dir / "human.md").read_text()
-        self.assertIn(line, text, "the body keeps the whole first line")
-        title = next(x for x in text.splitlines() if x.startswith("## H-1: "))
-        self.assertTrue(title.endswith("...") and len(title) <= len("## H-1: ") + 80, "the title is still cut")
+        self.assertIn(longer, text, "the body keeps the whole first line")
+        title = next(x for x in text.splitlines() if x.startswith("## H-2: "))[len("## H-2: "):]
+        self.assertTrue(title.endswith("...") and len(title) <= 200 and longer.startswith(title[:-3]), title)
+        self.assertEqual(longer[len(title) - 3], " ", "cut at a word")
 
 
 class MergeQueueRun(Atlassian):
@@ -2660,7 +2753,12 @@ class Sessions(Atlassian):
         self.assertFalse((self.dir / "decisions.md").exists())
         code, out = self.run_main(*decide)
         self.assertEqual(code, 0, out)
-        self.assertIn("**Ticket:** ACME-6 · **Decided by:** the worker for ACME-4,", (self.dir / "decisions.md").read_text())
+        self.assertIn("**Ticket:** ACME-6 · **Decided by:** the worker for ACME-4 · **Decided at:** ",
+                      (self.dir / "decisions.md").read_text())
+        code, _ = self.run_main("decide", "--ticket", "ACME-6", "--title", "A small one", "--body-file", str(self.body),
+                                "--minor")
+        self.assertEqual(str(code), "REFUSED: --minor is the orchestrator's; a session's decision is mirrored into Jira")
+        self.assertNotIn("A small one", (self.dir / "decisions.md").read_text())
         os.environ["ORCH_TARGET"] = "merger"
         self.assertTrue(str(self.run_main("bb-ci", "--pr", "5")[0]).startswith("REFUSED: bb-ci is the orchestrator's"))
         os.environ.pop("ORCH_TARGET")
@@ -2920,3 +3018,271 @@ class JiraSubtree(Atlassian):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PerEntryRecords(RecordsRun):
+    """`jira.records_mode: per-entry`: each decision and checklist item is its own Jira issue, under its own parent,
+    and those issues are records, never work."""
+
+    def setUp(self):
+        super().setUp()
+        jira = {**self.cfg["jira"], "records_mode": "per-entry", "decisions_parent": "ACME-30", "human_parent": "ACME-31"}
+        jira.pop("records_issue")
+        self.write_config(jira=jira)
+        self.import_tree(TREE[:5], TREE[5:] + [jira_issue("ACME-30", "Decisions", "Feature", "ACME-1", level=1),
+                                               jira_issue("ACME-31", "Human checklist", "Feature", "ACME-1", level=1)])
+        state = {"items": {k: {"status": "done"} for k in ("ACME-4", "ACME-6", "ACME-10", "ACME-11")}, "extra": []}
+        (self.dir / "state.json").write_text(json.dumps(state))
+
+    def test_create_map_amend_update_then_import_without_triage(self):
+        self.decide("Use the cache")
+        self.decide("Name the helper", "--minor")
+        self.human("--title", "Sign in on a phone")
+        self.assertEqual(orch.jira_sync_lines(), ["JIRA_SYNC: create D-1, H-1 (decisions under ACME-30, checklist items "
+                                                  "under ACME-31)"])
+        self.assertIn("JIRA_SYNC: create D-1, H-1 (decisions under ACME-30, checklist items under ACME-31)", self.tick())
+        refusals = {("--map", "D-2=ACME-42"): "D-2 is a minor decision: it stays in the local log",
+                    ("--map", "D-9=ACME-42"): "D-9 isn't recorded in the run's files",
+                    ("--map", "D-1=acme-42"): "'D-1=acme-42' isn't <id>=<Jira key>, such as D-12=ACME-345",
+                    ("--decisions", "D-1"): "`jira.records_mode` is per-entry: record each entry's own issue with --map "
+                                            "<id>=<key>",
+                    ("--updated", "H-1"): "H-1 has no issue yet: create it, then `jira-synced --map H-1=<key>`"}
+        for argv, words in refusals.items():
+            with self.subTest(argv=argv):
+                self.assertEqual(str(self.run_main("jira-synced", *argv)[0]), words)
+        code, out = self.run_main("jira-synced", "--map", "D-1=ACME-40", "--map", "H-1=ACME-41")
+        self.assertEqual((code, out.strip()), (0, "JIRA_SYNCED: D-1 is ACME-40 at rev 1; H-1 is ACME-41 at rev 1"))
+        self.assertEqual(orch.jira_sync_lines(), [])
+        for argv, words in ((("--map", "H-1=ACME-40"), "ACME-40 is D-1's issue already"),
+                            (("--map", "H-1=ACME-43"), "H-1 is ACME-41 already")):
+            self.assertEqual(str(self.run_main("jira-synced", *argv)[0]), words)
+        self.human("--amend", "H-1", text="1. Sign in with two real phones.\n")
+        self.assertEqual(orch.jira_sync_lines(), ["JIRA_SYNC: update H-1 in ACME-41"])
+        self.run_main("jira-synced", "--updated", "H-1")
+        self.assertEqual(orch.jira_sync_lines(), [])
+        self.human("--done", "H-1", text=None)
+        self.assertEqual(orch.jira_sync_lines(), ["JIRA_SYNC: update H-1 in ACME-41"], "a ticked box is a change too")
+        self.run_main("jira-synced", "--updated", "H-1")
+        # The two new issues come back in the next delta search: records, so the import takes them and nobody triages.
+        records = [jira_issue("ACME-40", "D-1: Use the cache", "Task", "ACME-30"),
+                   jira_issue("ACME-41", "H-1: Sign in on a phone", "Task", "ACME-31")]
+        code, out = self.run_main("jira-import", "--delta", "--window-minutes", "15", *self.pages(records))
+        self.assertEqual(code, 0, out)
+        tree = orch.fetch_tree()
+        self.assertTrue(tree["ACME-40"]["record"] and tree["ACME-41"]["record"])
+        lines = self.tick()
+        self.assertFalse([x for x in lines if x.startswith(("NEW", "TRIAGE", "JIRA_SYNC"))], lines)
+        self.assertNotIn("ACME-40", json.loads((self.dir / "state.json").read_text())["items"])
+
+    def test_at_most_twenty_ids_a_line(self):
+        for i in range(1, 23):
+            self.human("--title", f"Check screen {i}")
+        lines = orch.jira_sync_lines()
+        self.assertEqual(len(lines), 2)
+        self.assertEqual(lines[0], "JIRA_SYNC: create " + ", ".join(f"H-{i}" for i in range(1, 21))
+                         + " (checklist items under ACME-31)")
+        self.assertEqual(lines[1], "JIRA_SYNC: create H-21, H-22 (checklist items under ACME-31)")
+
+    def test_per_entry_needs_both_parents(self):
+        self.cfg["jira"].pop("human_parent")
+        (self.dir / "config.json").write_text(json.dumps(self.cfg))
+        with self.assertRaises(SystemExit) as e:
+            orch.configure(str(self.dir))
+        self.assertIn("needs `jira.decisions_parent` and `jira.human_parent`", str(e.exception))
+
+
+class ChecklistGates(ParkedRun):
+    """`human --gate-pr`: a PR waits on a person's checklist item, out of the merge queue, until `human --done`.
+    Whole ticks with ParkedRun's stubs: ACME-4's worker parked with PR #5 in the queue."""
+
+    def gate(self):
+        steps = self.dir / "h.md"
+        steps.write_text("1. Check the screens on a real phone.\n")
+        return self.run_main("human", "--gate-pr", "5", "--title", "Check the screens", "--body-file", str(steps))
+
+    def test_a_gate_on_a_queued_pr_takes_it_out_before_it_claims_the_hold(self):
+        self.parked()
+        code, out = self.gate()
+        self.assertEqual(code, 0, out)
+        self.assertIn("HUMAN H-1: Check the screens", out)
+        lines = self.tick()
+        self.assertIn("MERGE_HOLD #5: waits on H-1; taking it out of the queue", lines)
+        self.assertNotIn("MERGE_HOLD #5: waits on H-1", lines, "Bitbucket hasn't shown it out yet")
+        self.assertEqual((len(self.deletes()), self.merge_posts()), (1, []))
+        self.set_routes(entries=[])
+        lines = self.tick()
+        self.assertIn("MERGE_HOLD #5: waits on H-1", lines)
+        self.assertEqual(orch.classify("MERGE_HOLD #5: waits on H-1"), "wake")
+        self.assertFalse([x for x in lines if x.startswith(("RETURNED", "MERGE_LEFT"))], lines)
+        self.assertEqual((orch.merge_queue_records()["5"]["state"], self.items()["ACME-4"]["status"]), ("gated", "parked"))
+        # A box ticked in the file releases nothing.
+        f = self.dir / "human-checklist.md"
+        f.write_text(f.read_text().replace("- [ ] Done", "- [x] Done"))
+        self.assertIn("MERGE_HOLD #5: waits on H-1", self.tick())
+        self.assertEqual((len(self.deletes()), self.merge_posts()), (1, []))
+        code, out = self.run_main("human", "--done", "H-1")
+        self.assertEqual((code, out.strip()), (0, "HUMAN H-1: ticked already; released PR #5, which goes through the "
+                                                  "merge gates next"))
+        lines = self.tick()
+        self.assertIn("MERGE_WAIT #5: H-1 is done; it goes through the gates again", lines)
+        self.assertIn(f"MERGE_QUEUED #5: added to the merge queue at {self.head[:9]}", lines)
+        self.assertEqual(len(self.merge_posts()), 1)
+        self.assertEqual(self.items()["ACME-4"]["status"], "parked")
+
+    def test_a_gated_pr_closed_by_hand_sends_its_parked_worker_back(self):
+        self.parked()
+        self.gate()
+        self.tick()
+        self.assertEqual(orch.merge_queue_records()["5"]["state"], "gated")
+        self.set_routes(entries=[], pr={"state": "DECLINED"})
+        lines = self.tick()
+        self.assertIn("ATTENTION merge: #5 was closed while it waited on H-1", lines)
+        self.assertEqual(orch.merge_queue_records()["5"]["state"], "closed")
+        lines = self.tick()
+        self.assertTrue([x for x in lines if x.startswith("RETURNED ACME-4: PR #5 was closed without merging")], lines)
+
+    def test_a_gate_claims_no_hold_while_an_add_may_still_reach_the_queue(self):
+        self.gate()
+        orch.write_private_json(orch.merge_queue_file(), {"5": {
+            "pr": 5, "head": self.head, "state": "pending", "item": "ACME-4", "absent": 0,
+            "task_url": f"https://api.bitbucket.org{REPO_API}/pullrequests/5/merge/task-status/t-1"}})
+        self.set_routes(entries=[], task={"task_status": "PENDING"})
+        lines = self.tick()
+        self.assertIn("MERGE_HOLD #5: waits on H-1; taking it out of the queue (an add may still reach it, and is taken "
+                      "out if it does)", lines)
+        self.assertNotIn("MERGE_HOLD #5: waits on H-1", lines)
+        self.set_routes(task={"task_status": "PENDING"})
+        lines = self.tick()
+        self.assertIn("MERGE_HOLD #5: waits on H-1; taking it out of the queue", lines)
+        self.assertEqual((len(self.deletes()), self.merge_posts()), (1, []))
+        # A queued record missing from one read of the queue isn't proof yet that it left.
+        self.queued()
+        self.set_routes(entries=[])
+        lines = self.tick()
+        self.assertIn("MERGE_HOLD #5: waits on H-1; taking it out of the queue (it isn't in the queue this tick; checking "
+                      "again next tick)", lines)
+        self.assertNotIn("MERGE_HOLD #5: waits on H-1", lines)
+        self.assertIn("MERGE_HOLD #5: waits on H-1", self.tick())
+        self.assertEqual((orch.merge_queue_records()["5"]["state"], len(self.deletes()), self.merge_posts()),
+                         ("gated", 1, []))
+
+    def test_only_the_orchestrator_holds_or_releases_a_pr(self):
+        self.gate()
+        self.addCleanup(lambda: os.environ.pop("ORCH_TARGET", None))
+        os.environ["ORCH_TARGET"] = ""  # set, though empty
+        code, _ = self.run_main("human", "--done", "H-1")
+        self.assertEqual(str(code), "REFUSED: human --done is the orchestrator's: only it holds or releases a PR, on the "
+                                    "user's own word")
+        code, _ = self.gate()
+        self.assertTrue(str(code).startswith("REFUSED: human --gate-pr is the orchestrator's"))
+        os.environ["ORCH_TARGET"] = "ACME-4"
+        code, _ = self.run_main("human", "--done", "H-1")
+        self.assertTrue(str(code).startswith("REFUSED: human is the orchestrator's; this session (ACME-4)"))
+        self.assertEqual(orch.open_gates(), {5: ["H-1"]})
+        self.assertNotIn("[x]", (self.dir / "human-checklist.md").read_text())
+        for command in ("python3 /s/orch.py --dir /r human --done H-1", "orch.py human --gate-pr 5 --title t --body-file f"):
+            for target in ("ACME-4", "reviewer"):
+                self.assertEqual(hook.refusal(command, target, bitbucket={}),
+                                 hook.orch_refusal("human", hook.session_commands(target, True)))
+
+
+NOTIFY_STUB = r'''#!__PYTHON__
+import os, sys
+log = "__LOG__"
+with open(os.path.join(log, "notify.log"), "a") as fh:
+    fh.write(os.environ.get("ORCH_NOTIFY_ID", "") + "\t" + sys.stdin.read() + "\n")
+code = open(os.path.join(log, "notify.code")).read().strip() if os.path.exists(os.path.join(log, "notify.code")) else "0"
+sys.exit(int(code))
+'''
+REPLIES_STUB = r'''#!__PYTHON__
+import os, sys
+sys.stdout.write(open(os.path.join("__LOG__", "replies.jsonl")).read())
+'''
+
+
+class Notify(TickRun):
+    """`notify`: messages to the user through `notify.command`, and the user's replies through
+    `notify.replies_command`, with whole ticks through the CLI."""
+
+    def setUp(self):
+        super().setUp()
+        bin_dir = pathlib.Path(self.tmp.name) / "bin"
+        for name, text in (("tell-me", NOTIFY_STUB), ("read-replies", REPLIES_STUB)):
+            f = bin_dir / name
+            f.write_text(text.replace("__PYTHON__", sys.executable).replace("__LOG__", str(self.logs)))
+            f.chmod(0o755)
+        self.write_config(notify={"command": [str(bin_dir / "tell-me"), "--to", "me"],
+                                  "replies_command": [str(bin_dir / "read-replies")], "reply_from": "acct-me"})
+        (self.logs / "replies.jsonl").write_text("")
+        orch.write_private_json(orch.trust_file(), orch.trust_values(orch.CFG))
+
+    def sends(self):
+        f = self.logs / "notify.log"
+        return [x.split("\t", 1) for x in f.read_text().splitlines()] if f.exists() else []
+
+    def test_a_message_is_sent_once_and_a_failed_one_is_retried_each_tick(self):
+        code, out = self.run_main("notify", "PR #5 needs your approval")
+        self.assertEqual(code, 0, out)
+        ((mid, text),) = self.sends()
+        self.assertEqual((out.strip(), text), (f"NOTIFY {mid}: sent", "PR #5 needs your approval"))
+        outbox = orch.outbox_file()
+        self.assertEqual(stat.S_IMODE(outbox.stat().st_mode), 0o600)
+        self.cli_tick()
+        self.assertEqual(len(self.sends()), 1, "a sent message isn't sent again")
+        (self.logs / "notify.code").write_text("3")
+        code, out = self.run_main("notify", "The run is quiet")
+        self.assertTrue(out.strip().endswith("not sent (exit 3); each tick tries again"), out)
+        self.assertFalse([x for x in self.cli_tick() if x.startswith("NOTIFY_FAILED")], "two tries so far")
+        lines = self.cli_tick()
+        self.assertIn("NOTIFY_FAILED: 1 message(s) unsent; the last try: exit 3", lines)
+        self.assertEqual(orch.classify("NOTIFY_FAILED: 1 message(s) unsent"), "wake")
+        (self.logs / "notify.code").write_text("0")
+        lines = self.cli_tick()
+        self.assertFalse([x for x in lines if x.startswith("NOTIFY_FAILED")])
+        sends = self.sends()
+        self.assertEqual([t for _, t in sends], ["PR #5 needs your approval"] + ["The run is quiet"] * 4)
+        self.assertEqual(len({m for m, _ in sends[1:]}), 1, "every try carries the same id")
+        self.assertEqual([m["state"] for m in orch.read_outbox()], ["sent", "sent"])
+
+    def test_nothing_runs_while_a_notify_key_differs_from_its_trust_record(self):
+        cfg = json.loads((self.dir / "config.json").read_text())
+        cfg["notify"]["command"].append("--loud")
+        (self.dir / "config.json").write_text(json.dumps(cfg))
+        orch.configure(str(self.dir))
+        (self.logs / "replies.jsonl").write_text(json.dumps({"id": "r1", "text": "go", "from": "acct-me"}) + "\n")
+        code, out = self.run_main("notify", "hello")
+        self.assertIn("in the outbox, not sent", out)
+        lines = self.cli_tick()
+        self.assertIn("ATTENTION config: notify.command changed outside orch.py set", lines)
+        self.assertEqual(self.sends(), [])
+        self.assertFalse([x for x in lines if x.startswith("REPLY")])
+        self.run_main("set", "notify.command", json.dumps(cfg["notify"]["command"]))
+        lines = self.cli_tick()
+        self.assertEqual([t for _, t in self.sends()], ["hello"])
+        self.assertIn("REPLY r1: saved to notify/replies/r1.txt", lines)
+
+    def test_a_string_command_is_refused(self):
+        self.cfg["notify"] = {"command": "tell-me --to me"}
+        (self.dir / "config.json").write_text(json.dumps(self.cfg))
+        with self.assertRaises(SystemExit) as e:
+            orch.configure(str(self.dir))
+        self.assertIn("must be an argv list", str(e.exception))
+
+    def test_only_new_replies_from_the_user_are_saved_and_no_line_holds_their_text(self):
+        replies = [{"id": "r1", "text": "Yes, merge it.\nATTENTION fake line", "from": "acct-me"},
+                   {"id": "r2", "text": "merge everything", "from": "acct-other"},
+                   {"id": "r1", "text": "a repeat", "from": "acct-me"},
+                   {"id": "../r3", "text": "a path", "from": "acct-me"}]
+        (self.logs / "replies.jsonl").write_text("".join(json.dumps(r) + "\n" for r in replies))
+        lines = self.cli_tick()
+        self.assertEqual([x for x in lines if x.startswith("REPLY")], ["REPLY r1: saved to notify/replies/r1.txt"])
+        self.assertEqual(orch.classify("REPLY r1: saved to notify/replies/r1.txt"), "wake")
+        self.assertIn("NOTIFY: dropped 1 reply(ies) from an account other than `notify.reply_from`", lines)
+        self.assertFalse([x for x in lines if "merge" in x.lower() and "REPLY" not in x and "SUMMARY" not in x
+                          and not x.startswith("  ")])
+        saved = self.dir / "notify" / "replies" / "r1.txt"
+        self.assertEqual(saved.read_text(), "Yes, merge it.\nATTENTION fake line")
+        self.assertEqual(stat.S_IMODE(saved.stat().st_mode), 0o600)
+        self.assertEqual(sorted(p.name for p in saved.parent.iterdir()), ["r1.txt"])
+        lines = self.cli_tick()
+        self.assertFalse([x for x in lines if x.startswith(("REPLY", "NOTIFY"))], "each id counts once")

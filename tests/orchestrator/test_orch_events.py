@@ -145,6 +145,20 @@ class Hook(unittest.TestCase):
         _, printed = run_hook("pre-bash", {"tool_input": {"command": "python3 /s/orch.py --dir /r human"}}, self.env)
         self.assertEqual(json.loads(printed)["hookSpecificOutput"]["permissionDecision"], "deny")
 
+    def test_no_session_runs_the_notify_programs_in_any_forge(self):
+        (pathlib.Path(self.tmp.name) / "config.json").write_text(json.dumps({"notify": {
+            "command": ["/opt/bin/tell-me", "--to", "me"], "replies_command": ["python3", "/opt/bin/read-replies.py"]}}))
+        refused = ["/opt/bin/tell-me hi", "tell-me < note.md", "echo hi | /usr/local/bin/tell-me", "sh -c 'tell-me hi'",
+                   "python3 /x/read-replies.py", "env A=1 /opt/bin/tell-me", "bash tell-me", "echo 'x && tell-me"]
+        for target in ("12", "reviewer", "merger"):
+            for c in refused:
+                with self.subTest(target=target, command=c):
+                    _, printed = run_hook("pre-bash", {"tool_input": {"command": c}}, {**self.env, "ORCH_TARGET": target})
+                    out = json.loads(printed)["hookSpecificOutput"]
+                    self.assertEqual((out["permissionDecision"], out["permissionDecisionReason"]), ("deny", hook.NO_NOTIFY))
+        for c in ("python3 /x/other.py", "tell-me-more --help", "grep tell-me notes.md"):
+            self.assertEqual(run_hook("pre-bash", {"tool_input": {"command": c}}, self.env)[1], "", c)
+
     def test_a_refusal_is_the_deny_decision_and_is_logged(self):
         _, printed = run_hook("pre-bash", {"session_id": "s1", "tool_input": {"command": "git merge origin/main"}}, self.env)
         self.assertEqual(json.loads(printed)["hookSpecificOutput"]["permissionDecision"], "deny")

@@ -35,6 +35,10 @@ Under Claude Code, which gives a session no folder, make one such as
 ├── decisions.json      # the current decision index and the earlier ones
 ├── decisions.md        # the decision log, when `decisions.file` points here
 ├── human.json          # the human checklist issue
+├── revisions.json      # each checklist file item's revision, raised by `human --amend` and `human --done`
+├── gates.json          # the PRs that wait on a checklist file item (`human --gate-pr`), until `human --done`
+├── notify/             # with `notify`: outbox.jsonl, the messages and whether each was sent; replies/<id>.txt,
+│                       # each reply from `notify.reply_from`; seen.json, the reply ids read so far (all owner-only)
 ├── roles/<role>.json   # the Reviewer and Merger sessions, with their prompts
 ├── roles/jobs/         # with `events`: each review job's brief and result
 ├── prompts/<n>.md      # each worker's brief
@@ -94,7 +98,7 @@ optional keys:
 | `screen_markers` | Claude Code only: the regular expressions `session` and `busy`, and the `lines` to read, that tell the health check what a workspace's screen shows |
 | `usage` | Claude Code only: `usd_per_mtok`, the dollars per million `input`, `output`, `cache_write`, and `cache_read` tokens for each model. Without it, the spend shows tokens alone |
 | `snapshot_root` | Claude Code only: where the roles make their source snapshots (`<run folder>/snapshots`) |
-| `decisions` | the decision index: `index`, `title_prefix`, `labels`, `instruction`, `project`; or a markdown log instead: `file`, `heading`, `instruction` |
+| `decisions` | the decision index: `index`, `title_prefix`, `labels`, `instruction`, `project`; or a markdown log instead: `file`, `heading`, `instruction`. Each log entry names its tickets, who decided, when (from the clock), and its theme, if any |
 | `board` | the board whose cards follow the work: `owner`, `number`, `id`, `status_field`, and `options` (`in_progress`, `in_review`, `done` option ids) |
 | `human_checklist` | the checklist issue's `title` and `labels` |
 | `reviewers` | `thresholds` for starting Reviewer B and C (3 and 6 waiting PRs), `auto_start`, and `assign` (`false` when the Reviewers pick their own PRs, for example by author with a claim; the tick then only reports `WAITING_REVIEW`) |
@@ -109,6 +113,8 @@ optional keys:
 | `worker_compact_at` | a fraction of the context window, such as `0.25`, at which a worker's session compacts |
 | `hooks` | the hook environment on launches: on with `events`, off without; set it to override |
 | `reviewers.rules` | lines added to every review job's brief, as `worker_rules` are to a worker's, for example a cap on follow-ups |
+| `notify.command` | an argv list, such as `["/path/to/send-to-me", "--channel", "run"]`, that sends the user a message: `orch.py notify` runs it without a shell, with the message on standard input and its id in `ORCH_NOTIFY_ID`, for at most 30 seconds. Delivery is at least once (a crash right after a send repeats it), so the program should drop an id it has seen. Name a program of its own, not a shell or a tool such as `curl`: the hook refuses it in every session the run starts. Off by default |
+| `notify.replies_command`, `notify.reply_from` | an argv list that prints the user's replies as JSON lines `{"id", "text", "from"}`, and the account the user's own replies come from. Each tick runs it; only a reply whose `from` is `notify.reply_from` counts, once per id. The hook refuses its program too. Off by default |
 | `reviewers.mode`, `reviewers.job_minutes`, `reviewers.idle_minutes`, `reviewers.result_grace_seconds`, `reviewers.start_grace_seconds`, `reviewers.followup_effort` | with `events`: `jobs` (the default) or `session`; how long a review job may run before `SLOW` (120); how long one may sit idle with no result before it's stopped (10), counting its background agents' work as activity; how long a session that wrote its result may take to end its turn before the slot frees anyway (20); how long a new job's process has to show before it counts as stopped (180); the effort for a follow-up review job (the role's own) |
 | `merge` | `enabled` (`false`), `ci_slots` (1), `ci_minutes` before `CI_STUCK` (90), `stall_minutes` before `MERGE_STALLED` (60); needs `events`, review jobs, and `gh_user`. With `allow_merge_without_ci`: `verify_commands` (the shell commands, in order, from the user's answer; the first is usually the install step), `verify_slots`, how many runs go at once (1, or the user's answer), `verify_minutes` for one whole run, lock waits included (60), `ci_paths` (`.github/workflows/*`, `.github/actions/*`), `verify_status` (`local verification`), and `main_check`, the check that reports on `main` (`CI gate`) |
 | `loop` | `tick_minutes` (10), `min_gap_seconds` between local rounds (90), `repeat_minutes` before the same wake again (120), `rate_floor` REST requests below which the GitHub sweep waits (500), `fail_wake` failed rounds before `LOOP_FAILING` (3) |
@@ -265,7 +271,7 @@ direct commands, not a script it writes and runs.
 
 | Session | Its `orch.py` commands |
 |---|---|
-| a worker | `decide` (with no `--decided-by`: the decision is recorded as by the worker for its item); with `forge: bitbucket` also `bb-reply` and `bb-ci` |
+| a worker | `decide` (with no `--decided-by`: the decision is recorded as by the worker for its item; and no `--minor`: a session's decisions reach Jira); with `forge: bitbucket` also `bb-reply` and `bb-ci` |
 | a Bitbucket review job | a worker's, and `bb-review` and `bb-resolve` |
 | a GitHub review job, a long-lived Reviewer, the Merger | none |
 
@@ -285,8 +291,13 @@ The other commands:
 | `hold <n> <reason>`, `release <n>` | keeps an item out of the queue, and frees its slot; or puts it back in the queue, where a worker that was held carries on in its workspace once the caps give it a slot |
 | `unblock <n> [--after <n>...] [--early]` | changes what an item waits on |
 | `nudge <n> <text>`, `say <target> <text>` | types a message to worker `n`, a role, `workers`, `roles`, or `all` |
-| `decide --ticket <n> --title <t> --body-file <f>` | records a default as a sub-issue of the decision index, or as a numbered section of the `decisions.file` log |
+| `decide --ticket <n> --title <t> --body-file <f> [--minor] [--theme <word>]` | records a default as a sub-issue of the decision index, or as a numbered section of the `decisions.file` log. In the log, `--decided-by` names who decided; a date or time at its end is dropped with a `NOTE`, since the time comes from the clock. `--minor` (log only) writes `## D-<n> (minor): <title>`, which stays in the log and never reaches Jira. `--theme` (log only) groups it in the digest |
+| `decisions --digest` | read-only, with `decisions.file`: per theme, or without one per ticket's parent in the Jira snapshot, else per ticket, the count and titles of the decisions that aren't minor, then how many are minor, as markdown |
 | `human --title <t> --body-file <f>` | adds a numbered item with plain steps to the human checklist |
+| `human --amend H-<n> --body-file <f>` | with the checklist file (`tracker: jira`): gives an item new steps, and keeps its title, the state of its first checkbox, and every line starting `Answer:` |
+| `human --gate-pr <pr> --title <t> --body-file <f>` | with the checklist file: adds the item, and keeps the PR out of the merge queue until `human --done` ticks it; a PR in the queue is taken out first |
+| `human --done H-<n>` | with the checklist file: ticks the item's first checkbox, its completion box, and releases every PR it holds. Only this releases a gate: a box ticked in the file doesn't. Run it only on the user's own word; `orch.py` and the hook refuse `--gate-pr` and `--done` in every session the run starts |
+| `notify <text>` or `notify --file <f>` | with `notify.command`: writes the message to `notify/outbox.jsonl` and sends it. A failed send is retried each tick; after three failures the tick prints `NOTIFY_FAILED`. Nothing is sent while a `notify` key differs from its trust record |
 | `roles start`, `roles adopt`, `roles retire [--stop]`, `roles list` | starts, records, stops watching (and with `--stop` ends), or lists the Reviewer and Merger sessions |
 | `review <pr>` | sends a PR the orchestrator opened itself to the Reviewers |
 | `health [--act]`, `reviewers [--assign]`, `budget` | runs one of the tick's checks on its own |
@@ -332,7 +343,9 @@ The keys:
 | `jira.record_parents` | keys whose children are the owner's records, such as a plan's decision tasks: never queued |
 | `jira.assignee` | the account id workers assign their Story to when they claim it |
 | `jira.followups_parent` | where workers and Reviewers file follow-ups |
-| `jira.records_issue` | the issue whose description you mirror the decision log and the human checklist into (`JIRA_SYNC`) |
+| `jira.records_mode` | `description` (the default): you mirror the decision log and the human checklist into `jira.records_issue`'s description. `per-entry`: each decision and checklist item becomes its own issue, under `jira.decisions_parent` or `jira.human_parent`; a description holds at most 32,767 characters, which a long run outgrows. Switching to `per-entry` creates every entry as its own issue, whatever the description holds |
+| `jira.records_issue` | description mode: the issue whose description you mirror the decision log and the human checklist into (`JIRA_SYNC`) |
+| `jira.decisions_parent`, `jira.human_parent` | per-entry mode, and needed there: the issues each decision's and each checklist item's own issue goes under. Their children are records, as `jira.record_parents`' are, never work |
 | `jira.stale_minutes` | how old the snapshot may be before `JIRA_STALE` stops new starts (30) |
 | `jira.todo` | `false` turns `JIRA_TODO` off; on by default. An object may name `review_statuses` (the status names that count as in review), `ready_statuses` (the names of a ready status, since Backlog and To Do share the `new` category), and `follow_children` (child issue types, such as a test Sub-task, that move to Done with their parent). Any other workflow name stays in `policy.md` |
 | `bitbucket.workspace`, `bitbucket.repo` | the repository; `repo` defaults to `<workspace>/<repo>` and must equal it |
@@ -347,7 +360,7 @@ The keys:
 | `merge.skip_prs` | PR numbers the merge step leaves alone, in place of GitHub's `orchestrator-merge` label; the merge step reads it again once the tick holds the run lock |
 | `merge.flaky_signatures` | known flaky queue build failures, each `{"name", "pattern", "paths"}`: a regular expression for the failed step's log, and globs of the area such a failure belongs to. With it, a PR that leaves the queue waits for `merge-classify` instead of going back to its worker. Off by default |
 | `merge.classify_minutes` | how long a departure waits for `merge-classify` before its worker hears (30) |
-| `human_checklist.file` | the checklist file (`<run>/human-checklist.md`); with `tracker: jira`, `human` and `HUMAN:` questions write `H-<n>` items there |
+| `human_checklist.file` | the checklist file (`<run>/human-checklist.md`); with `tracker: jira`, `human` and `HUMAN:` questions write `H-<n>` items there. A `HUMAN:` question's first line is the item's title, cut at a word past 200 characters |
 | `reviewers.auto_start` | `false` starts no review job until you set it to `true` |
 
 `decisions` needs `decisions.file`, the `D-<n>` log; `allow_merge_without_ci` and
@@ -363,8 +376,9 @@ jira/snapshot.json   # the last complete import: every issue's summary, status a
 jira/pages/          # where you save a search's pages; jira-import deletes the ones it imported
 jira/pending.json    # items whose PR merged before Jira showed them Done
 jira/synced.json     # the last D-<n> and H-<n> you mirrored into jira.records_issue
+jira/records.json    # each entry's own issue (per-entry mode) and the revision Jira holds of it
 reviews/<pr>.json    # each review job's record: head, patch id, verdict, its comments
-merge-queue.json     # each PR's merge-queue attempt: posting, pending, queued, merged, left, unsure, ui; its place
+merge-queue.json     # each PR's merge-queue attempt: posting, pending, queued, merged, left, unsure, ui, gated; its place
                      # in the queue, when the tick first saw it there and its build, and why it left
 merge-retries.json   # each head that joined the queue again after leaving it, by `merge-retry` or as a flaky build
 bb-commits.json      # full commit ids of the PRs' short ones
@@ -377,7 +391,7 @@ The commands:
 | `jira-jql [--delta [--window-minutes N] [--subtree <key>,...]]` | prints the search: the epic's whole tree, or with `--delta` the tree, every snapshot key, and every blocker they name, updated in the last N minutes (by default since the snapshot was complete, plus a margin). `--subtree` adds each key's whole subtree, whatever changed in it: `issue in portfolioChildIssuesOf("<key>") OR parent = <key> OR key = <key>`. It checks each key first, creates `jira/pages/`, and says to save the pages there |
 | `jira-import <page>...` | publishes every page of one full search as the snapshot, or nothing: it refuses a set whose last page names a next page, whose pages overlap, whose count differs, or with a malformed key or field, and an issue without its `parent` field unless it's the epic. When no issue has `parent`, or none has `issuelinks`, it says the search used the compact view. Once the snapshot is written, it deletes the page files that are regular files directly in `jira/pages/`, judged by their resolved paths; a page anywhere else stays |
 | `jira-import --delta --window-minutes N [--subtree <key>,...] <page>...` | merges one delta search into the snapshot by key, and takes the status of blockers outside the tree from it; refused without a complete snapshot, when the snapshot is older than N minutes less a minute, or when an issue enters the epic's tree that the search can't vouch for, because a delta doesn't bring what lies under it. A Sub-task may enter, and so may a level-0 issue (a Story, Task or Bug) directly under a `jira.record_parents` key. With `--subtree`, so may an issue in the pages that is a listed key, or whose parent chain reaches one; a listed key the snapshot knew as an outside blocker, and the issues under it, move into the tree first. Any other entering issue refuses the whole import, and the refusal names the `jira-jql --delta --subtree` search to run |
-| `jira-synced [--decisions D-<n>] [--human H-<n>]` | records the entries you mirrored into `jira.records_issue` |
+| `jira-synced [--decisions D-<n>] [--human H-<n>] [--map <id>=<key>]... [--updated <id>]...` | records what you mirrored into Jira, each entry at its revision now. Description mode: `--decisions` and `--human`, the last entries appended to `jira.records_issue`. Per-entry mode: `--map D-12=ACME-345`, the issue you created for an entry; it refuses an id that isn't written, a minor decision, a malformed key, and a key or an id mapped already. Both: `--updated H-2`, an entry whose Jira copy you brought up to date. Nothing is written unless every part checks out |
 | `bb-smoke` | read-only: the account, the open PRs, the statuses on main's head, and the merge queue's state |
 | `bb-ci --pr <pr>` | CI on the PR's head; exits 0 passed, 1 failed, 2 waiting |
 | `bb-review --job <id> --pr <pr> --head <sha> --verdict <v> --body-file <f> [--findings-file <f>] [--dry-run]` | a review job posts its review: a summary ending in its marker, one inline comment per finding, the record, and its result file. Only that job's own session may. Run again after a failure, it posts only what is missing |
@@ -471,3 +485,19 @@ record's `outcome`, which only the merge step and `merge-classify` set:
 
 A parked worker also comes back when its PR's head moved, the PR closed, or the
 merge call's answer was lost (`unsure`).
+
+A PR that waits on a checklist item (`human --gate-pr`) joins no queue: the merge
+step checks the gates before any add. When the PR is in the queue, or an add may
+still reach it, the step takes it out with the same call as for a moved head and
+prints `MERGE_HOLD #<pr>: waits on H-<n>; taking it out of the queue`; only once a
+later read shows it out of the queue, with no add on its way, does it print
+`MERGE_HOLD #<pr>: waits on H-<n>`. Its record is then `gated`, which keeps a
+parked worker parked. After `human --done`, the PR goes through every gate again.
+
+Decisions and checklist items reach Jira through you. `JIRA_SYNC` names what Jira
+lacks, minor decisions aside, at most 20 ids a line. In description mode, the
+entries past the watermarks, as runs such as `D-1..D-3, D-5`, for
+`jira.records_issue`'s description; in per-entry mode, each entry without an issue
+of its own. Each checklist item has a revision, 1 when written and one more for
+each `human --amend` or `human --done` that changed it; an entry Jira holds at an
+older revision is listed to update, in either mode.

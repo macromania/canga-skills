@@ -33,7 +33,10 @@
     "record_parents": [
       "ACME-3"
     ],
+    "records_mode": "description",
     "records_issue": "ACME-20",
+    "decisions_parent": "",
+    "human_parent": "",
     "work_types": [
       "Story",
       "Bug",

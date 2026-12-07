@@ -317,6 +317,42 @@ class DecisionLog(RunDir):
         self.assertFalse(self.log.exists())
 
 
+class GitHubRecords(RunDir):
+    """A GitHub run keeps its decision index and checklist issue as they were: the file-only flags are refused before
+    anything reaches GitHub."""
+
+    def setUp(self):
+        super().setUp()
+        orch.CFG["decisions"] = {"index": 77}
+        orch.gh_api = lambda *a, **k: self.fail("a refused flag must not call GitHub")
+        orch.run = lambda *a, **k: self.fail("a refused flag must not run a command")
+        self.body = self.dir / "body.md"
+        self.body.write_text(SECTIONS)
+
+    def tearDown(self):
+        orch.run = REAL_RUN
+        super().tearDown()
+
+    def refused(self, fn, *args, **kw):
+        with self.assertRaises(SystemExit) as e, contextlib.redirect_stdout(io.StringIO()):
+            fn(*args, **kw)
+        return str(e.exception)
+
+    def test_minor_and_theme_need_the_decision_log(self):
+        self.assertIn("decide --minor keeps a decision in the local log only",
+                      self.refused(orch.cmd_decide, [5], "Pick A", str(self.body), [], None, None, False, minor=True))
+        self.assertIn("decide --theme is for the decision log",
+                      self.refused(orch.cmd_decide, [5], "Pick A", str(self.body), [], None, None, False, theme="x"))
+
+    def test_amend_gate_and_done_need_the_checklist_file(self):
+        for kw, flag in (({"amend": 1}, "--amend"), ({"gate": 5}, "--gate-pr"), ({"done": 1}, "--done")):
+            with self.subTest(flag):
+                self.assertEqual(self.refused(orch.cmd_human, "t", str(self.body), False, **kw),
+                                 f"human {flag} needs the checklist file (`tracker: jira`); the GitHub checklist issue is "
+                                 "edited on GitHub")
+        self.assertFalse((self.dir / "gates.json").exists())
+
+
 class ReviewDealing(RunDir):
     """Reviewer A turns assignment-only when Reviewer B starts, so the tick must deal at once."""
 

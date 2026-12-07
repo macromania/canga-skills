@@ -17,7 +17,8 @@ reading its screen.
 
 `session-start` after a compaction or a resume prints Claude Code's `additionalContext`, so the session
 knows where its brief is without re-reading it. `pre-bash` refuses the few commands no orchestrated session
-may run, a cleared environment (`env -i`), and any orch.py subcommand the session's brief doesn't name; with
+may run, a cleared environment (`env -i`), any orch.py subcommand the session's brief doesn't name, and the
+programs of `notify.command` and `notify.replies_command`, which reach the user; with
 `forge: bitbucket` in the run's config.json, also a direct Bitbucket merge, queue or delete call,
 the repository's own queue commands (`bitbucket.merge_commands`), any read of the Git credential, any mention
 of the run's session variables, and `bb-review` or `bb-resolve` from a session that isn't a Reviewer slot holding
@@ -53,6 +54,8 @@ NO_REVIEW_POST = ("Only a review job's own session posts a review or resolves a 
                   "Reply on your PR with `bb-reply`, and leave findings to the next review job.")
 NO_SESSION_VARS = ("No session sets, clears or reads the run's session variables (ORCH_TARGET, ORCH_RUN_DIR, ORCH_HOOK, "
                    "ORCH_BRIEF): orch.py and this hook decide who a session is from them.")
+NO_NOTIFY = ("Only the orchestrator messages the user and reads the user's replies (`notify.command`, "
+             "`notify.replies_command`). Say what the user should know in your status note or a question file.")
 NO_ENV_CLEAR = ("No session clears its environment (`env -i`, `env -`, `env --ignore-environment`): orch.py and this "
                 "hook tell sessions apart by it. Set or unset the one variable you need instead.")
 REVIEW_SLOTS = ("reviewer", "reviewer2", "reviewer3")
@@ -255,6 +258,41 @@ def holds_review_job(run_dir, target):
     return isinstance(rec, dict) and isinstance(rec.get("job"), dict)
 
 
+def runs_program(name, args, names):
+    """Whether a simple command runs one of the programs `names`: by its own name, or as the script a shell or an
+    interpreter runs."""
+    if not names:
+        return False
+    if name in names:
+        return True
+    if name in SCRIPT_RUNNERS or (name and PYTHON.match(name)):
+        script = next((a for a in args if not a.startswith("-")), "")
+        return os.path.basename(script) in names
+    return False
+
+
+def named_in_text(command, names):
+    """Whether unreadable shell text names one of the programs `names` as a word."""
+    return any(re.search(rf"(?:^|[\s/;&|(]){re.escape(n)}(?=$|[\s;&|)])", command) for n in names)
+
+
+def notify_programs(cfg):
+    """The programs of the run's `notify.command` and `notify.replies_command`: each list's first word, or the script
+    it runs when that word is a shell or an interpreter, by file name."""
+    conf = cfg.get("notify") if isinstance(cfg, dict) else None
+    names = set()
+    for key in ("command", "replies_command"):
+        argv = conf.get(key) if isinstance(conf, dict) else None
+        if not (isinstance(argv, list) and argv and all(isinstance(a, str) and a for a in argv)):
+            continue
+        first = os.path.basename(argv[0])
+        if first in SCRIPT_RUNNERS or PYTHON.match(first) or first == "env":
+            first = os.path.basename(next((a for a in argv[1:] if not a.startswith("-") and not ASSIGNMENT.match(a)), ""))
+        if first:
+            names.add(first)
+    return names
+
+
 def bitbucket_text_refusal(command, merge_names, may_review=False):
     """With `forge: bitbucket`: refusals read from the command's text, which a quote or a variable can't hide."""
     if SESSION_VARS.search(command):
@@ -268,7 +306,7 @@ def bitbucket_text_refusal(command, merge_names, may_review=False):
     if words_of(command) is None:
         if GIT_CREDENTIAL_TEXT.search(command):
             return NO_CREDENTIAL
-        if any(re.search(rf"(?:^|[\s/;&|(]){re.escape(n)}(?=$|[\s;&|)])", command) for n in merge_names):
+        if named_in_text(command, merge_names):
             return NO_BB_MERGE
     return None
 
@@ -278,12 +316,8 @@ def bitbucket_word_refusal(name, args, merge_names, may_review=False):
     post from a session that holds no review job."""
     if not may_review and REVIEW_COMMANDS & set(args):
         return NO_REVIEW_POST
-    if name in merge_names:
+    if runs_program(name, args, merge_names):
         return NO_BB_MERGE
-    if name in SCRIPT_RUNNERS:
-        script = next((a for a in args if not a.startswith("-")), "")
-        if os.path.basename(script) in merge_names:
-            return NO_BB_MERGE
     if name == "git":
         i = 0
         while i < len(args) and args[i].startswith("-"):
@@ -298,11 +332,12 @@ def bitbucket_word_refusal(name, args, merge_names, may_review=False):
     return None
 
 
-def refusal(command, target, depth=0, bitbucket=None, run_dir=""):
+def refusal(command, target, depth=0, bitbucket=None, run_dir="", notify=frozenset()):
     """The reason to refuse a shell command, or None to let it run. `bitbucket` is the run's `bitbucket` config
     when its forge is Bitbucket: its refusals hold for every session, the Merger's too. Only a Reviewer slot that
     holds a running job may run `bb-review` or `bb-resolve`; orch.py checks the rest of the job itself. In every run,
-    a session may not clear its environment, and may run only the orch.py commands its brief names."""
+    a session may not clear its environment, may run only the orch.py commands its brief names, and may not run the
+    programs named in `notify` (`notify_programs`)."""
     command = command or ""
     merger = target == "merger"
     merge_names = {os.path.basename(str(c)) for c in (bitbucket or {}).get("merge_commands") or [] if c}
@@ -317,7 +352,7 @@ def refusal(command, target, depth=0, bitbucket=None, run_dir=""):
         for pattern, reason in RAW:
             if pattern.search(command) and not (merger and reason == NO_MERGE):
                 return reason
-        return None
+        return NO_NOTIFY if named_in_text(command, notify) else None
     for words in parts:
         if clears_environment(words):
             return NO_ENV_CLEAR
@@ -327,6 +362,8 @@ def refusal(command, target, depth=0, bitbucket=None, run_dir=""):
             reason = bitbucket_word_refusal(name, args, merge_names, may_review)
         if reason:
             return reason
+        if runs_program(name, args, notify):
+            return NO_NOTIFY
         sub = orch_subcommand(name, args)
         if sub is not None and sub not in allowed:
             return orch_refusal(sub, allowed)
@@ -335,23 +372,29 @@ def refusal(command, target, depth=0, bitbucket=None, run_dir=""):
         elif name == "gh":
             reason = gh_refusal(args, merger)
         elif depth < 3 and name in SHELLS and "-c" in args[:-1]:
-            reason = refusal(args[args.index("-c") + 1], target, depth + 1, bitbucket, run_dir)
+            reason = refusal(args[args.index("-c") + 1], target, depth + 1, bitbucket, run_dir, notify)
         elif depth < 3 and name == "eval":
-            reason = refusal(" ".join(args), target, depth + 1, bitbucket, run_dir)
+            reason = refusal(" ".join(args), target, depth + 1, bitbucket, run_dir, notify)
         if reason:
             return reason
     return None
 
 
-def bitbucket_settings(run_dir):
-    """The run's `bitbucket` config when its forge is Bitbucket, else None. A config that can't be read is no
-    Bitbucket run: the GitHub refusals still hold."""
+def run_config(run_dir):
+    """The run's config.json, or {} when it can't be read."""
     try:
         with open(os.path.join(run_dir, "config.json")) as fh:
             cfg = json.load(fh)
     except (OSError, ValueError):
-        return None
-    if not isinstance(cfg, dict) or cfg.get("forge") != "bitbucket":
+        return {}
+    return cfg if isinstance(cfg, dict) else {}
+
+
+def bitbucket_settings(run_dir, cfg=None):
+    """The run's `bitbucket` config when its forge is Bitbucket, else None. A config that can't be read is no
+    Bitbucket run: the GitHub refusals still hold."""
+    cfg = run_config(run_dir) if cfg is None else cfg
+    if cfg.get("forge") != "bitbucket":
         return None
     bb = cfg.get("bitbucket")
     return bb if isinstance(bb, dict) else {}
@@ -398,7 +441,9 @@ def main(argv, stdin, env, out):
     command = tool_input.get("command", "") if isinstance(tool_input, dict) else ""
 
     if event == "pre-bash":
-        reason = refusal(command, target, bitbucket=bitbucket_settings(run_dir), run_dir=run_dir)
+        cfg = run_config(run_dir)
+        reason = refusal(command, target, bitbucket=bitbucket_settings(run_dir, cfg), run_dir=run_dir,
+                         notify=notify_programs(cfg))
         if reason:
             out.write(json.dumps({"hookSpecificOutput": {
                 "hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}}))

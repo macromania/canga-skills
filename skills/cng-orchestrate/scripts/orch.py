@@ -23,9 +23,14 @@ Commands (all take --dir <run folder>, or ORCH_DIR):
   unblock N [--after N ...] [--early]  change what an item waits on
   nudge N TEXT                   type a message into worker N's session
   say TARGET (--file F | TEXT)   message a worker (N), a role, `workers`, `roles`, or `all`
-  decide --ticket N --title T --body-file F [--label L] [--decided-by W]
-                                 record a default as a sub-issue of the decision index
+  decide --ticket N --title T --body-file F [--label L] [--decided-by W] [--minor] [--theme WORD]
+                                 record a default as a sub-issue of the decision index, or in the decision log
+  decisions --digest             the decision log by theme, parent or ticket, as markdown
   human --title T --body-file F  add a step-by-step item to the human checklist
+  human --amend H-N --body-file F | --gate-pr PR --title T --body-file F | --done H-N
+                                 with the checklist file: rewrite an item's steps, hold a PR on a new item, or tick an
+                                 item and release the PRs it holds
+  notify (--file F | TEXT)       with `notify.command`: send the user a message
   roles start ROLE --prompt-file F | roles adopt ROLE ... | roles retire ROLE | roles list
   review PR                      send a PR the orchestrator opened to the Reviewers
   health [--act]                 find stopped or stalled workers and roles
@@ -51,7 +56,8 @@ Commands (all take --dir <run folder>, or ORCH_DIR):
   jira-import PAGE-FILE ...      with `tracker: jira`: publish one complete Jira snapshot from every page of one
                                  search, or nothing
   jira-jql [--delta [--window-minutes N]]  the JQL of the full search, or of a delta search
-  jira-synced [--decisions D-N] [--human H-N]   record the entries mirrored into `jira.records_issue`
+  jira-synced [--decisions D-N] [--human H-N] [--map D-N=KEY] [--updated H-N]
+                                 record the entries mirrored into Jira
   bb-smoke                       with `forge: bitbucket`: read-only checks of the account, the open PRs, CI on
                                  main's head, and the merge queue
   bb-ci --pr PR                  with `forge: bitbucket`: the PR's CI, from its head's commit statuses
@@ -156,7 +162,7 @@ WAKE_PREFIXES = (
     "MERGE_BLOCKED", "MERGE_HOLD", "MERGE_STALLED", "CI_STUCK", "CAP_LOWERED", "POLICY_CHANGED", "LOOP_FAILING",
     "OUTSIDE_COMMENT", "SAFETY_DENIED", "VERIFY_STUCK", "MAIN_RED",
     "JIRA_STALE", "JIRA_TRANSITION", "JIRA_SYNC", "JIRA_TODO", "MERGE_LEFT", "MERGE_UNSURE", "MERGE_UI", "NOT_FLAKY",
-    "RELEASED",
+    "RELEASED", "REPLY", "NOTIFY_FAILED",
 )
 # Only accounts that can push to the repository may wake a worker; anyone else's text goes to the orchestrator as
 # an OUTSIDE_COMMENT line, never into a session that runs unattended. These associations are the only ones that
@@ -576,6 +582,7 @@ def configure(run_dir):
         sys.exit(f"`harness` must be one of {', '.join(HARNESSES)}, not {harness()!r}")
     configure_items()
     flaky_conf()
+    notify_conf()
     for sub in ("prompts", "questions", "answers", "status", "logs", "roles"):
         (DIR / sub).mkdir(parents=True, exist_ok=True)
 
@@ -593,7 +600,18 @@ def bb_conf():
 
 def jira_conf():
     return {"work_types": list(JIRA_WORK_TYPES), "record_parents": [], "stale_minutes": 30, "assignee": "",
-            "followups_parent": "", "site": "", "todo": True, **(CFG.get("jira") or {})}
+            "followups_parent": "", "site": "", "todo": True, "records_mode": "description", "decisions_parent": "",
+            "human_parent": "", **(CFG.get("jira") or {})}
+
+
+RECORDS_MODES = ("description", "per-entry")
+
+
+def record_parent_keys():
+    """The keys whose children are the owner's records, never work: `jira.record_parents`, and the parents of the
+    per-entry decision and checklist issues."""
+    conf = jira_conf()
+    return set(conf["record_parents"]) | {k for k in (conf["decisions_parent"], conf["human_parent"]) if k}
 
 
 JIRA_TODO_KEYS = ("review_statuses", "ready_statuses", "follow_children")
@@ -677,7 +695,9 @@ def configure_jira():
     if "epic" in CFG:
         CFG.setdefault("parents", [CFG["epic"]])
     for name, value in (("epic", CFG.get("epic")), ("jira.followups_parent", conf["followups_parent"] or None),
-                        ("jira.records_issue", conf.get("records_issue"))):
+                        ("jira.records_issue", conf.get("records_issue")),
+                        ("jira.decisions_parent", conf["decisions_parent"] or None),
+                        ("jira.human_parent", conf["human_parent"] or None)):
         if value is not None and not (isinstance(value, str) and ITEM_KEY_RE.match(value)):
             sys.exit(f"`{name}` must be a Jira key such as ACME-12, not {value!r}")
     for name, value in (("parents", CFG.get("parents", [])), ("jira.record_parents", conf["record_parents"])):
@@ -704,6 +724,11 @@ def configure_jira():
             sys.exit(f"`jira.todo.{name}` isn't a key; use {', '.join(JIRA_TODO_KEYS)}")
         if not (isinstance(value, list) and all(plain_text(x) for x in value)):
             sys.exit(f"`jira.todo.{name}` must be a list of Jira status or issue type names")
+    if conf["records_mode"] not in RECORDS_MODES:
+        sys.exit(f"`jira.records_mode` must be one of {', '.join(RECORDS_MODES)}, not {conf['records_mode']!r}")
+    if conf["records_mode"] == "per-entry" and not (conf["decisions_parent"] and conf["human_parent"]):
+        sys.exit("`jira.records_mode: per-entry` needs `jira.decisions_parent` and `jira.human_parent`: the issues each "
+                 "decision and each checklist item is filed under")
     decisions = CFG.get("decisions")
     if decisions and not decisions.get("file"):
         sys.exit("`tracker: jira` records decisions in a file: set `decisions.file`; no script writes to Jira")
@@ -1226,7 +1251,7 @@ def delta_merge(old, issues, subtree=()):
     the pages may enter too; such an issue the snapshot knew as an outside blocker moves into the tree first. Any
     other issue entering the tree refuses the whole delta, and the refusal names the subtrees to search. An outside
     blocker the search returned otherwise only updates its status."""
-    records = set(jira_conf()["record_parents"])
+    records = record_parent_keys()
     listed = {k for k in subtree if k in issues}
 
     def may_enter(v):
@@ -1358,7 +1383,7 @@ def jira_tree():
 def jira_walk(issues):
     """`jira_tree` over any set of issue records."""
     conf = jira_conf()
-    work, records = set(conf["work_types"]), set(conf["record_parents"])
+    work, records = set(conf["work_types"]), record_parent_keys()
     children = {}
     for k, v in issues.items():
         if v.get("parent"):
@@ -2727,7 +2752,7 @@ def jira_todo_lines(st, items, tree, stale, attention):
             who = "unassigned" if rec["assignee"] is None else "assigned to someone else"
             lines.append(f"JIRA_TODO: {key}: {who}; assign it to `jira.assignee`")
     if not stale:
-        roots = set(CFG["parents"]) | set(jira_conf()["record_parents"])
+        roots = set(CFG["parents"]) | record_parent_keys()
         children = {}
         for k, v in tree.items():
             if not v["record"]:
@@ -2790,8 +2815,197 @@ def add_human_to_file(title, content, dry=False, say=print):
     return path, k, True
 
 
+# A `HUMAN:` question's first line is the item's title in the checklist file, cut at a word past this many characters.
+HUMAN_TITLE_MAX = 200
+
+
+def human_item(k):
+    """(path, text, start, end, title) of checklist item `H-<k>` in the checklist file; exits when it isn't there."""
+    path = human_file()
+    try:
+        text = path.read_text()
+    except OSError:
+        sys.exit(f"{path} doesn't exist yet: no checklist item was added")
+    found = human_sections(text).get(k)
+    if not found:
+        sys.exit(f"H-{k} isn't in {path}")
+    return (path, text, *found)
+
+
+def amend_human(k, content, dry=False):
+    """`human --amend`: item `H-<k>` gets new steps, and keeps its title, its completion box's state (its first
+    checkbox), and every line starting `Answer:`. Its revision goes up, so `JIRA_SYNC` asks for the update."""
+    with FileLock(DIR / ".human.lock"):
+        path, text, start, end, title = human_item(k)
+        old = text[start:end]
+        box = CHECKBOX.search(old)
+        mark = "x" if box and box.group(2).lower() == "x" else " "
+        body = content.strip()
+        if CHECKBOX.search(body):
+            body = CHECKBOX.sub(lambda m: m.group(1) + mark + m.group(3), body, count=1)
+            tail = ""
+        else:
+            tail = f"\n- [{mark}] Done\n"
+        answers = [x for x in old.splitlines() if x.startswith("Answer:") and x not in body.splitlines()]
+        section = f"## H-{k}: {title}\n\n{body}\n" + ("\n" + "\n".join(answers) + "\n" if answers else "") + tail
+        if end < len(text):
+            section += "\n"
+        if section == old:
+            print(f"HUMAN H-{k}: unchanged")
+            return
+        if dry:
+            print(section)
+            return
+        path.write_text(text[:start] + section + text[end:])
+        rev = bump_revision(f"H-{k}")
+    print(f"HUMAN H-{k}: amended; its title, box and answers stay (rev {rev})")
+
+
+def gates_file():
+    return DIR / "gates.json"
+
+
+def read_gates():
+    gates = read_json_dict(gates_file()).get("gates")
+    return [g for g in gates if isinstance(g, dict)] if isinstance(gates, list) else []
+
+
+def open_gates():
+    """{pr: ["H-<k>", ...]}: the checklist items each PR waits on, from `human --gate-pr` until `human --done`."""
+    found = {}
+    for g in read_gates():
+        p, item = g.get("pr"), g.get("item")
+        if (isinstance(p, int) and not isinstance(p, bool) and isinstance(item, str) and RECORD_ID_RE.match(item)
+                and item[0] == "H" and not g.get("released_at")):
+            found.setdefault(p, []).append(item)
+    return found
+
+
+def gate_pr(p, title, content, dry=False):
+    """`human --gate-pr`: a checklist item, and a gate that keeps PR `p` out of the merge queue, and takes it out if
+    it is there, until `human --done` ticks the item."""
+    if p < 1:
+        sys.exit("--gate-pr takes a PR number")
+    path, k, added = add_human_to_file(title, content, dry)
+    if dry:
+        print(f"HUMAN (dry run): PR #{p} would wait on H-{k}")
+        return
+    with FileLock(DIR / ".human.lock"):
+        gates = read_gates()
+        if any(g.get("pr") == p and g.get("item") == f"H-{k}" and not g.get("released_at") for g in gates):
+            print(f"HUMAN H-{k}: PR #{p} waits on it already")
+            return
+        gates.append({"pr": p, "item": f"H-{k}", "at": stamp()})
+        write_private_json(gates_file(), {"gates": gates})
+        _, text, start, end, _ = human_item(k)
+        box = CHECKBOX.search(text[start:end])
+    ticked = box is not None and box.group(2).lower() == "x"
+    print(f"HUMAN H-{k}: {title} ({path}){'' if added else ' (already there)'}; PR #{p} waits on it, and the merge "
+          "step takes it out of the queue if it's there"
+          + (f"; the item's box is ticked already, and only `human --done H-{k}` releases the PR" if ticked else ""))
+
+
+def done_human(k, dry=False):
+    """`human --done`: tick item `H-<k>`'s completion box, its first checkbox, and release every PR it holds. Only this
+    releases a gate: a box ticked in the file doesn't."""
+    with FileLock(DIR / ".human.lock"):
+        path, text, start, end, title = human_item(k)
+        old = text[start:end]
+        box = CHECKBOX.search(old)
+        if box is None:
+            new = old.rstrip("\n") + "\n\n- [x] Done\n" + ("\n" if end < len(text) else "")
+        else:
+            new = old[:box.start(2)] + "x" + old[box.end(2):]
+        gates = read_gates()
+        held = sorted({g["pr"] for g in gates if g.get("item") == f"H-{k}" and not g.get("released_at")
+                       and isinstance(g.get("pr"), int)})
+        if dry:
+            print(f"HUMAN H-{k} (dry run): would tick it" + (f" and release #{', #'.join(map(str, held))}" if held else ""))
+            return
+        rev = None
+        if new != old:
+            path.write_text(text[:start] + new + text[end:])
+            rev = bump_revision(f"H-{k}")
+        if held:
+            for g in gates:
+                if g.get("item") == f"H-{k}" and not g.get("released_at"):
+                    g["released_at"] = stamp()
+            write_private_json(gates_file(), {"gates": gates})
+    print(f"HUMAN H-{k}: {'done' if rev else 'ticked already'}"
+          + (f" (rev {rev})" if rev else "")
+          + (f"; released PR #{', #'.join(map(str, held))}, which goes through the merge gates next" if held else ""))
+
+
 def synced_file():
     return DIR / "jira" / "synced.json"
+
+
+def records_file():
+    return DIR / "jira" / "records.json"
+
+
+def revisions_file():
+    return DIR / "revisions.json"
+
+
+def read_json_dict(path):
+    """A JSON object from `path`, or {} when the file is missing, unreadable, or holds something else."""
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+RECORD_ID_RE = re.compile(r"^([DH])-([1-9][0-9]*)\Z")
+DECISION_HEADING = re.compile(r"^## D-(\d+)( \(minor\))?: (.+)$", re.M)
+HUMAN_HEADING = re.compile(r"^## H-(\d+): (.+)$", re.M)
+# A Markdown checkbox; an item's first one is its completion box.
+CHECKBOX = re.compile(r"^(\s*[-*] \[)([ xX])(\])", re.M)
+JIRA_SYNC_MAX = 20
+
+
+def decision_entries():
+    """[{n, minor, title, tickets, theme}] of each `## D-<n>` entry in the decision log, in order."""
+    log = decision_log()
+    try:
+        text = log.read_text() if log else ""
+    except OSError:
+        return []
+    heads = list(DECISION_HEADING.finditer(text))
+    found = []
+    for i, m in enumerate(heads):
+        body = text[m.end():heads[i + 1].start() if i + 1 < len(heads) else len(text)]
+        meta = re.search(r"^\*\*Ticket:\*\*.*$", body, re.M)
+        meta = meta.group(0) if meta else ""
+        tickets = re.match(r"\*\*Ticket:\*\* (.+?)(?: · |$)", meta)
+        theme = re.search(r"\*\*Theme:\*\* ([A-Za-z0-9-]+)", meta)
+        found.append({"n": int(m.group(1)), "minor": bool(m.group(2)), "title": m.group(3).strip(),
+                      "tickets": [t.strip() for t in tickets.group(1).split(" and ")] if tickets else [],
+                      "theme": theme.group(1).lower() if theme else None})
+    return found
+
+
+def human_sections(text):
+    """{k: (start, end, title)} of each `## H-<k>: <title>` item in the checklist file's text. An item runs to the
+    next item's heading, or to the end."""
+    heads = list(HUMAN_HEADING.finditer(text))
+    found = {}
+    for i, m in enumerate(heads):
+        end = heads[i + 1].start() if i + 1 < len(heads) else len(text)
+        found.setdefault(int(m.group(1)), (m.start(), end, m.group(2).strip()))
+    return found
+
+
+def record_ids():
+    """(decision ids, checklist ids) that Jira should hold, in order: every decision but the minor ones, and every
+    checklist item."""
+    decisions = [f"D-{e['n']}" for e in decision_entries() if not e["minor"]]
+    try:
+        human = [f"H-{k}" for k in sorted(human_sections(human_file().read_text()))]
+    except OSError:
+        human = []
+    return decisions, human
 
 
 def record_numbers():
@@ -2805,36 +3019,119 @@ def record_numbers():
     return (newest(log, "D") if log else 0), newest(human_file(), "H")
 
 
+def revisions():
+    """{id: rev}: each checklist item's revision, 1 when written and one more each time `human --amend` or
+    `human --done` changes it. An id it doesn't list is at 1, as every decision is: a decision never changes."""
+    return {k: v for k, v in read_json_dict(revisions_file()).items()
+            if RECORD_ID_RE.match(k) and isinstance(v, int) and not isinstance(v, bool)}
+
+
+def bump_revision(rid):
+    data = revisions()
+    data[rid] = data.get(rid, 1) + 1
+    write_private_json(revisions_file(), data)
+    return data[rid]
+
+
+def jira_records():
+    """{id: {"key", "rev"}}: what Jira holds of each entry, as `jira-synced` recorded it. `key` is the entry's own
+    issue (per-entry mode, `--map`); `rev` the revision last mirrored (`--map`, `--updated`, and in description mode
+    a watermark that passed the entry)."""
+    return {k: v for k, v in read_json_dict(records_file()).items() if RECORD_ID_RE.match(k) and isinstance(v, dict)}
+
+
 def jira_synced():
-    try:
-        data = json.loads(synced_file().read_text())
-    except (OSError, ValueError):
-        data = {}
-    data = data if isinstance(data, dict) else {}
+    data = read_json_dict(synced_file())
     return int(data.get("decisions") or 0), int(data.get("human") or 0)
 
 
-def jira_sync_line():
-    """`JIRA_SYNC` naming the decisions and checklist items not yet mirrored into `jira.records_issue`."""
-    key = jira_conf().get("records_issue")
-    if not key:
-        return None
-    (d, h), (sd, sh) = record_numbers(), jira_synced()
-    parts = ([f"D-{sd + 1}..D-{d}"] if d > sd else []) + ([f"H-{sh + 1}..H-{h}"] if h > sh else [])
-    return f"JIRA_SYNC: {', '.join(parts)} to {key}" if parts else None
+def id_ranges(ids):
+    """`D-1..D-3, D-5` for D-1, D-2, D-3 and D-5: the ids as runs of consecutive numbers."""
+    runs = []
+    for rid in ids:
+        word, n = rid[0], int(rid[2:])
+        if runs and runs[-1][0] == word and runs[-1][2] == n - 1:
+            runs[-1][2] = n
+        else:
+            runs.append([word, n, n])
+    return [f"{w}-{a}" if a == b else f"{w}-{a}..{w}-{b}" for w, a, b in runs]
 
 
-def cmd_jira_synced(decisions, human):
-    """Record that the orchestrator mirrored the entries up to `D-<n>` and `H-<n>` into `jira.records_issue`."""
+def jira_sync_lines():
+    """`JIRA_SYNC`: the decisions and checklist items Jira lacks, minor decisions aside, at most `JIRA_SYNC_MAX` a line.
+    In `description` mode, the entries past the watermarks, to append to `jira.records_issue`'s description; in
+    `per-entry` mode, every entry without its own issue, whatever the watermarks say. In both, an entry Jira holds at
+    an older revision than the file's, after `human --amend` or `human --done`, to update in its issue."""
+    conf = jira_conf()
+    per_entry = conf["records_mode"] == "per-entry"
+    target = conf.get("records_issue")
+    if not per_entry and not target:
+        return []
+    decisions, human = record_ids()
+    recs, revs = jira_records(), revisions()
+    if per_entry:
+        mirrored = {i: recs[i]["key"] for i in decisions + human if (recs.get(i) or {}).get("key")}
+        create = [i for i in decisions + human if i not in mirrored]
+        pieces = [("create", i) for i in create]
+    else:
+        sd, sh = jira_synced()
+        create = [i for i in decisions if int(i[2:]) > sd] + [i for i in human if int(i[2:]) > sh]
+        mirrored = {i: target for i in decisions + human if i not in create}
+        pieces = [("create", r) for r in id_ranges(create)]
+    pieces += [("update", f"{i} in {mirrored[i]}") for i in mirrored
+               if revs.get(i, 1) > int((recs.get(i) or {}).get("rev") or 1)]
+    lines = []
+    for at in range(0, len(pieces), JIRA_SYNC_MAX):
+        chunk = pieces[at:at + JIRA_SYNC_MAX]
+        new = [x for kind, x in chunk if kind == "create"]
+        update = [x for kind, x in chunk if kind == "update"]
+        parts = []
+        if new and per_entry:
+            where = ([f"decisions under {conf['decisions_parent']}"] if any(x[0] == "D" for x in new) else []) + (
+                [f"checklist items under {conf['human_parent']}"] if any(x[0] == "H" for x in new) else [])
+            parts.append(f"create {', '.join(new)} ({', '.join(where)})")
+        elif new:
+            parts.append(f"{', '.join(new)} to {target}")
+        if update:
+            parts.append(f"update {', '.join(update)}")
+        lines.append(f"JIRA_SYNC: {'; '.join(parts)}")
+    return lines
+
+
+def cmd_jira_synced(decisions=None, human=None, maps=(), updated=()):
+    """Record what the orchestrator mirrored into Jira. In description mode: the entries up to `D-<n>` and `H-<n>` in
+    `jira.records_issue`. In per-entry mode: the issue each entry is (`--map D-<n>=<key>`). In both: an entry brought
+    up to date in Jira (`--updated`). Each records the entry's revision now. Nothing is written unless all of it
+    checks out."""
     if not jira_on():
         sys.exit("jira-synced needs `tracker: jira` in config.json")
-    if not decisions and not human:
-        sys.exit("give --decisions D-<n>, --human H-<n>, or both")
+    if not (decisions or human or maps or updated):
+        sys.exit("give --decisions D-<n>, --human H-<n>, --map <id>=<key>, or --updated <id>")
+    per_entry = jira_conf()["records_mode"] == "per-entry"
+    if per_entry and (decisions or human):
+        sys.exit("`jira.records_mode` is per-entry: record each entry's own issue with --map <id>=<key>")
+    if maps and not per_entry:
+        sys.exit("--map is for `jira.records_mode: per-entry`; in description mode, --decisions and --human record "
+                 "what `jira.records_issue` holds")
+    dids, hids = record_ids()
+    minor = {f"D-{e['n']}" for e in decision_entries() if e["minor"]}
+    revs, recs = revisions(), jira_records()
     (d, h), (sd, sh) = record_numbers(), jira_synced()
-    marks = {}
-    for arg, word, newest, old, name in ((decisions, "D", d, sd, "decisions"), (human, "H", h, sh, "human")):
+    said = []
+
+    def entry_id(text):
+        rid = text.strip()
+        if not RECORD_ID_RE.match(rid):
+            sys.exit(f"{text!r} isn't D-<n> or H-<n>")
+        if rid in minor:
+            sys.exit(f"{rid} is a minor decision: it stays in the local log")
+        if rid not in dids and rid not in hids:
+            sys.exit(f"{rid} isn't recorded in the run's files")
+        return rid
+
+    marks = {"decisions": sd, "human": sh}
+    for arg, word, newest, name in ((decisions, "D", d, "decisions"), (human, "H", h, "human")):
         if not arg:
-            marks[name] = old
             continue
         m = re.fullmatch(rf"{word}-([1-9][0-9]*)", arg.strip())
         if not m:
@@ -2842,9 +3139,40 @@ def cmd_jira_synced(decisions, human):
         n = int(m.group(1))
         if n > newest:
             sys.exit(f"{arg} isn't recorded yet: the newest is {word}-{newest}")
-        marks[name] = max(old, n)
-    write_private_json(synced_file(), marks)
-    print(f"JIRA_SYNCED: decisions to D-{marks['decisions']}, human checklist to H-{marks['human']}")
+        marks[name] = max(marks[name], n)
+    # An entry a watermark passes is in records_issue at its revision now: a later amend owes an update.
+    for i in dids:
+        if sd < int(i[2:]) <= marks["decisions"]:
+            recs[i] = {**recs.get(i, {}), "rev": revs.get(i, 1)}
+    for i in hids:
+        if sh < int(i[2:]) <= marks["human"]:
+            recs[i] = {**recs.get(i, {}), "rev": revs.get(i, 1)}
+    for pair in maps:
+        rid, eq, key = pair.partition("=")
+        rid, key = entry_id(rid), key.strip()
+        if not eq or not ITEM_KEY_RE.match(key):
+            sys.exit(f"{pair!r} isn't <id>=<Jira key>, such as D-12=ACME-345")
+        other = sorted(i for i, r in recs.items() if r.get("key") == key and i != rid)
+        if other:
+            sys.exit(f"{key} is {other[0]}'s issue already")
+        if recs.get(rid, {}).get("key") not in (None, key):
+            sys.exit(f"{rid} is {recs[rid]['key']} already")
+        recs[rid] = {"key": key, "rev": revs.get(rid, 1)}
+        said.append(f"{rid} is {key} at rev {revs.get(rid, 1)}")
+    for u in updated:
+        rid = entry_id(u)
+        if per_entry and not (recs.get(rid) or {}).get("key"):
+            sys.exit(f"{rid} has no issue yet: create it, then `jira-synced --map {rid}=<key>`")
+        if not per_entry and int(rid[2:]) > marks["decisions" if rid[0] == "D" else "human"]:
+            sys.exit(f"{rid} isn't in {jira_conf().get('records_issue') or 'jira.records_issue'} yet")
+        recs[rid] = {**recs.get(rid, {}), "rev": revs.get(rid, 1)}
+        said.append(f"{rid} updated at rev {revs.get(rid, 1)}")
+    if decisions or human:
+        write_private_json(synced_file(), marks)
+        said.insert(0, f"decisions to D-{marks['decisions']}, human checklist to H-{marks['human']}")
+    write_private_json(records_file(), recs)
+    print(f"JIRA_SYNCED: {'; '.join(said)}")
+
 
 
 # ---------- Bitbucket: the merge queue ----------
@@ -2869,7 +3197,7 @@ def save_merge_queue(records):
 
 # Fields of one attempt to join the queue. A new attempt starts without them; `left_heads` stays across attempts.
 ATTEMPT_FIELDS = ("outcome", "classify_by", "retry_pending", "departure", "return_why", "queued_seen_at",
-                  "build_seen_at", "build", "position", "length", "left_at", "head_moved")
+                  "build_seen_at", "build", "position", "length", "left_at", "head_moved", "gated_by", "gated_at")
 # The most of a failed build's log `merge-classify` reads.
 FLAKY_LOG_BYTES = 5 * 1024 * 1024
 
@@ -3156,6 +3484,81 @@ def bb_review_blocker(st, p, pr):
     return None
 
 
+def checklist_gates(records, prs, queue, entries, out, attention):
+    """Checklist gates (`human --gate-pr`): a PR that waits on a person's checklist item joins no queue until
+    `human --done` releases it. A PR in the queue is taken out first, and `MERGE_HOLD #<pr>: waits on H-<n>` is claimed
+    only once Bitbucket shows it out of the queue and no add may still reach it; until then the line says it is being
+    taken out. Its record turns `gated`, which keeps a parked worker parked. Returns the PRs to leave alone this pass:
+    held, or unreadable."""
+    gates = open_gates()
+    for key in [k for k, r in records.items() if r.get("state") == "gated" and int(k) not in gates]:
+        rec = records.pop(key)
+        out.append(f"MERGE_WAIT #{key}: {', '.join(rec.get('gated_by') or ['its checklist item'])} is done; it goes "
+                   "through the gates again")
+    gated = set()
+    for p, ids in sorted(gates.items()):
+        key, why = str(p), f"waits on {', '.join(ids)}"
+        rec = records.get(key) or {}
+        try:
+            forget_pr(p)
+            pr = pr_view(p)
+        except RuntimeError as e:
+            gated.add(p)
+            attention.append(f"MERGE_HOLD #{p}: {why}; it couldn't be read ({str(e)[:80]}), so nothing joins the queue")
+            continue
+        if pr["state"] != "OPEN":
+            # Merged or closed by hand: the follow pass settles a record in flight; a gated one is settled here.
+            if rec.get("state") == "gated":
+                if pr["state"] == "MERGED":
+                    rec.update(state="merged", merged_at=stamp(), merged_head=pr["headSha"])
+                    note_merged(rec.get("item") or prs.get(p), p)
+                else:
+                    rec.update(state="closed")
+                attention.append(f"ATTENTION merge: #{p} was {'merged' if pr['state'] == 'MERGED' else 'closed'} while "
+                                 f"it waited on {', '.join(ids)}")
+            continue
+        if not bb_run_owns(pr):
+            attention.append(f"ATTENTION merge: a checklist gate names #{p}, which isn't one of the run's PRs; nothing "
+                             "was written to Bitbucket")
+            continue
+        gated.add(p)
+        state = rec.get("state")
+
+        def gate_record():
+            records[key] = {**new_attempt(rec), "pr": p, "item": rec.get("item") or prs.get(p) or key_from_branch(
+                pr.get("headRefName")), "head": rec.get("head") or pr["headSha"], "state": "gated", "gated_by": ids,
+                "gated_at": rec.get("gated_at") or stamp()}
+        try:
+            entry = entries().get(p)
+            if entry is not None:
+                bb_api("DELETE", queue_path(queue(), "queue", p))
+            adding = state in ("posting", "unsure") or (
+                state == "pending" and str(queue_task(rec).get("task_status") or "").upper() == "PENDING")
+        except (RuntimeError, TypeError) as e:
+            attention.append(f"MERGE_HOLD #{p}: {why}; taking it out of the queue (a read or the take-out call failed: "
+                             f"{str(e)[:80]}; the next tick tries again)")
+            continue
+        if entry is not None:
+            gate_record()
+            attention.append(f"MERGE_HOLD #{p}: {why}; taking it out of the queue")
+            continue
+        if adding:
+            if state == "posting":
+                rec["state"] = "unsure"  # the merge call's answer was lost, as the follow pass would say
+            attention.append(f"MERGE_HOLD #{p}: {why}; taking it out of the queue (an add may still reach it, and is "
+                             "taken out if it does)")
+            continue
+        if state == "queued" and not int(rec.get("absent") or 0):
+            rec["absent"] = 1
+            attention.append(f"MERGE_HOLD #{p}: {why}; taking it out of the queue (it isn't in the queue this tick; "
+                             "checking again next tick)")
+            continue
+        if state in ("pending", "queued", "cleared", "gated"):
+            gate_record()
+        attention.append(f"MERGE_HOLD #{p}: {why}")
+    return gated
+
+
 # PRs the current merge pass found in the queue with their branch on origin at the queued head. Only these may have
 # their worker parked: a record from an earlier pass, or a branch that couldn't be read, may hide a later push.
 _QUEUE_VERIFIED = set()
@@ -3259,11 +3662,13 @@ def bb_merge_step(st, items, out, attention):
         attention.append(f"RELEASED #{p}: {head} goes through the gates next")
     ms["skip_seen"] = sorted(skip)
 
+    gated = checklist_gates(records, prs, queue, entries, out, attention)
+
     # Follow what is in flight. A `ui` record is a head that passed the gates and waits for a person to press "Add to
     # merge queue": followed once it is in the queue at that head, taken out at any other.
     queued = []
     for key, rec in sorted(records.items()):
-        if rec.get("state") not in ("posting", "pending", "queued", "ui"):
+        if rec.get("state") not in ("posting", "pending", "queued", "ui") or int(key) in gated:
             continue
         p = int(key)
         try:
@@ -3425,7 +3830,8 @@ def bb_merge_step(st, items, out, attention):
     passed = set()
     for p, n in sorted(prs.items()):
         rec = records.get(str(p)) or {}
-        if p in skip or known_finished(p) or rec.get("state") in ("posting", "pending", "queued", "merged", "unsure"):
+        if p in gated or p in skip or known_finished(p) or rec.get("state") in ("posting", "pending", "queued", "merged",
+                                                                                "unsure"):
             continue
         try:
             pr = pr_view(p)
@@ -4577,8 +4983,9 @@ def close_worker(n, rt, why):
 
 PARK_PHASES = ("pr-open", "review-loop", "done")
 # A record in these states means the PR is still on its way to a merge; the merge step follows it without the worker.
-# A `ui` record waits for a person to press "Add to merge queue", which the worker can't do either.
-PARK_KEEP = ("posting", "pending", "queued", "merged", "held", "ui")
+# A `ui` record waits for a person to press "Add to merge queue", and a `gated` one for a person's checklist item
+# (`human --gate-pr`): the worker can do neither.
+PARK_KEEP = ("posting", "pending", "queued", "merged", "held", "ui", "gated")
 
 
 def park_worker(it, rt, out):
@@ -5259,9 +5666,8 @@ def tick(roles=True):
         # After the merge step, so a PR merged in this tick is owed its Jira move in this tick's lines.
         jira_pending_lines(st, tree, attention)
         jira_todo_lines(st, items, tree, stale, attention)
-        sync = jira_sync_line()
-        if sync:
-            attention.append(sync)
+        sync = jira_sync_lines()
+        attention.extend(sync)
         owed = bool(jira_pending()) or bool(sync)
 
     counts = {}
@@ -5398,6 +5804,7 @@ def end_of_tick_checks(st, items, out, attention, roles):
             ("models", lambda: model_checks(st, items, out, attention)),
         ]
     checks += [
+        ("notify", lambda: notify_round(out, attention)),
         ("safety denials", lambda: safety_denial_lines(st, attention)),
         ("goals", lambda: goal_lines(out, attention)),
         ("shared failures", lambda: shared_failures(st, attention)),
@@ -5656,8 +6063,10 @@ def human_from_question(n, rt):
     if not title:
         return None
     full = title
-    if len(title) > 80:
-        title = title[:77].rsplit(" ", 1)[0] + "..."
+    # The checklist file's headings hold a whole sentence; the GitHub checklist issue keeps its short ones.
+    most = HUMAN_TITLE_MAX if jira_on() else 80
+    if len(title) > most:
+        title = title[:most - 3].rsplit(" ", 1)[0] + "..."
     body = "\n".join(rest).strip() or full  # a one-line item keeps its whole text, whatever the title cut
     if DRY:
         return f"HUMAN_ADDED {ref(n)} (dry run): would add {title!r} to the human checklist and answer the worker"
@@ -8877,9 +9286,28 @@ def decision_log():
     return pathlib.Path(conf["file"]).expanduser() if conf.get("file") else None
 
 
-def decide_to_file(conf, tickets, title, body_file, decided_by, source, dry, session=None):
-    """The owner's preference (2026-11-09): decisions go to a markdown log in the session folder, not to
-    GitHub issues. One numbered section per decision, appended under a lock so workers can write at once."""
+# A date or a time at the end of `--decided-by`, which the clock gives instead: "the user, 2030-01-02 10:00 UTC".
+DATE_TAIL = re.compile(r"[\s,;:(-]*(?:\b(?:on|at)\s+)?(?:\d{4}-\d\d-\d\d(?:[T ]\d{1,2}:\d\d(?::\d\d(?:\.\d+)?)?)?|"
+                       r"\d{1,2}:\d\d(?::\d\d)?)\s*(?:Z|UTC|GMT|[+-]\d\d:?\d\d)?\)?\s*\Z", re.I)
+THEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9-]{0,39}\Z")
+
+
+def split_decided_by(text):
+    """(who, dropped): `--decided-by` without the date or time at its end, and what was dropped."""
+    who, dropped = text.strip(), []
+    while True:
+        m = DATE_TAIL.search(who)
+        if not m or not who[:m.start()].strip():
+            break
+        dropped.insert(0, who[m.start():].strip(" ,;:()-"))
+        who = who[:m.start()].rstrip()
+    return who, " ".join(dropped)
+
+
+def decide_to_file(conf, tickets, title, body_file, decided_by, source, dry, session=None, minor=False, theme=None):
+    """Decisions go to a markdown log in the run folder, not to GitHub issues. One numbered section per decision,
+    appended under a lock so workers can write at once. Who decided and when are separate fields: the time comes from
+    the clock. A minor decision (`## D-<n> (minor): ...`) stays in the log only, never in Jira."""
     content = pathlib.Path(body_file).read_text().strip()
     err = check_decision_body(content)
     if err:
@@ -8888,6 +9316,10 @@ def decide_to_file(conf, tickets, title, body_file, decided_by, source, dry, ses
     title = title.strip()
     refs = " and ".join(f"{ref(t)}" for t in tickets)
     who = decided_by or session_author(session) or f"the worker for {refs}"
+    if decided_by:
+        who, dropped = split_decided_by(decided_by)
+        if dropped:
+            print(f"NOTE: dropped {dropped!r} from --decided-by; the time comes from the clock")
     log = decision_log()
     with FileLock(DIR / ".decisions.lock"):
         text = log.read_text() if log.exists() else (
@@ -8896,11 +9328,14 @@ def decide_to_file(conf, tickets, title, body_file, decided_by, source, dry, ses
             + "\n\nTo accept a decision, leave it. To change one, open a follow-up ticket and name the decision.\n"
         )
         n = len(re.findall(r"^## D-\d+", text, flags=re.M)) + 1
-        for m in re.finditer(r"^## D-(\d+): (.+)$", text, flags=re.M):
-            if m.group(2).strip() == title:
+        for m in DECISION_HEADING.finditer(text):
+            if m.group(3).strip() == title:
                 print(f"DECISION D-{m.group(1)} {log} (already recorded)")
                 return
-        entry = [f"\n## D-{n}: {title}\n", f"**Ticket:** {refs} · **Decided by:** {who}, {stamp()[:16].replace('T', ' ')} UTC"]
+        meta = [f"**Ticket:** {refs}", f"**Decided by:** {who}", f"**Decided at:** {stamp()[:16].replace('T', ' ')} UTC"]
+        if theme:
+            meta.append(f"**Theme:** {theme}")
+        entry = [f"\n## D-{n}{' (minor)' if minor else ''}: {title}\n", " · ".join(meta)]
         if source:
             entry.append(f"**Original record:** {source}")
         entry += ["", content, ""]
@@ -8909,18 +9344,28 @@ def decide_to_file(conf, tickets, title, body_file, decided_by, source, dry, ses
             return
         log.parent.mkdir(parents=True, exist_ok=True)
         log.write_text(text.rstrip("\n") + "\n" + "\n".join(entry))
-    print(f"DECISION D-{n} {log}")
+    print(f"DECISION D-{n}{' (minor)' if minor else ''} {log}")
 
 
-def cmd_decide(tickets, title, body_file, labels, decided_by, source, dry, session=None):
-    """Record a default. `session` is the target of the session that runs it, which the decision is recorded as by."""
+def cmd_decide(tickets, title, body_file, labels, decided_by, source, dry, session=None, minor=False, theme=None):
+    """Record a default. `session` is the target of the session that runs it, which the decision is recorded as by.
+    `minor` and `theme` are for the decision log only."""
     conf = CFG.get("decisions")
+    if theme is not None and not THEME_RE.match(theme):
+        sys.exit("--theme takes one word, such as `caching`: letters, digits and hyphens, at most 40")
     if conf and conf.get("file"):
-        return decide_to_file(conf, tickets, title, body_file, decided_by, source, dry, session)
+        return decide_to_file(conf, tickets, title, body_file, decided_by, source, dry, session, minor,
+                              theme.lower() if theme else None)
     if jira_on():
         sys.exit("config.json has no `decisions.file`; record the default in the PR description instead")
     if not conf or not conf.get("index"):
         sys.exit("config.json has no `decisions.index`; record the default in the PR description instead")
+    if minor:
+        sys.exit("decide --minor keeps a decision in the local log only, and this run records decisions as GitHub "
+                 "issues: record it without --minor, or set `decisions.file`")
+    if theme:
+        sys.exit("decide --theme is for the decision log (`decisions.file`), which `decisions --digest` reads; record it "
+                 "without --theme")
     content = pathlib.Path(body_file).read_text().strip()
     err = check_decision_body(content)
     if err:
@@ -8958,6 +9403,41 @@ def cmd_decide(tickets, title, body_file, labels, decided_by, source, dry, sessi
         attach_sub_issue(index, n)
         add_to_project(url, conf.get("project"))
     print(f"DECISION {ref(n)} {url}")
+
+
+def cmd_decisions_digest():
+    """The decision log as markdown, read-only: per theme (`decide --theme`), or without one per ticket's parent in
+    the Jira snapshot, else per ticket, the count and the titles of the decisions that aren't minor; then how many are
+    minor."""
+    log = decision_log()
+    if not log:
+        sys.exit("decisions --digest reads the decision log: set `decisions.file`")
+    entries = decision_entries()
+    issues = ((jira_snapshot() or {}).get("issues") or {}) if jira_on() else {}
+    themes, others = {}, {}
+    for e in entries:
+        if e["minor"]:
+            continue
+        if e["theme"]:
+            themes.setdefault(f"theme {e['theme']}", []).append(e)
+            continue
+        ticket = e["tickets"][0] if e["tickets"] else "no ticket"
+        parent = (issues.get(ticket) or {}).get("parent")
+        if parent:
+            summary = CONTROL_CHARS.sub(" ", str((issues.get(parent) or {}).get("summary") or "")).strip()[:80]
+            label = f"under {parent}" + (f" ({summary})" if summary else "")
+        else:
+            label = ticket
+        others.setdefault(label, []).append(e)
+    heading = (CFG.get("decisions") or {}).get("heading") or f"epic {ref(CFG['epic'])}"
+    lines = [f"# Decisions digest: {heading}", ""]
+    for label, found in [*themes.items(), *others.items()]:
+        lines += [f"## {label}: {len(found)} decision{'' if len(found) == 1 else 's'}", ""]
+        lines += [f"- D-{e['n']}: {e['title']}" + (f" ({', '.join(e['tickets'])})" if e["tickets"] else "") for e in found]
+        lines.append("")
+    minor = sum(e["minor"] for e in entries)
+    lines.append(f"Minor decisions: {minor}" + (f", in {log}" if minor else ""))
+    print("\n".join(lines))
 
 
 def add_to_project(url, project):
@@ -9153,13 +9633,238 @@ def add_human(title, content, dry=False, say=print):
     return hs["issue"], k, True
 
 
-def cmd_human(title, body_file, dry):
+def human_id(text):
+    """An argparse type: `H-<n>`, as its number."""
+    m = re.fullmatch(r"H-([1-9][0-9]*)", str(text).strip())
+    if not m:
+        raise argparse.ArgumentTypeError(f"{text!r} isn't a checklist item id such as H-4")
+    return int(m.group(1))
+
+
+def cmd_human(title, body_file, dry, amend=None, gate=None, done=None):
+    """Add a checklist item; with the checklist file (`tracker: jira`) also amend one (`--amend`), hold a PR on a new
+    one (`--gate-pr`), or tick one and release what it holds (`--done`). Only the orchestrator holds or releases a PR,
+    on the user's own word: every session the run starts carries `ORCH_TARGET`, and shares the user's sign-in."""
+    flag = "--amend" if amend else "--gate-pr" if gate is not None else "--done" if done else None
+    if flag in ("--gate-pr", "--done") and ("ORCH_TARGET" in os.environ or ancestor_targets()):
+        sys.exit(f"REFUSED: human {flag} is the orchestrator's: only it holds or releases a PR, on the user's own word")
+    if flag and not jira_on():
+        sys.exit(f"human {flag} needs the checklist file (`tracker: jira`); the GitHub checklist issue is edited on GitHub")
+    if done:
+        if title or body_file:
+            sys.exit("human --done takes only the item: --done H-<n>")
+        return done_human(done, dry)
+    if amend:
+        if title or not body_file:
+            sys.exit("human --amend H-<n> takes --body-file only: the item keeps its title")
+        return amend_human(amend, pathlib.Path(body_file).read_text(), dry)
+    if not (title and body_file):
+        sys.exit("give --title and --body-file")
+    if gate is not None:
+        return gate_pr(gate, title, pathlib.Path(body_file).read_text(), dry)
     try:
         issue, k, added = add_human(title, pathlib.Path(body_file).read_text(), dry)
     except RuntimeError as e:
         sys.exit(str(e))
     if added:
         print(f"HUMAN H-{k}: {title} ({issue})" if jira_on() else f"HUMAN #{issue} item {k}: {title}")
+
+
+# ---------- notify: messages to the user, and the user's replies ----------
+
+
+NOTIFY_KEYS = ("notify.command", "notify.replies_command", "notify.reply_from")
+NOTIFY_SECONDS = 30
+NOTIFY_TRIES = 3
+NOTIFY_BATCH = 5
+NOTIFY_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
+REPLY_BYTES = 1024 * 1024
+
+
+def notify_conf():
+    """`notify`, checked: {"command", "replies_command", "reply_from"}, each None when unset. A command is an argv list,
+    run without a shell. `configure` calls it, so a bad value stops every command."""
+    conf = CFG.get("notify")
+    found = {"command": None, "replies_command": None, "reply_from": None}
+    if conf is None:
+        return found
+    if not isinstance(conf, dict):
+        sys.exit("`notify` must be an object with `command`, and optionally `replies_command` and `reply_from`")
+    for name in ("command", "replies_command"):
+        argv = conf.get(name)
+        if argv is None:
+            continue
+        if isinstance(argv, str):
+            sys.exit(f"`notify.{name}` must be an argv list such as [\"/path/to/send\", \"--to\", \"me\"], not a string: "
+                     "it runs without a shell")
+        if not (isinstance(argv, list) and argv and all(plain_text(a) for a in argv)):
+            sys.exit(f"`notify.{name}` must be a non-empty list of arguments")
+        found[name] = list(argv)
+    who = conf.get("reply_from")
+    if who is not None and not plain_text(who):
+        sys.exit("`notify.reply_from` must be the account your own replies come from")
+    if found["replies_command"] and not who:
+        sys.exit("`notify.replies_command` needs `notify.reply_from`: only a reply from that account counts")
+    found["reply_from"] = who
+    return found
+
+
+def notify_dir():
+    return DIR / "notify"
+
+
+def outbox_file():
+    return notify_dir() / "outbox.jsonl"
+
+
+def write_private_text(path, text):
+    """Write `path` through a temporary file and a rename, readable by the owner only."""
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as fh:
+        fh.write(text)
+    os.chmod(tmp, 0o600)
+    tmp.replace(path)
+
+
+def read_outbox():
+    try:
+        rows = outbox_file().read_text().splitlines()
+    except OSError:
+        return []
+    found = []
+    for row in rows:
+        try:
+            m = json.loads(row)
+        except ValueError:
+            continue
+        if isinstance(m, dict) and isinstance(m.get("id"), str) and isinstance(m.get("text"), str):
+            found.append(m)
+    return found
+
+
+def write_outbox(msgs):
+    write_private_text(outbox_file(), "".join(json.dumps(m, sort_keys=True) + "\n" for m in msgs))
+
+
+def notify_trusted():
+    """Whether every `notify` key equals its trust record: neither command runs while one differs, or isn't recorded."""
+    rec = read_json_dict(trust_file())
+    now = trust_values(CFG)
+    return all(k in rec and rec[k] == now[k] for k in NOTIFY_KEYS)
+
+
+def send_notice(argv, m):
+    """Run `notify.command` once for message `m`, with its text on standard input and its id in `ORCH_NOTIFY_ID`:
+    (True, "") or (False, why). Its output may hold anything, so only its exit code is kept."""
+    try:
+        p = subprocess.run(argv, input=m["text"], capture_output=True, text=True, timeout=NOTIFY_SECONDS,
+                           env={**os.environ, "ORCH_NOTIFY_ID": m["id"]})
+    except subprocess.TimeoutExpired:
+        return False, f"no answer in {NOTIFY_SECONDS} s"
+    except OSError as e:
+        return False, f"couldn't start it: {e.strerror or type(e).__name__}"
+    return (True, "") if p.returncode == 0 else (False, f"exit {p.returncode}")
+
+
+def deliver(msgs, ids, argv):
+    """Send the pending messages named in `ids`, oldest first, until one fails; the outbox is written after each, so a
+    crash repeats at most the message being sent. Delivery is at least once: the id lets the command drop a repeat.
+    Returns the failure, or None."""
+    for m in msgs:
+        if m["id"] not in ids or m.get("state") != "pending":
+            continue
+        ok, why = send_notice(argv, m)
+        m.update(tries=int(m.get("tries") or 0) + 1, last_try=stamp())
+        if ok:
+            m.update(state="sent", sent_at=stamp())
+            m.pop("error", None)
+        else:
+            m["error"] = why
+        write_outbox(msgs)
+        if not ok:
+            return why
+    return None
+
+
+def cmd_notify(text):
+    """Send the user a message through `notify.command`, after writing it to the outbox; a failed send is retried each
+    tick."""
+    argv = notify_conf()["command"]
+    if not argv:
+        sys.exit("notify needs `notify.command` in config.json")
+    m = {"id": f"{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}-{uuid.uuid4().hex[:6]}", "text": text,
+         "state": "pending", "tries": 0, "at": stamp()}
+    with FileLock(DIR / ".notify.lock"):
+        msgs = [*read_outbox(), m]
+        write_outbox(msgs)
+        if not notify_trusted():
+            print(f"NOTIFY {m['id']}: in the outbox, not sent: a `notify` key differs from its trust record (see "
+                  "`ATTENTION config`); the first tick after `orch.py set` records it sends it")
+            return
+        failed = deliver(msgs, {m["id"]}, argv)
+    print(f"NOTIFY {m['id']}: " + (f"not sent ({failed}); each tick tries again" if failed else "sent"))
+
+
+def notify_round(out, attention):
+    """Each tick: send what the outbox still holds, and read the user's replies. Neither command runs in a dry run, or
+    while a `notify` key differs from its trust record, which `ATTENTION config` names."""
+    conf = notify_conf()
+    if DRY or not (conf["command"] or conf["replies_command"]) or not notify_trusted():
+        return
+    if conf["command"]:
+        with FileLock(DIR / ".notify.lock"):
+            msgs = read_outbox()
+            pending = [m["id"] for m in msgs if m.get("state") == "pending"][:NOTIFY_BATCH]
+            if pending:
+                deliver(msgs, set(pending), conf["command"])
+            unsent = [m for m in msgs if m.get("state") == "pending" and int(m.get("tries") or 0) >= NOTIFY_TRIES]
+        if unsent:
+            attention.append(f"NOTIFY_FAILED: {len(unsent)} message(s) unsent; the last try: {unsent[-1].get('error')}")
+    if conf["replies_command"]:
+        read_replies(conf, out, attention)
+
+
+def read_replies(conf, out, attention):
+    """Save each new reply from `notify.reply_from` to `notify/replies/<id>.txt`, and name the file in a `REPLY` line;
+    the line never holds the reply's text. A reply from anyone else, or an id seen before, is dropped."""
+    try:
+        p = subprocess.run(conf["replies_command"], capture_output=True, timeout=NOTIFY_SECONDS, stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        out.append(f"NOTIFY: `notify.replies_command` gave no answer in {NOTIFY_SECONDS} s; no replies read")
+        return
+    except OSError as e:
+        out.append(f"NOTIFY: `notify.replies_command` couldn't start: {e.strerror or type(e).__name__}")
+        return
+    if p.returncode:
+        out.append(f"NOTIFY: `notify.replies_command` failed (exit {p.returncode}); no replies read")
+        return
+    seen_file = notify_dir() / "seen.json"
+    seen = set(x for x in read_json_dict(seen_file).get("ids") or [] if isinstance(x, str))
+    new, other = [], 0
+    for row in p.stdout[:REPLY_BYTES].decode("utf-8", errors="replace").splitlines():
+        try:
+            r = json.loads(row)
+        except ValueError:
+            continue
+        if not isinstance(r, dict):
+            continue
+        rid, text = r.get("id"), r.get("text")
+        if not (isinstance(rid, str) and NOTIFY_ID_RE.match(rid) and isinstance(text, str)) or rid in seen:
+            continue
+        seen.add(rid)
+        new.append(rid)
+        if r.get("from") != conf["reply_from"]:
+            other += 1
+            continue
+        write_private_text(notify_dir() / "replies" / f"{rid}.txt", text)
+        attention.append(f"REPLY {rid}: saved to notify/replies/{rid}.txt")
+    if new:
+        write_private_json(seen_file, {"ids": sorted(seen)})
+    if other:
+        out.append(f"NOTIFY: dropped {other} reply(ies) from an account other than `notify.reply_from`")
+
 
 
 # ---------- housekeeping commands ----------
@@ -9689,10 +10394,24 @@ def build_parser():
     d.add_argument("--decided-by")
     d.add_argument("--source")
     d.add_argument("--dry-run", action="store_true")
+    d.add_argument("--minor", action="store_true", help="with `decisions.file`: keep it in the log only, never in Jira")
+    d.add_argument("--theme", help="with `decisions.file`: one word that `decisions --digest` groups it under")
+    dg = sub.add_parser("decisions", help="with `decisions.file`: read the decision log")
+    dg.add_argument("--digest", action="store_true", required=True,
+                    help="per theme, parent or ticket: the count and titles, then the count of minor ones")
     hu = sub.add_parser("human")
-    hu.add_argument("--title", required=True)
-    hu.add_argument("--body-file", required=True)
+    hu.add_argument("--title")
+    hu.add_argument("--body-file")
     hu.add_argument("--dry-run", action="store_true")
+    one = hu.add_mutually_exclusive_group()
+    one.add_argument("--amend", type=human_id, metavar="H-N", help="with the checklist file: give the item new steps")
+    one.add_argument("--gate-pr", type=int, metavar="PR",
+                     help="with the checklist file: add the item, and keep the PR out of the merge queue until --done")
+    one.add_argument("--done", type=human_id, metavar="H-N",
+                     help="with the checklist file: tick the item, and release the PRs it holds")
+    no = sub.add_parser("notify", help="with `notify.command`: send the user a message")
+    no.add_argument("text", nargs="?")
+    no.add_argument("--file")
     ro = sub.add_parser("roles")
     ro_sub = ro.add_subparsers(dest="roles_cmd", required=True)
     rs = ro_sub.add_parser("start")
@@ -9768,9 +10487,13 @@ def build_parser():
     jq.add_argument("--subtree", type=key_list, default=[],
                     help="with --delta: also search each key's whole subtree, comma-separated")
     sub.add_parser("bb-smoke", help="read-only Bitbucket checks: account, open PRs, CI on main, merge queue")
-    js = sub.add_parser("jira-synced", help="record the decisions and checklist items mirrored into jira.records_issue")
-    js.add_argument("--decisions", help="the last decision mirrored, D-<n>")
-    js.add_argument("--human", help="the last checklist item mirrored, H-<n>")
+    js = sub.add_parser("jira-synced", help="record the decisions and checklist items mirrored into Jira")
+    js.add_argument("--decisions", help="description mode: the last decision mirrored, D-<n>")
+    js.add_argument("--human", help="description mode: the last checklist item mirrored, H-<n>")
+    js.add_argument("--map", action="append", default=[], metavar="ID=KEY",
+                    help="per-entry mode: the issue you created for an entry, such as D-12=ACME-345")
+    js.add_argument("--updated", action="append", default=[], metavar="ID",
+                    help="an entry whose Jira copy you brought up to date, such as H-2")
     br = sub.add_parser("bb-review", help="post a review job's review and record it (only from inside that job)")
     br.add_argument("--job", required=True)
     br.add_argument("--pr", type=int, required=True)
@@ -9794,7 +10517,7 @@ def build_parser():
 
 
 # The tick skips a run when another holds the lock. Commands that change state or config wait
-# for it. `decide` and `human` take their own lock, so a worker's decision never waits for a tick.
+# for it. `decide`, `human` and `notify` take their own lock, so a worker's decision never waits for a tick.
 SKIP_IF_BUSY = {"tick", "health", "reviewers"}
 WAIT_FOR_LOCK = {"answer", "queue", "hold", "release", "unblock", "set", "rule", "rerender", "switch-model", "fresh-session", "review",
                  "merge-retry", "jira-synced", "merge-classify", "release-pr"}
@@ -9844,6 +10567,8 @@ def session_refusal(args, targets, configured):
                     f"{', '.join(sorted(allowed)) or 'no orch.py command'}")
     if targets and args.cmd == "decide" and args.decided_by:
         return "REFUSED: --decided-by is the orchestrator's; a session's decision is recorded as its own"
+    if targets and args.cmd == "decide" and args.minor:
+        return "REFUSED: --minor is the orchestrator's; a session's decision is mirrored into Jira"
     return None
 
 
@@ -9930,9 +10655,13 @@ def dispatch(args):
         cmd_say(args.target, text_arg(args))
     elif args.cmd == "decide":
         cmd_decide(args.ticket, args.title, args.body_file, args.label, args.decided_by, args.source, args.dry_run,
-                   session=args.session)
+                   session=args.session, minor=args.minor, theme=args.theme)
+    elif args.cmd == "decisions":
+        cmd_decisions_digest()
     elif args.cmd == "human":
-        cmd_human(args.title, args.body_file, args.dry_run)
+        cmd_human(args.title, args.body_file, args.dry_run, args.amend, args.gate_pr, args.done)
+    elif args.cmd == "notify":
+        cmd_notify(text_arg(args))
     elif args.cmd == "roles":
         if args.roles_cmd == "start":
             cmd_roles_start(args.role, args.prompt_file, args.name)
@@ -10011,7 +10740,7 @@ def dispatch(args):
     elif args.cmd == "bb-smoke":
         cmd_bb_smoke()
     elif args.cmd == "jira-synced":
-        cmd_jira_synced(args.decisions, args.human)
+        cmd_jira_synced(args.decisions, args.human, args.map, args.updated)
     elif args.cmd == "bb-ci":
         cmd_bb_ci(args.pr)
     elif args.cmd == "bb-review":
