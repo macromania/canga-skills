@@ -48,6 +48,7 @@ Under Claude Code, which gives a session no folder, make one such as
 ├── http-cache/         # stored GitHub replies and their ETags
 ├── finished-prs.json   # PRs that merged or closed, which the passes over every run PR skip
 ├── loop.json, wake-state.json  # the loop's process, the orchestrator's workspace, what woke it
+├── trust-keys.json     # the trust keys as `orch.py set` last wrote them
 ├── rex-session.json   # under Rex: the run's session, by id, whatever an agent renamed it to
 ├── health-state.json, denials-state.json  # nudges and restarts; how far each Claude Code log was read for denials
 ├── verify/             # with allow_merge_without_ci: each local verification's log and result
@@ -213,16 +214,43 @@ Each `tick`:
 
 A tick that finds another orch.py command running prints `BUSY` and stops.
 Commands that change state or config wait up to five minutes for the lock, then
-print `BUSY` and exit 1. `decide` and `human` take their own lock, so workers can
-record decisions during a tick. The tick saves its state right after starting
+print `BUSY` and exit 1. `decide` and `human` take their own lock, so a worker
+records a decision during a tick. The tick saves its state right after starting
 workers and again at the end, so a tick killed during its slower checks never
 starts the same item twice.
+
+The trust keys decide who and what the run trusts: `allow_unattended_workers`,
+`worker_rules`, `reviewers.rules`, `bitbucket.trusted_accounts`, `merge.enabled`,
+`merge.title_prefix`, `merge.skip_prs`, `merge.flaky_signatures`, `notify.command`,
+`notify.replies_command` and `notify.reply_from`. `set` and `rule add` record what
+they write in `trust-keys.json`. The first tick records them all, and a tick after
+an upgrade records the keys the file lacks; each says so once in an
+`ATTENTION config` line. Any other change, by hand or by a session, shows as
+`ATTENTION config: <key> changed outside orch.py set` on every tick until it's
+recorded.
+
+Sessions the run starts with its hooks on (`events`, or `hooks`) carry
+`ORCH_TARGET`: an item, or a Reviewer or Merger slot. Such a session may run only
+the commands its brief names; `orch.py` exits with `REFUSED: <command> is the
+orchestrator's` for any other. On Linux it also reads `ORCH_TARGET` from the start
+environment of every parent process, so `env -i` doesn't hide a session. The hook
+refuses the same commands by subcommand, and `env -i`, `env -` and
+`env --ignore-environment`. Neither the orchestrator's own session nor the loop
+carries `ORCH_TARGET`. Options are never abbreviated: `--decided` is no
+`--decided-by`. Every session runs as the same user, so this stops a session's
+direct commands, not a script it writes and runs.
+
+| Session | Its `orch.py` commands |
+|---|---|
+| a worker | `decide` (with no `--decided-by`: the decision is recorded as by the worker for its item); with `forge: bitbucket` also `bb-reply` and `bb-ci` |
+| a Bitbucket review job | a worker's, and `bb-review` and `bb-resolve` |
+| a GitHub review job, a long-lived Reviewer, the Merger | none |
 
 The other commands:
 
 | Command | Does |
 |---|---|
-| `status` | prints every item |
+| `status` | prints every item, with a queued PR's place in the merge queue |
 | `skills` | prints where each companion skill's `SKILL.md` is, and exits 1 with the install command if one is missing; needs no `--dir` |
 | `mux detect` | names the multiplexer a new run should use and why; needs no `--dir` |
 | `mux check [--adapter <name or file>]` | the live probe: creates a target, runs a command in it, reads it back, closes it; prints an adapter file's SHA-256 for the user's approval |
@@ -243,10 +271,10 @@ The other commands:
 | `switch-model <n>` | restarts worker `n` into the configured model, keeping its session |
 | `fresh-session <n>` | restarts worker `n` in a new session; the old one's credits still count |
 | `rerender` | rewrites the active workers' briefs after a rule or config change |
-| `set <key> <value>`, `rule add <text>`, `rule list` | changes the config without hand-editing JSON |
-| `report [--json]` | the finish summary: items, PRs, lines, decisions, hours, AI credits and dollars |
+| `set <key> <value>`, `rule add <text>`, `rule list` | changes the config without hand-editing JSON, and records a trust key it changes |
+| `report [--json]` | the finish summary: items, PRs, lines, decisions, hours, AI credits and dollars; with `forge: bitbucket`, the observed merge-queue wait and build times |
 | `loop start`, `loop run [--once] [--dry-run]`, `loop status`, `loop stop` | with `events`: starts the loop from the orchestrator's workspace, runs it (or one round), checks it, or ends it |
-| `merge-retry <pr>` | lets the merge step run CI, or its local verification, again on a head that failed or got stuck, and stops comments from other accounts until now from holding the merge |
+| `merge-retry <pr>` | lets the merge step run CI, or its local verification, again on a head that failed or got stuck, and stops comments from other accounts until now from holding the merge. With `forge: bitbucket`, a PR that left the queue joins it again at the same head; one still on its way into the queue, or in it, does that if it leaves at that head |
 | `verify-run <pr> <head> --job <id>` | the local verification of one PR head; the merge step starts it, so you don't |
 
 Run `tick --dry-run` once before the first real tick. After `rule add` or `set`,
@@ -292,7 +320,9 @@ The keys:
 | `bitbucket.pr_tool_hint`, `bitbucket.ci_hint` | how workers open a PR, and read a failed build, in this repository |
 | `bitbucket.merge_commands` | the repository's own queue scripts; the hook refuses them in every session |
 | `merge.title_prefix` | the prefix every run PR's title starts with, `<prefix> <KEY>: <summary>`; needed with `merge.enabled` |
-| `merge.skip_prs` | PR numbers the merge step leaves alone, in place of GitHub's `orchestrator-merge` label |
+| `merge.skip_prs` | PR numbers the merge step leaves alone, in place of GitHub's `orchestrator-merge` label; the merge step reads it again once the tick holds the run lock |
+| `merge.flaky_signatures` | known flaky queue build failures, each `{"name", "pattern", "paths"}`: a regular expression for the failed step's log, and globs of the area such a failure belongs to. With it, a PR that leaves the queue waits for `merge-classify` instead of going back to its worker. Off by default |
+| `merge.classify_minutes` | how long a departure waits for `merge-classify` before its worker hears (30) |
 | `human_checklist.file` | the checklist file (`<run>/human-checklist.md`); with `tracker: jira`, `human` and `HUMAN:` questions write `H-<n>` items there |
 | `reviewers.auto_start` | `false` starts no review job until you set it to `true` |
 
@@ -308,8 +338,9 @@ jira/snapshot.json   # the last complete import: every issue's summary, status c
 jira/pending.json    # items whose PR merged before Jira showed them Done
 jira/synced.json     # the last D-<n> and H-<n> you mirrored into jira.records_issue
 reviews/<pr>.json    # each review job's record: head, patch id, verdict, its comments
-merge-queue.json     # each PR's merge-queue attempt: posting, pending, queued, merged, left, unsure, ui
-trust-keys.json      # the trust keys as `orch.py set` last wrote them
+merge-queue.json     # each PR's merge-queue attempt: posting, pending, queued, merged, left, unsure, ui; its place
+                     # in the queue, when the tick first saw it there and its build, and why it left
+merge-retries.json   # each head that joined the queue again after leaving it, by `merge-retry` or as a flaky build
 bb-commits.json      # full commit ids of the PRs' short ones
 ```
 
@@ -325,7 +356,9 @@ The commands:
 | `bb-ci --pr <pr>` | CI on the PR's head; exits 0 passed, 1 failed, 2 waiting |
 | `bb-review --job <id> --pr <pr> --head <sha> --verdict <v> --body-file <f> [--findings-file <f>] [--dry-run]` | a review job posts its review: a summary ending in its marker, one inline comment per finding, the record, and its result file. Only that job's own session may. Run again after a failure, it posts only what is missing |
 | `bb-reply --pr <pr> --to <comment> --body-file <f> [--dry-run]` | a worker's reply on its own PR |
-| `bb-resolve --pr <pr> --comment <id> [--dry-run]` | resolves a comment; a review finding only from inside that PR's review job |
+| `bb-resolve --pr <pr> --comment <id> [--dry-run]` | resolves a comment: you any comment but a review finding, a review job a finding of its own PR too |
+| `merge-classify <pr> --log-file <f>` | with `merge.flaky_signatures`: classifies the queue build a PR left the queue with, from the failed step's log you saved. A signature's pattern matches the log, the PR's changes (from its merge base with main) touch none of that signature's `paths`, and the head had no flaky retry yet: the PR joins the queue again at the same head (`RERUN_SUGGESTED`), with every hold still in place. Otherwise its worker gets the build (`NOT_FLAKY`). It refuses a PR whose head or recorded build moved since it left. It reads at most 5 MB of the log, runs only the patterns on it, and prints only a signature's name |
+| `release-pr <pr>` | takes a PR off `merge.skip_prs`, as `set` would, and drops its `held`, `left` or `cleared` record at a head the PR no longer shows; a record of an add that may still land stays for the merge step. Prints `RELEASED` |
 
 A review counts only while its summary comment stands as posted: by the run
 account, after its job began, unedited, with the marker of its record. Each
@@ -360,3 +393,28 @@ push. Each tick reads the run's branch heads with `git ls-remote`. When a queued
 PR's branch has moved, it takes the PR out of the queue, and queues it again
 only after the PR shows its branch head and that head passes the gates. When the
 branch heads can't be read, nothing is taken out, and no worker is parked.
+
+Each tick stores a queued PR's place in the whole queue, other teams' PRs
+included, and the tick that first saw it there and first saw its build; `status`
+and the `SUMMARY` show `queued <place>/<length> for <m>m`, and `report` the median
+and 90th percentile of the wait and the build of PRs that merged, apart. Ticks come
+minutes apart, so these are observed times. In queue order, it checks each queued
+head against main with `git merge-tree` and names one that conflicts, once per pair
+of heads: the queue's build fails on it at the front.
+
+A PR that leaves the queue without merging gets one outcome, recorded in its
+record's `outcome`, which only the merge step and `merge-classify` set:
+
+- `retry`: `merge-retry` ran while it was queued (`retry_pending`), or
+  `merge-classify` found a flaky build. It joins the queue again at the same head,
+  and a parked worker stays parked. A gate that stops that add, or a refused add,
+  turns it into `return`, with the gate's reason.
+- `classify`: `merge.flaky_signatures` is set and the head had no retry yet. The
+  worker hears nothing until `merge-classify` runs, or `merge.classify_minutes`
+  pass; a parked worker stays parked meanwhile, and its slot goes to new work.
+- `return`: everything else. The worker gets the queue build's link, and a parked
+  one restarts in the next free slot. A second failure at a head that had a flaky
+  retry is `NOT_FLAKY` at once.
+
+A parked worker also comes back when its PR's head moved, the PR closed, or the
+merge call's answer was lost (`unsure`).

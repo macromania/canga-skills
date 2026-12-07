@@ -55,7 +55,8 @@ The script does this. Do it by hand the same way.
    `orch.py` also puts `ORCH_HOOK`, `ORCH_RUN_DIR`, `ORCH_TARGET` and
    `ORCH_BRIEF` before the command, which turn on the run's hooks for that
    session alone, and pastes the command as one paste, so no character in a
-   path or title can press Enter early.
+   path or title can press Enter early. `ORCH_TARGET` also limits the session to
+   the `orch.py` commands its brief names (`references/mechanics.md`).
 5. **Check it started:** within a minute, the session log (see
    `references/harnesses.md`) should show the worker viewing its brief and writing its status
    file.

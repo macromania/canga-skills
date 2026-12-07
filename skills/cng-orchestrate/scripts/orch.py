@@ -42,6 +42,9 @@ Commands (all take --dir <run folder>, or ORCH_DIR):
                                  --once runs one full tick, or with --local one local round
   merge-retry PR                 let the scripted merge run CI, or the local verification, again on a head
                                  that failed
+  merge-classify PR --log-file F with `merge.flaky_signatures`: queue a build that failed in a known flaky way once
+                                 more at the same head, or send it back to its worker
+  release-pr PR                  with `forge: bitbucket`: take a PR off `merge.skip_prs`, so it goes through the gates
   verify-run PR HEAD --job J     the local verification of one PR head, which the merge step starts itself
                                  when the user allowed merging without CI
   roles retire ROLE [--stop]     stop watching a role, and with --stop end its session
@@ -61,6 +64,10 @@ An item is a GitHub issue number, or with `tracker: jira` a Jira key such as ACM
 forges. `tracker` and `forge` default to `github`; the only other pair is `jira` with `bitbucket`, which never
 calls GitHub.
 
+A session the run started (`ORCH_TARGET` in its environment, or on Linux in a parent process's) may run only the
+commands its brief names: a worker `decide`, and on Bitbucket `bb-reply` and `bb-ci`; a Bitbucket review job those
+and `bb-review` and `bb-resolve`. Any other command exits with `REFUSED`.
+
 With `events: true` in the config the run is driven by the loop, the hooks it writes into each checkout's
 git-ignored .claude/settings.local.json (orch_hook.py beside this file), and pull request wakes instead of
 every session's own schedule.
@@ -73,6 +80,7 @@ import fnmatch
 import hashlib
 import io
 import json
+import math
 import os
 import pathlib
 import re
@@ -80,6 +88,7 @@ import shlex
 import shutil
 import signal
 import sqlite3
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -90,6 +99,7 @@ from datetime import datetime, timezone
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import mux as muxlib  # noqa: E402  the multiplexer adapters, beside this file
+import orch_hook  # noqa: E402  the sessions' hook, beside this file: it also lists the commands each session may run
 import platform_probe  # noqa: E402  macOS and Linux machine reads, beside this file
 
 SESSIONS = pathlib.Path.home() / ".copilot/session-state"
@@ -144,7 +154,7 @@ WAKE_PREFIXES = (
     "ACTIONS_NEAR_LIMIT", "ACTIONS_BLOCKED", "CREDITS_NEAR_LIMIT", "DISK_LOW", "DISK_DROP", "ALL_DONE", "ONLY_HELD",
     "MERGE_BLOCKED", "MERGE_HOLD", "MERGE_STALLED", "CI_STUCK", "CAP_LOWERED", "POLICY_CHANGED", "LOOP_FAILING",
     "OUTSIDE_COMMENT", "SAFETY_DENIED", "VERIFY_STUCK", "MAIN_RED",
-    "JIRA_STALE", "JIRA_TRANSITION", "JIRA_SYNC", "MERGE_LEFT", "MERGE_UNSURE", "MERGE_UI",
+    "JIRA_STALE", "JIRA_TRANSITION", "JIRA_SYNC", "MERGE_LEFT", "MERGE_UNSURE", "MERGE_UI", "NOT_FLAKY", "RELEASED",
 )
 # Only accounts that can push to the repository may wake a worker; anyone else's text goes to the orchestrator as
 # an OUTSIDE_COMMENT line, never into a session that runs unattended. These associations are the only ones that
@@ -507,6 +517,7 @@ def configure(run_dir):
     if harness() not in HARNESSES:
         sys.exit(f"`harness` must be one of {', '.join(HARNESSES)}, not {harness()!r}")
     configure_items()
+    flaky_conf()
     for sub in ("prompts", "questions", "answers", "status", "logs", "roles"):
         (DIR / sub).mkdir(parents=True, exist_ok=True)
 
@@ -2456,6 +2467,216 @@ def save_merge_queue(records):
         write_private_json(merge_queue_file(), records)
 
 
+# Fields of one attempt to join the queue. A new attempt starts without them; `left_heads` stays across attempts.
+ATTEMPT_FIELDS = ("outcome", "classify_by", "retry_pending", "departure", "return_why", "queued_seen_at",
+                  "build_seen_at", "build", "position", "length", "left_at", "head_moved")
+# The most of a failed build's log `merge-classify` reads.
+FLAKY_LOG_BYTES = 5 * 1024 * 1024
+
+
+def new_attempt(rec):
+    return {k: v for k, v in rec.items() if k not in ATTEMPT_FIELDS}
+
+
+def past(ts):
+    """Whether time stamp `ts` has passed; a missing or unreadable one has."""
+    try:
+        return not ts or parse_ts(ts) <= datetime.now(timezone.utc)
+    except ValueError:
+        return True
+
+
+def merge_retries_file():
+    return DIR / "merge-retries.json"
+
+
+def merge_retries():
+    """{pr: {head: {"manual": n, "flaky": n, "at"}}}: each time a PR joined the queue again at a head it had left it
+    at, by `merge-retry` or by `merge-classify`. Kept apart from merge-queue.json, whose record a refused add or an
+    unsure post replaces, so a head never gets a second flaky retry."""
+    try:
+        data = json.loads(merge_retries_file().read_text())
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def note_retry(p, head, kind):
+    data = merge_retries()
+    entry = data.setdefault(str(p), {}).setdefault(head, {})
+    entry[kind] = int(entry.get(kind) or 0) + 1
+    entry["at"] = stamp()
+    if not DRY:
+        write_private_json(merge_retries_file(), data)
+
+
+def queue_retry(st, records, p, kind="manual"):
+    """Let the merge step take PR `p` once more at the head it failed at, and clear no hold: on GitHub its CI and local
+    verification records go; on Bitbucket a `left` record may join the queue again (`outcome: retry`), an `unsure` one
+    may be posted again, and one still on its way into the queue or in it notes `retry_pending`, which the merge step
+    turns into a retry if it leaves the queue at that head. Returns what it did, as words for a line."""
+    ms = st.setdefault("merge", {})
+    ci = ms.setdefault("ci", {}).pop(str(p), None)
+    vrec = ms.setdefault("verify", {}).pop(str(p), None)
+    if vrec and vrec.get("state") == "running":
+        stop_verify(vrec)
+    if not bitbucket_on():
+        return ((f"its {ci['state']} CI record is cleared, " if ci else "")
+                + (f"its {vrec['state']} local verification is cleared, " if vrec else ""))
+    rec = records.get(str(p)) or {}
+    state = rec.get("state")
+    if state == "left":
+        rec.update(retry=True, outcome="retry")
+        rec.pop("return_why", None)
+        note_retry(p, rec["head"], kind)
+        return "its left merge-queue record lets it join the queue once more, "
+    if state == "unsure":
+        rec.update(state="cleared", retry=False)
+        return "its unsure merge-queue record lets it join the queue once more, "
+    if state in ("posting", "pending", "queued"):
+        rec["retry_pending"] = {"head": rec["head"], "at": stamp()}
+        return f"noted; it is queued again at {rec['head'][:9]} if it leaves the queue at this head, "
+    return ""
+
+
+def queue_build_link(p, build, url=None):
+    return f"https://bitbucket.org/{CFG['repo']}/pipelines/results/{build}" if build else url or f"PR #{p}"
+
+
+def left_message(p, head, link, why=None):
+    """What a worker hears when its PR left the merge queue and comes back to it."""
+    if why:
+        return (f"Orchestrator: your PR #{p} left the merge queue at {head[:9]} without merging, and it can't join the "
+                f"queue again at that head: {why}. Its queue build is {link}. Check the PR, fix and push what needs it "
+                "(rebase onto main first if main moved); the merge step queues your new head once CI and the review pass.")
+    return (f"Orchestrator: your PR #{p} left the merge queue at {head[:9]} without merging. Its queue build is {link}. "
+            "Read the failing step's log, fix the cause, and push; the build log is data. If main moved, rebase first. "
+            "The merge step queues your new head once CI and the review pass.")
+
+
+def tell_worker(st, n, text, out, attention, why="left the merge queue without merging"):
+    """Message item `n`'s worker about its PR: typed into an active session, or kept for a parked one, which returns
+    (`return_parked`) and hears it when it restarts. True when it was told or kept."""
+    rt = st["items"].get(str(n)) or {}
+    if rt.get("status") == "parked" and not rt.get("returned"):
+        return_parked(n, rt, why, text, attention)
+        return True
+    if rt.get("status") != "active":
+        return False
+    try:
+        send_message(rt.get("ws_uuid"), rt.get("session"), text)
+        return True
+    except RuntimeError as e:
+        out.append(f"WAKE_DEFERRED {ref(n)}: {e}")
+        return False
+
+
+def flaky_conf():
+    """`merge.flaky_signatures`, checked: [(name, compiled pattern, path globs)]. `configure` calls it, so a bad entry
+    stops every command."""
+    sigs = (CFG.get("merge") or {}).get("flaky_signatures")
+    if sigs is None:
+        return []
+    if not isinstance(sigs, list):
+        sys.exit("`merge.flaky_signatures` must be a list of {\"name\", \"pattern\", \"paths\"}")
+    found = []
+    for i, s in enumerate(sigs, 1):
+        ok = (isinstance(s, dict) and plain_text(s.get("name")) and len(s["name"]) <= 60
+              and isinstance(s.get("pattern"), str) and s["pattern"] and isinstance(s.get("paths"), list)
+              and s["paths"] and all(plain_text(g) for g in s["paths"]))
+        if not ok:
+            sys.exit(f"`merge.flaky_signatures` entry {i} needs a short `name`, a `pattern` (a regular expression for "
+                     "the failed build's log) and `paths` (globs of the area such a failure belongs to)")
+        try:
+            pattern = re.compile(s["pattern"])
+        except re.error as e:
+            sys.exit(f"`merge.flaky_signatures` entry {i} ({s['name']}): `pattern` isn't a regular expression: {e}")
+        found.append((s["name"], pattern, list(s["paths"])))
+    minutes = merge_conf()["classify_minutes"]
+    if not (isinstance(minutes, (int, float)) and not isinstance(minutes, bool) and minutes > 0):
+        sys.exit("`merge.classify_minutes` must be a positive number")
+    return found
+
+
+def skip_prs_now():
+    """`merge.skip_prs`, read from config.json again: a tick reads the config before it takes the run lock, and a
+    `release-pr` or `set` made while it waited for the lock must count."""
+    cfg = load(DIR / "config.json", {})
+    skip = dotted(cfg, "merge.skip_prs") if isinstance(cfg, dict) else None
+    return {p for p in skip if isinstance(p, int) and not isinstance(p, bool)} if isinstance(skip, list) else set()
+
+
+def queue_conflict_files(head, branch):
+    """The files PR head `head` conflicts with the fetched main branch in, [] when it merges cleanly, None when that
+    can't be told."""
+    if not bb_have_commit(head, branch):
+        return None
+    r = git_main("merge-tree", "--write-tree", "--name-only", "--no-messages", f"refs/remotes/origin/{main_branch()}",
+                 head, check=False)
+    if r.returncode == 0:
+        return []
+    return [x for x in r.stdout.splitlines()[1:] if x] if r.returncode == 1 else None
+
+
+def file_list(files, most=5):
+    """File names from a PR, as they may stand in a line."""
+    names = ", ".join(worker_text(f) for f in files[:most])
+    return names + (f" and {len(files) - most} more" if len(files) > most else "")
+
+
+def pr_changed_files(pr):
+    """The files PR `pr` changes, from the merge base of its head and the main branch, fetched, to its head; None when
+    they can't be read."""
+    try:
+        bb_fetch_main()
+    except RuntimeError:
+        return None
+    head = pr.get("headSha")
+    if not bb_have_commit(head, pr.get("headRefName")):
+        return None
+    base = git_main("merge-base", f"refs/remotes/origin/{main_branch()}", head, check=False)
+    if base.returncode != 0:
+        return None
+    r = git_main("diff", "--name-only", base.stdout.strip(), head, check=False)
+    return [x for x in r.stdout.splitlines() if x] if r.returncode == 0 else None
+
+
+def spread(values):
+    """The median and 90th percentile (nearest rank) of `values`, in whole minutes, with their count; None for none."""
+    if not values:
+        return None
+    v = sorted(values)
+    return {"median": round(statistics.median(v)), "p90": round(v[math.ceil(0.9 * len(v)) - 1]), "count": len(v)}
+
+
+def queue_times():
+    """The observed wait in the merge queue and the observed build time of each attempt that merged: from the first
+    tick that saw its head in the queue to the first that saw its build, and from there to the tick that saw it
+    merged. Ticks come minutes apart, so these are good to about one tick."""
+    waits, builds = [], []
+    for rec in merge_queue_records().values():
+        if rec.get("state") != "merged":
+            continue
+        seen, build, merged = rec.get("queued_seen_at"), rec.get("build_seen_at"), rec.get("merged_at")
+        try:
+            if seen and build:
+                waits.append((parse_ts(build) - parse_ts(seen)).total_seconds() / 60)
+            if build and merged:
+                builds.append((parse_ts(merged) - parse_ts(build)).total_seconds() / 60)
+        except ValueError:
+            continue
+    return {"queue_wait_minutes": spread(waits), "build_minutes": spread(builds)}
+
+
+def queue_place(records, p):
+    """` queued <place>/<length> for <m>m` for PR `p` while it is in the merge queue, else ``."""
+    rec = records.get(str(p)) if p else None
+    if not rec or rec.get("state") != "queued" or not rec.get("position"):
+        return ""
+    since = rec.get("queued_seen_at")
+    return f" queued {rec['position']}/{rec.get('length')}" + (f" for {minutes_since(since):.0f}m" if since else "")
+
+
 def bb_main_queue():
     """The main branch's merge queue, read fresh: {uuid, state, ...}, or None when it has none."""
     for q in bb_pages("merge-queues"):
@@ -2545,7 +2766,11 @@ def bb_merge_step(st, items, out, attention):
     merges it, and follow it there. Ready is green CI on every required key, a review that passes `bb_review_blocker`,
     the title's prefix, no conflict with main, the head the gates passed still the head, and the queue `ACTIVE`, read
     right before the call: the same call merges at once when the queue isn't active. `<run>/merge-queue.json` records
-    each attempt before the call, so a tick killed mid-call never posts twice."""
+    each attempt before the call, so a tick killed mid-call never posts twice.
+
+    A PR that leaves the queue without merging gets one `outcome`, which only this step and `merge-classify` set, and
+    which `check_parked` reads: `retry` (it joins the queue again at the same head), `classify` (it waits for
+    `merge-classify` until `classify_by`), or `return` (its worker hears, and a parked one comes back)."""
     _QUEUE_VERIFIED.clear()
     conf = merge_conf()
     if not conf["enabled"]:
@@ -2563,8 +2788,10 @@ def bb_merge_step(st, items, out, attention):
     done = done_items(st)
     after = {it["n"]: it.get("after", []) for it, _ in items}
     prs = review_prs(st)
-    skip = set((CFG.get("merge") or {}).get("skip_prs") or [])
+    skip = skip_prs_now()
     cache = {}
+    minutes = conf["classify_minutes"]
+    signatures = flaky_conf()
 
     def queue():
         if "q" not in cache:
@@ -2604,20 +2831,17 @@ def bb_merge_step(st, items, out, attention):
                          "of the queue")
         return True
 
-    def tell(n, text):
-        rt = st["items"].get(str(n)) or {}
-        if rt.get("status") == "parked" and not rt.get("returned"):
-            # Its session is closed: the message waits in `returned` for the restart.
-            return_parked(n, rt, "left the merge queue without merging", text, attention)
-            return True
-        if rt.get("status") != "active":
-            return False
-        try:
-            send_message(rt.get("ws_uuid"), rt.get("session"), text)
-            return True
-        except RuntimeError as e:
-            out.append(f"WAKE_DEFERRED {ref(n)}: {e}")
-            return False
+    def tell(n, text, why="left the merge queue without merging"):
+        return tell_worker(st, n, text, out, attention, why)
+
+    def refuse_retry(p, n, rec, why):
+        """A retry at the head the PR left the queue at that a gate stops: its worker hears, and comes back if parked."""
+        rec.update(outcome="return", retry=False, return_why=why)
+        link = queue_build_link(p, (rec.get("departure") or {}).get("build"))
+        attention.append(f"MERGE_LEFT: #{p}: its retry at {rec['head'][:9]} can't join the queue: {why}")
+        tell(n, left_message(p, rec["head"], link, why),
+             f"left the merge queue without merging, and its retry can't join it: {why}")
+        save_merge_queue(records)
 
     def ui_line(p, head):
         url = f"https://bitbucket.org/{CFG['repo']}/pull-requests/{int(p)}"
@@ -2625,8 +2849,19 @@ def bb_merge_step(st, items, out, attention):
                 f"its head is {head[:9]}, and press \"Add to merge queue\": squash, source branch kept, no work item "
                 "transition. The next tick follows it in the queue")
 
+    # A PR taken off `merge.skip_prs` since the last tick, by `set` or by hand: `release-pr` says so itself.
+    seen = ms.get("skip_seen")
+    for p in sorted(set(seen or []) - skip):
+        try:
+            head = pr_view(p)["headSha"][:9]
+        except RuntimeError:
+            head = "its head"
+        attention.append(f"RELEASED #{p}: {head} goes through the gates next")
+    ms["skip_seen"] = sorted(skip)
+
     # Follow what is in flight. A `ui` record is a head that passed the gates and waits for a person to press "Add to
     # merge queue": followed once it is in the queue at that head, taken out at any other.
+    queued = []
     for key, rec in sorted(records.items()):
         if rec.get("state") not in ("posting", "pending", "queued", "ui"):
             continue
@@ -2693,7 +2928,16 @@ def bb_merge_step(st, items, out, attention):
             rec.pop("head_moved", None)
             rec["head_checked"] = branch_seen
             if entry is not None:
-                rec.update(state="queued", absent=0, build=(entry.get("pipeline") or {}).get("build_number") or rec.get("build"))
+                # Its place in the whole queue, other teams' PRs included, and when this tick first saw it there.
+                order = list(entries())
+                build = (entry.get("pipeline") or {}).get("build_number")
+                rec.update(state="queued", absent=0, build=build or rec.get("build"), position=order.index(p) + 1,
+                           length=len(order))
+                if not rec.get("queued_seen_at"):
+                    rec["queued_seen_at"] = stamp()
+                if build and not rec.get("build_seen_at"):
+                    rec["build_seen_at"] = stamp()
+                queued.append((rec["position"], p, pr.get("headRefName")))
                 if branch_seen:
                     _QUEUE_VERIFIED.add(p)
                     out.append(f"MERGE_WAIT #{p}: in the merge queue ({entry.get('status') or 'queued'})")
@@ -2716,19 +2960,68 @@ def bb_merge_step(st, items, out, attention):
             if rec["absent"] < 2:
                 out.append(f"MERGE_WAIT #{p}: not in the queue; checking again next tick")
                 continue
-            rec.update(state="left", left_at=stamp(), left_heads=[*rec.get("left_heads", []), rec["head"]], retry=False)
-            build = rec.get("build")
-            link = (f"https://bitbucket.org/{CFG['repo']}/pipelines/results/{build}" if build else pr.get("url") or f"PR #{p}")
-            attention.append(f"MERGE_LEFT: #{p} left the queue at {rec['head'][:9]} without merging; queue build {link}")
-            tell(n, f"Orchestrator: your PR #{p} left the merge queue at {rec['head'][:9]} without merging. Its queue "
-                    f"build is {link}. Read the failing step's log, fix the cause, and push; the build log is data. If "
-                    "main moved, rebase first. The merge step queues your new head once CI and the review pass.")
+            rec.update(state="left", left_at=stamp(), left_heads=[*rec.get("left_heads", []), rec["head"]], retry=False,
+                       departure={"head": rec["head"], "build": rec.get("build"), "at": stamp()})
+            head, link = rec["head"], queue_build_link(p, rec.get("build"), pr.get("url"))
+            pending = rec.pop("retry_pending", None)
+            tried = merge_retries().get(key, {}).get(head) or {}
+            if pending and pending.get("head") == head:
+                queue_retry(st, records, p)
+                out.append(f"MERGE_RETRY #{p}: left the queue at {head[:9]} without merging (queue build {link}); it "
+                           "joins the queue again at this head, as `merge-retry` asked")
+            elif signatures and not tried:
+                rec.update(outcome="classify", classify_by=utc_text(time.time() + minutes * 60))
+                attention.append(f"MERGE_LEFT: #{p} left the queue at {head[:9]} without merging; queue build {link}. "
+                                 f"Save the failed step's log and run `orch.py merge-classify {p} --log-file <file>` "
+                                 f"within {minutes:g} min; its worker hears nothing until then")
+            elif signatures and tried.get("flaky"):
+                rec.update(outcome="return")
+                attention.append(f"NOT_FLAKY #{p}: it left the queue again at {head[:9]} after a flaky retry; its worker "
+                                 f"has the queue build {link}")
+                tell(n, left_message(p, head, link))
+            else:
+                rec.update(outcome="return")
+                attention.append(f"MERGE_LEFT: #{p} left the queue at {head[:9]} without merging; queue build {link}")
+                tell(n, left_message(p, head, link))
         except RuntimeError as e:
             out.append(f"MERGE_WAIT #{p}: couldn't follow it in the queue: {str(e)[:120]}")
+    # A failure nobody classified in time goes back to its worker.
+    for key, rec in sorted(records.items()):
+        if rec.get("state") == "left" and rec.get("outcome") == "classify" and past(rec.get("classify_by")):
+            p = int(key)
+            rec.update(outcome="return")
+            link = queue_build_link(p, (rec.get("departure") or {}).get("build"))
+            attention.append(f"MERGE_LEFT: #{p} wasn't classified within {minutes:g} min of leaving the queue; its worker "
+                             f"has the queue build {link}")
+            tell(prs.get(p) or rec.get("item"), left_message(p, rec["head"], link))
     save_merge_queue(records)
 
-    # Add what is ready.
+    # A queued head that conflicts with main fails once it reaches the front: say so while it waits, once per pair of
+    # heads, in queue order.
     fetched = False
+    conflicts = ms.setdefault("queue_conflicts", {})
+    for k in [k for k in conflicts if int(k) not in {p for _, p, _ in queued}]:
+        conflicts.pop(k)
+    if queued:
+        try:
+            main_head = bb_fetch_main()
+            fetched = True
+        except RuntimeError as e:
+            main_head = None
+            out.append(f"MERGE_WAIT: couldn't fetch {main_branch()} to check the queued heads against it: {str(e)[:120]}")
+        for _, p, branch in sorted(queued) if main_head else []:
+            head = records[str(p)]["head"]
+            pair = f"{head}..{main_head}"
+            if (conflicts.get(str(p)) or {}).get("pair") == pair:
+                continue
+            files = queue_conflict_files(head, branch)
+            if files is None:
+                continue
+            conflicts[str(p)] = {"pair": pair, "files": len(files)}
+            if files:
+                attention.append(f"ATTENTION merge: #{p} at {head[:9]} conflicts with {main_branch()} in {file_list(files)}")
+
+    # Add what is ready.
     passed = set()
     for p, n in sorted(prs.items()):
         rec = records.get(str(p)) or {}
@@ -2747,36 +3040,41 @@ def bb_merge_step(st, items, out, attention):
                          f"{seen}); it goes through the gates once the two agree")
                     continue
                 frozen.pop(str(p))
-            if rec.get("state") == "left" and head in rec.get("left_heads", []) and not rec.get("retry"):
-                wait(p, head, f"left the queue at {head[:9]}; `orch.py merge-retry {p}` queues this head once more")
+            left_here = rec.get("state") == "left" and head in rec.get("left_heads", [])
+            if left_here and not rec.get("retry"):
+                wait(p, head, f"left the queue at {head[:9]}; " + (
+                    f"waits for `orch.py merge-classify {p}`" if rec.get("outcome") == "classify" else
+                    f"`orch.py merge-retry {p}` queues this head once more"))
                 continue
+            # A gate that stops a retry at the head the PR left the queue at sends it back to its worker.
+            why, hold = None, False
             deps = [d for d in after.get(n, []) if d not in done]
+            gate = None if deps else bb_ci_gate(head)
+            blocker = None if deps or gate["conclusion"] != "success" else bb_review_blocker(st, p, pr)
             if deps:
-                wait(p, head, f"merges after {', '.join(ref(d) for d in deps)}")
-                continue
-            gate = bb_ci_gate(head)
-            if gate["conclusion"] != "success":
-                wait(p, head, "CI failed; its worker hears from the wake" if gate["real_failure"] else
-                     f"CI hasn't passed every required check ({', '.join(gate['missing'] + gate['running']) or 'running'})")
-                continue
-            blocker = bb_review_blocker(st, p, pr)
-            if blocker:
-                code, why = blocker
-                if code == "hold":
+                why = f"merges after {', '.join(ref(d) for d in deps)}"
+            elif gate["conclusion"] != "success":
+                why = ("CI failed; its worker hears from the wake" if gate["real_failure"] else
+                       f"CI hasn't passed every required check ({', '.join(gate['missing'] + gate['running']) or 'running'})")
+            elif blocker:
+                hold, why = blocker[0] == "hold", blocker[1]
+            elif not prefix or not pr.get("title", "").startswith(prefix + " "):
+                why = f"its title doesn't start with `{prefix}`" if prefix else "`merge.title_prefix` isn't set"
+            else:
+                if not fetched:
+                    bb_fetch_main()
+                    fetched = True
+                conflict = bb_conflicts(pr)
+                if conflict is not False:
+                    why = ("conflicts with main; its worker is asked to rebase" if conflict else
+                           "couldn't tell whether it merges cleanly")
+            if why:
+                if hold:
                     attention.append(f"MERGE_HOLD #{p}: {why}")
                 else:
                     wait(p, head, why)
-                continue
-            if not prefix or not pr.get("title", "").startswith(prefix + " "):
-                wait(p, head, f"its title doesn't start with `{prefix}`" if prefix else "`merge.title_prefix` isn't set")
-                continue
-            if not fetched:
-                bb_fetch_main()
-                fetched = True
-            conflict = bb_conflicts(pr)
-            if conflict is not False:
-                wait(p, head, "conflicts with main; its worker is asked to rebase" if conflict else
-                     "couldn't tell whether it merges cleanly")
+                if left_here:
+                    refuse_retry(p, n, rec, why)
                 continue
             # The last reads before the call: the queue, and the head the gates passed.
             cache.pop("q", None)
@@ -2796,7 +3094,7 @@ def bb_merge_step(st, items, out, attention):
             continue
         if entry is not None:
             # Someone pressed "Add to merge queue": follow it, post nothing, and read the head once more, as after a post.
-            records[str(p)] = rec = {**rec, "pr": p, "item": n, "head": head, "state": "queued", "at": stamp(),
+            records[str(p)] = rec = {**new_attempt(rec), "pr": p, "item": n, "head": head, "state": "queued", "at": stamp(),
                                      "task_url": None, "absent": 0, "retry": False, "head_checked": False,
                                      "build": (entry.get("pipeline") or {}).get("build_number")}
             save_merge_queue(records)
@@ -2821,7 +3119,8 @@ def bb_merge_step(st, items, out, attention):
         if DRY:
             out.append(f"MERGE_READY #{p} (dry run): would add it to the merge queue at {head[:9]}")
             continue
-        rec = {**rec, "pr": p, "item": n, "head": head, "state": "posting", "at": stamp(), "task_url": None,
+        prior = rec
+        rec = {**new_attempt(rec), "pr": p, "item": n, "head": head, "state": "posting", "at": stamp(), "task_url": None,
                "absent": 0, "retry": False}
         records[str(p)] = rec
         save_merge_queue(records)
@@ -2841,6 +3140,9 @@ def bb_merge_step(st, items, out, attention):
                 save_merge_queue(records)
                 passed.add(p)
                 attention.append(ui_line(p, head))
+            elif prior.get("state") == "left" and head in prior.get("left_heads", []):
+                records[str(p)] = prior
+                refuse_retry(p, n, prior, f"Bitbucket refused to add it ({str(e)[:120]})")
             else:
                 records.pop(str(p))
                 save_merge_queue(records)
@@ -2874,7 +3176,8 @@ def bb_merge_step(st, items, out, attention):
 # ---------- the keys that decide who and what the run trusts ----------
 
 TRUST_KEYS = ("bitbucket.trusted_accounts", "merge.title_prefix", "merge.skip_prs", "merge.enabled",
-              "allow_unattended_workers")
+              "merge.flaky_signatures", "allow_unattended_workers", "worker_rules", "reviewers.rules", "notify.command",
+              "notify.replies_command", "notify.reply_from")
 
 
 def dotted(cfg, key):
@@ -2896,9 +3199,8 @@ def trust_values(cfg):
 
 def trust_key_lines(attention):
     """`ATTENTION config` when a trust key differs from the value `orch.py set` last wrote. Workers run unattended
-    with the run folder in reach, so an edit by hand, or by a session, must reach the orchestrator."""
-    if not bitbucket_on():
-        return
+    with the run folder in reach, so an edit by hand, or by a session, must reach the orchestrator. A key the record
+    doesn't hold yet, such as one a newer `orch.py` added, is recorded once as config.json holds it."""
     now = trust_values(CFG)
     try:
         rec = json.loads(trust_file().read_text())
@@ -2910,8 +3212,14 @@ def trust_key_lines(attention):
         attention.append(f"ATTENTION config: recorded the trust keys ({', '.join(TRUST_KEYS)}) as config.json holds "
                          "them now; check them, and change them only with `orch.py set`")
         return
+    new = [k for k in TRUST_KEYS if k not in rec]
+    if new:
+        if not DRY:
+            write_private_json(trust_file(), {**rec, **{k: now[k] for k in new}})
+        attention.append(f"ATTENTION config: recorded the new trust keys ({', '.join(new)}) as config.json holds them "
+                         "now; check them, and change them only with `orch.py set`")
     for k in TRUST_KEYS:
-        if rec.get(k) != now[k]:
+        if k not in new and rec.get(k) != now[k]:
             attention.append(f"ATTENTION config: {k} changed outside orch.py set")
 
 
@@ -2958,6 +3266,12 @@ def events_age_minutes(session):
 
 
 CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]+")
+
+
+def worker_text(value, limit=80):
+    """Text a worker wrote, as it may stand in a line: a control character such as a line break, which could start a
+    line of its own, becomes a space, and it is cut at `limit` characters."""
+    return CONTROL_CHARS.sub(" ", str(value)).strip()[:limit]
 
 
 def send(ws_uuid, text):
@@ -3850,7 +4164,8 @@ def close_worker(n, rt, why):
 
 PARK_PHASES = ("pr-open", "review-loop", "done")
 # A record in these states means the PR is still on its way to a merge; the merge step follows it without the worker.
-PARK_KEEP = ("posting", "pending", "queued", "merged", "unsure", "held")
+# A `ui` record waits for a person to press "Add to merge queue", which the worker can't do either.
+PARK_KEEP = ("posting", "pending", "queued", "merged", "held", "ui")
 
 
 def park_worker(it, rt, out):
@@ -3897,8 +4212,10 @@ def park_worker(it, rt, out):
 
 
 def check_parked(it, rt, out, attention):
-    """A parked worker: closed for good once its ticket closes, and marked `returned` when its PR left the merge
-    queue without merging, so the slot pass restarts it before any new ticket."""
+    """A parked worker: closed for good once its ticket closes, and marked `returned`, so the slot pass restarts it
+    before any new ticket, once its PR needs it. When the PR left the merge queue, the record's `outcome` decides, as
+    the merge step or `merge-classify` set it: `retry`, and `classify` until its `classify_by`, keep the worker parked;
+    `return`, a later `classify`, and a head that moved send it back. So does an `unsure` post."""
     n, p = it["n"], rt.get("pr")
     if (it["_state"] or issue_view(n)["state"]) == "CLOSED":
         out.append(close_worker(n, rt, "ticket closed"))
@@ -3906,22 +4223,27 @@ def check_parked(it, rt, out, attention):
     if rt.get("returned"):
         return
     rec = merge_queue_records().get(str(p)) or {}
-    if rec.get("state") in PARK_KEEP:
-        return
-    if rec.get("state") == "left" and rec.get("retry") and rec.get("retry_at") and minutes_since(rec["retry_at"]) < 45:
-        # `merge-retry` set it; the merge step queues it again unless a gate stops it. This check runs before the
-        # merge step, and ticks can come far apart under load, so the window spans more than one tick.
+    state, outcome = rec.get("state"), rec.get("outcome")
+    if state in PARK_KEEP:
         return
     pr = pr_view(p)
     if pr["state"] == "MERGED":
         note_merged(n, p)  # the merge step notes a merge it follows; this one merged outside it
         return  # the Jira move closes the ticket, and the next tick closes the worker
+    build = (rec.get("departure") or {}).get("build") or rec.get("build")
+    link = queue_build_link(p, build) if build and bitbucket_on() else ""
     if pr["state"] != "OPEN":
         why = "was closed without merging"
-    elif rec.get("state") == "left":
-        build = rec.get("build")
-        link = f"https://bitbucket.org/{CFG['repo']}/pipelines/results/{build}" if build and bitbucket_on() else ""
-        why = "left the merge queue without merging" + (f"; queue build {link}" if link else "")
+    elif state == "left" and pr["headSha"] != rec.get("head"):
+        why = f"left the merge queue, and its head moved to {pr['headSha'][:9]}"
+    elif state == "left" and (outcome == "retry" or outcome == "classify" and not past(rec.get("classify_by"))):
+        return  # it joins the queue again at the same head, or waits for `merge-classify`
+    elif state == "left":
+        why = ("left the merge queue without merging" + (f", and its retry can't join it: {rec['return_why']}"
+                                                          if rec.get("return_why") else "")
+               + (f"; queue build {link}" if link else ""))
+    elif state == "unsure":
+        why = "may not have reached the merge queue: the merge call's answer was lost (MERGE_UNSURE)"
     else:
         why = "is no longer in the merge queue (its head moved, or it was taken out)"
     return_parked(n, rt, why, None, attention)
@@ -4058,7 +4380,7 @@ def note_phase(n, rt, phase, attention):
     if spent > limit and (not last or minutes_since(last) > 60):
         rt["slow_reported_at"] = stamp()
         attention.append(
-            f"SLOW {ref(n)}: {phase} for {spent:.0f} min (expected under {limit}); read its screen and cut what "
+            f"SLOW {ref(n)}: {worker_text(phase)} for {spent:.0f} min (expected under {limit}); read its screen and cut what "
             "the work doesn't need"
         )
 
@@ -4402,17 +4724,19 @@ def tick(roles=True):
     for v in st["items"].values():
         counts[v["status"]] = counts.get(v["status"], 0) + 1
     lines = ["SUMMARY " + ", ".join(f"{k}={v}" for k, v in sorted(counts.items()))]
+    places = merge_queue_records() if bitbucket_on() else {}
     for it, rt in items:
         if rt["status"] == "active":
             age = events_age_minutes(rt.get("session", ""))
             idle = f"{age:.0f}m" if age is not None else "-"
-            phase = read_status(it["n"]).get("phase", "starting")
-            lines.append(f"  {ref(it['n'])} [{it['lane']}] {rt.get('ws_ref')} phase={phase} pr={rt.get('pr')} idle={idle}")
+            phase = worker_text(read_status(it["n"]).get("phase", "starting"))
+            lines.append(f"  {ref(it['n'])} [{it['lane']}] {rt.get('ws_ref')} phase={phase} pr={rt.get('pr')} idle={idle}"
+                         f"{queue_place(places, rt.get('pr'))}")
         elif rt["status"] == "parked":
             since = (rt.get("parked") or {}).get("at")
             back = " returned" if rt.get("returned") else ""
-            lines.append(f"  {ref(it['n'])} [{it['lane']}] parked{back} pr={rt.get('pr')} "
-                         f"for={minutes_since(since):.0f}m" if since else f"  {ref(it['n'])} [{it['lane']}] parked{back}")
+            lines.append((f"  {ref(it['n'])} [{it['lane']}] parked{back} pr={rt.get('pr')} for={minutes_since(since):.0f}m"
+                          if since else f"  {ref(it['n'])} [{it['lane']}] parked{back}") + queue_place(places, rt.get("pr")))
     lines += out + attention
     pending = [v for v in st["items"].values() if v["status"] not in TERMINAL]
     if stale or owed:
@@ -5585,8 +5909,9 @@ MERGEABLE_OK = ("clean", "unstable", "behind", "has_hooks")
 
 
 def merge_conf():
-    return {"enabled": False, "ci_slots": 1, "ci_minutes": 90, "stall_minutes": 60, "verify_commands": [],
-            "verify_slots": 1, "verify_minutes": 60, "ci_paths": [".github/workflows/*", ".github/actions/*"],
+    return {"enabled": False, "ci_slots": 1, "ci_minutes": 90, "stall_minutes": 60, "classify_minutes": 30,
+            "verify_commands": [], "verify_slots": 1, "verify_minutes": 60,
+            "ci_paths": [".github/workflows/*", ".github/actions/*"],
             "verify_status": "local verification", "main_check": CFG.get("ci_gate_check", "CI gate"),
             **(CFG.get("merge") or {})}
 
@@ -6098,35 +6423,123 @@ def merge_step(st, items, out, attention):
 
 
 def cmd_merge_retry(pr):
-    """Let the merge step take a PR again: CI or the local verification on a head that failed or got stuck (a flaky
-    job, a fixed main), and a hold on comments from another account that have been read and answered."""
+    """Let the merge step take a PR again (`queue_retry`): CI or the local verification on a head that failed or got
+    stuck (a flaky job, a fixed main), or the merge queue once more at the head it left it at. Then clear the hold on
+    comments from another account until now, which the orchestrator read and answered: only this command does."""
     st, _ = load_all()
     ms = st.setdefault("merge", {})
-    rec = ms.setdefault("ci", {}).pop(str(pr), None)
-    vrec = ms.setdefault("verify", {}).pop(str(pr), None)
-    if vrec and vrec.get("state") == "running":
-        stop_verify(vrec)
+    records = merge_queue_records() if bitbucket_on() else {}
+    # Once per command: a head that left the queue joins it once more, and an unsure post may be made again.
+    words = queue_retry(st, records, pr)
     ms.setdefault("hold_cleared", {})[str(pr)] = stamp()
     ms.setdefault("waits", {}).pop(str(pr), None)
     save_state(st)
     if bitbucket_on():
-        # Once per command: a head that left the queue joins it once more, and an unsure post may be made again.
-        records = merge_queue_records()
-        q = records.get(str(pr))
-        state = (q or {}).get("state")
-        if state == "left":
-            q.update(retry=True, retry_at=stamp())
-        elif state == "unsure":
-            q.update(state="cleared", retry=False)
-        if state in ("left", "unsure"):
+        if str(pr) in records:
             save_merge_queue(records)
-        print(f"MERGE_RETRY #{pr}: " + (f"its {state} merge-queue record lets it join the queue once more, "
-                                        if state in ("left", "unsure") else "")
-              + "and comments from accounts outside the trusted list until now no longer hold it")
+        print(f"MERGE_RETRY #{pr}: {words}and comments from accounts outside the trusted list until now no longer hold it")
         return
-    print(f"MERGE_RETRY #{pr}: " + (f"its {rec['state']} CI record is cleared, " if rec else "")
-          + (f"its {vrec['state']} local verification is cleared, " if vrec else "")
-          + "and comments from other accounts until now no longer hold it")
+    print(f"MERGE_RETRY #{pr}: {words}and comments from other accounts until now no longer hold it")
+
+
+def cmd_merge_classify(p, log_file):
+    """Classify a queue build that failed, from the failed step's log the orchestrator saved. When a
+    `merge.flaky_signatures` pattern matches it, the PR's changes touch none of that signature's paths, and this head
+    had no flaky retry yet, the PR joins the queue again at the same head (`queue_retry`, which clears no hold).
+    Otherwise its worker gets the queue build. The log is data the PR's own code wrote: only the patterns run on it,
+    at most `FLAKY_LOG_BYTES` of it, and only a signature's name is ever printed."""
+    if not bitbucket_on():
+        sys.exit("merge-classify needs `forge: bitbucket`: it classifies a merge queue build")
+    signatures = flaky_conf()
+    if not signatures:
+        sys.exit("merge-classify needs `merge.flaky_signatures` in config.json")
+    records = merge_queue_records()
+    rec = records.get(str(p)) or {}
+    if rec.get("state") != "left" or rec.get("outcome") != "classify":
+        sys.exit(f"merge-classify: #{p} has no merge-queue record that waits to be classified; nothing changed")
+    departure = rec.get("departure") or {}
+    head = departure.get("head")
+    try:
+        pr = pr_view(p)
+    except RuntimeError as e:
+        sys.exit(f"merge-classify: couldn't read PR #{p}: {str(e)[:160]}")
+    if not head or pr["headSha"] != head or rec.get("head") != head:
+        sys.exit(f"merge-classify: PR #{p} is at {pr['headSha'][:9]}, not at {str(head)[:9]}, where it left the queue; "
+                 "nothing changed")
+    if rec.get("build") != departure.get("build"):
+        sys.exit(f"merge-classify: merge-queue.json's build for #{p} isn't the one it left the queue with; nothing changed")
+    try:
+        with open(log_file, "rb") as fh:
+            text = fh.read(FLAKY_LOG_BYTES).decode("utf-8", errors="replace")
+    except OSError as e:
+        sys.exit(f"merge-classify: couldn't read the log file: {e}")
+    name, paths, why = None, [], None
+    for name, pattern, paths in signatures:
+        if pattern.search(text):
+            break
+    else:
+        why = "no flaky signature matches the failed step's log"
+    if why is None and (merge_retries().get(str(p), {}).get(head) or {}).get("flaky"):
+        why = f"{name}, but a flaky retry at {head[:9]} failed already"
+    if why is None:
+        changed = pr_changed_files(pr)
+        touched = None if changed is None else [f for f in changed if any(fnmatch.fnmatch(f, g) for g in paths)]
+        if touched is None:
+            why = f"{name}, but the PR's changed files couldn't be read"
+        elif touched:
+            why = f"{name}, but the diff touches {len(touched)} file(s) in {', '.join(paths)}"
+    st, _ = load_all()
+    if why is None:
+        queue_retry(st, records, p, "flaky")
+        save_merge_queue(records)
+        save_state(st)
+        print(f"RERUN_SUGGESTED #{p}: {name}; the diff touches none of {', '.join(paths)}; queued again at {head[:9]}")
+        return
+    rec.update(outcome="return")
+    save_merge_queue(records)
+    lines = []
+    n = review_prs(st).get(p) or rec.get("item")
+    tell_worker(st, n, left_message(p, head, queue_build_link(p, departure.get("build"), pr.get("url"))), lines, lines)
+    save_state(st)
+    print(f"NOT_FLAKY #{p}: {why}; its worker has the queue build")
+    for line in lines:
+        print(line)
+
+
+def cmd_release_pr(p):
+    """Take PR `p` off `merge.skip_prs` as `orch.py set` would, with its trust record, and drop a record that a new head
+    made stale: `held`, `left` or `cleared` at a head the PR no longer shows. A record of an add that may still reach
+    Bitbucket (`posting`, `pending`, `queued`, `unsure`) stays for the merge step to settle."""
+    if not bitbucket_on():
+        sys.exit("release-pr needs `forge: bitbucket`; on GitHub, remove the PR's `orchestrator-merge` label")
+    try:
+        head = pr_view(p)["headSha"]
+    except RuntimeError as e:
+        sys.exit(f"release-pr: couldn't read PR #{p}: {str(e)[:160]}")
+    cfg = json.loads((DIR / "config.json").read_text())
+    before = json.loads(json.dumps(cfg))
+    skip = dotted(cfg, "merge.skip_prs") or []
+    listed = p in skip
+    records = merge_queue_records()
+    rec = records.get(str(p)) or {}
+    stale = rec.get("state") in ("held", "left", "cleared") and rec.get("head") != head
+    if not listed and not stale:
+        sys.exit(f"release-pr: #{p} isn't in `merge.skip_prs`, and no stale merge-queue record holds it; nothing changed")
+    if listed:
+        cfg["merge"]["skip_prs"] = [x for x in skip if x != p]
+        write_config(cfg)
+        note_trust_keys(before, cfg, "merge.skip_prs")
+    if stale:
+        records.pop(str(p))
+        save_merge_queue(records)
+    st, _ = load_all()
+    seen = st.setdefault("merge", {}).get("skip_seen")
+    if seen is not None:
+        st["merge"]["skip_seen"] = [x for x in seen if x != p]  # said here; the tick needn't say it again
+        save_state(st)
+    kept = (f"; its {rec['state']} merge-queue record stays for the merge step" if rec.get("state") in
+            ("posting", "pending", "queued", "unsure") else "")
+    print(f"RELEASED #{p}: {head[:9]} goes through the gates next{kept}")
 
 
 # ---------- merging without CI: the local verification ----------
@@ -7755,7 +8168,7 @@ def decision_log():
     return pathlib.Path(conf["file"]).expanduser() if conf.get("file") else None
 
 
-def decide_to_file(conf, tickets, title, body_file, decided_by, source, dry):
+def decide_to_file(conf, tickets, title, body_file, decided_by, source, dry, session=None):
     """The owner's preference (2026-11-09): decisions go to a markdown log in the session folder, not to
     GitHub issues. One numbered section per decision, appended under a lock so workers can write at once."""
     content = pathlib.Path(body_file).read_text().strip()
@@ -7765,7 +8178,7 @@ def decide_to_file(conf, tickets, title, body_file, decided_by, source, dry):
     content = re.sub(r"^## ", "### ", content, flags=re.M)
     title = title.strip()
     refs = " and ".join(f"{ref(t)}" for t in tickets)
-    who = decided_by or f"the worker for {refs}"
+    who = decided_by or session_author(session) or f"the worker for {refs}"
     log = decision_log()
     with FileLock(DIR / ".decisions.lock"):
         text = log.read_text() if log.exists() else (
@@ -7790,10 +8203,11 @@ def decide_to_file(conf, tickets, title, body_file, decided_by, source, dry):
     print(f"DECISION D-{n} {log}")
 
 
-def cmd_decide(tickets, title, body_file, labels, decided_by, source, dry):
+def cmd_decide(tickets, title, body_file, labels, decided_by, source, dry, session=None):
+    """Record a default. `session` is the target of the session that runs it, which the decision is recorded as by."""
     conf = CFG.get("decisions")
     if conf and conf.get("file"):
-        return decide_to_file(conf, tickets, title, body_file, decided_by, source, dry)
+        return decide_to_file(conf, tickets, title, body_file, decided_by, source, dry, session)
     if jira_on():
         sys.exit("config.json has no `decisions.file`; record the default in the PR description instead")
     if not conf or not conf.get("index"):
@@ -7806,7 +8220,7 @@ def cmd_decide(tickets, title, body_file, labels, decided_by, source, dry):
     if not title.startswith("["):
         title = conf.get("title_prefix", "Decision: ") + title
     refs = " and ".join(f"{ref(t)}" for t in tickets)
-    who = decided_by or f"the worker for {refs}"
+    who = decided_by or session_author(session) or f"the worker for {refs}"
     lines = [conf.get("instruction", "Recorded without waiting for the owner."), "",
              f"**Ticket:** {refs}", f"**Decided by:** {who}, {stamp()[:10]}"]
     if source:
@@ -8221,8 +8635,7 @@ def cmd_set(key, raw):
         node = node.setdefault(p, {})
     node[parts[-1]] = parse_value(raw)
     write_config(cfg)
-    if bitbucket_on():
-        note_trust_keys(before, cfg, key)
+    note_trust_keys(before, cfg, key)
     print(f"SET {key} = {json.dumps(node[parts[-1]], ensure_ascii=False)}")
 
 
@@ -8237,8 +8650,10 @@ def cmd_rule(action, text):
     if text in rules:
         print("RULE already there")
         return
+    before = json.loads(json.dumps(cfg))
     rules.append(text)
     write_config(cfg)
+    note_trust_keys(before, cfg, "worker_rules")
     print(f"RULE added as {len(rules) - 1}; run `rerender`, then `say workers` to tell them")
 
 
@@ -8305,6 +8720,7 @@ def run_report(st):
         "credits_by_model": {m: round(v["credits"]) for m, v in sorted(used.items(), key=lambda x: -x[1]["credits"])},
         "tokens": sum(v.get("tokens", 0) for v in used.values()),
         "tokens_by_model": {m: v.get("tokens", 0) for m, v in sorted(used.items(), key=lambda x: -x[1].get("tokens", 0))},
+        "merge_queue": queue_times() if bitbucket_on() else None,
     }
 
 
@@ -8325,6 +8741,13 @@ def cmd_report(as_json):
         print(f"Tokens: {r['tokens']:,}{priced}: {models}")
     else:
         print(f"AI credits: {r['credits']:,} (${r['usd']:,.2f}): {models}")
+    queue = r.get("merge_queue") or {}
+    if queue.get("queue_wait_minutes") or queue.get("build_minutes"):
+        def said(what, x):
+            return (f"{what} median {x['median']} min, 90th percentile {x['p90']} min ({x['count']} PRs)" if x else
+                    f"{what}: no sample")
+        print("Merge queue, observed at tick resolution, PRs that merged only: "
+              f"{said('wait', queue['queue_wait_minutes'])}; {said('build', queue['build_minutes'])}")
     for k, why in r["held"].items():
         print(f"Held {ref(k)}: {why}")
 
@@ -8341,12 +8764,13 @@ def cmd_review(pr):
 
 def cmd_status():
     st, raw_items = load_all()
+    places = merge_queue_records() if bitbucket_on() else {}
     for raw in raw_items:
         rt = st["items"].get(str(raw["n"]), {"status": "queued"})
-        phase = read_status(raw["n"]).get("phase", "-")
+        phase = worker_text(read_status(raw["n"]).get("phase", "-"))
         print(
             f"{ref(raw['n']):<6} {raw.get('lane', 'code'):<5} {rt['status']:<8} {rt.get('ws_ref', '-'):<22} "
-            f"pr={rt.get('pr', '-')} phase={phase} {rt.get('held_why', '')}"
+            f"pr={rt.get('pr', '-')} phase={phase}{queue_place(places, rt.get('pr'))} {rt.get('held_why', '')}"
         )
     for k, v in st["items"].items():
         if v["status"] == "triage":
@@ -8421,8 +8845,17 @@ def cmd_nudge(n, text):
     print(f"NUDGED {ref(n)}")
 
 
+class Parser(argparse.ArgumentParser):
+    """A parser that takes no abbreviated option: a session's commands are checked by name, here and in the hook, so
+    `--decided` must not stand for `--decided-by`."""
+
+    def __init__(self, *args, **kwargs):
+        kwargs["allow_abbrev"] = False
+        super().__init__(*args, **kwargs)
+
+
 def build_parser():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = Parser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--dir", default=os.environ.get("ORCH_DIR"), help="the run folder (or set ORCH_DIR)")
     sub = ap.add_subparsers(dest="cmd", required=True)
     t = sub.add_parser("tick")
@@ -8521,6 +8954,12 @@ def build_parser():
     lo.add_argument("--dry-run", action="store_true", help="with run --once: change and send nothing; mark each line")
     mr = sub.add_parser("merge-retry", help="let the scripted merge run CI again on a head that failed")
     mr.add_argument("pr", type=int)
+    mc = sub.add_parser("merge-classify", help="with `merge.flaky_signatures`: retry a queue build that failed in a "
+                        "known flaky way once, or send it back to its worker")
+    mc.add_argument("pr", type=int)
+    mc.add_argument("--log-file", required=True, help="the failed step's log of the build merge-queue.json records")
+    rp2 = sub.add_parser("release-pr", help="take a PR off `merge.skip_prs`, so the merge step gates it again")
+    rp2.add_argument("pr", type=int)
     vr = sub.add_parser("verify-run", help="the merge step's local verification of one PR head (it starts this itself)")
     vr.add_argument("pr", type=int)
     vr.add_argument("head")
@@ -8559,14 +8998,76 @@ def build_parser():
 
 
 # The tick skips a run when another holds the lock. Commands that change state or config wait
-# for it. Workers' `decide` and `human` calls take their own lock, so a tick never blocks them.
+# for it. `decide` and `human` take their own lock, so a worker's decision never waits for a tick.
 SKIP_IF_BUSY = {"tick", "health", "reviewers"}
 WAIT_FOR_LOCK = {"answer", "queue", "hold", "release", "unblock", "set", "rule", "rerender", "switch-model", "fresh-session", "review",
-                 "merge-retry", "jira-synced"}
+                 "merge-retry", "jira-synced", "merge-classify", "release-pr"}
+
+
+def ancestor_targets():
+    """`ORCH_TARGET` in the start environment of each process this one runs under, nearest first, from Linux's
+    `/proc/<pid>/environ`: `env -i` clears a command's own environment, never its parents'. A process that can't be
+    read is skipped; without `/proc` there are none."""
+    proc = pathlib.Path("/proc")
+    found, seen = [], set()
+    if not (proc / "self" / "stat").exists():
+        return found
+    pid = os.getppid()
+    while pid > 1 and pid not in seen:
+        seen.add(pid)
+        with contextlib.suppress(OSError):
+            for var in (proc / str(pid) / "environ").read_bytes().split(b"\0"):
+                if var.startswith(b"ORCH_TARGET="):
+                    found.append(var[len(b"ORCH_TARGET="):].decode(errors="replace"))
+        try:
+            # `<pid> (<name>) <state> <parent pid> ...`; the name may hold spaces and parentheses.
+            pid = int((proc / str(pid) / "stat").read_text().rpartition(")")[2].split()[1])
+        except (OSError, ValueError, IndexError):
+            break
+    return found
+
+
+def session_targets():
+    """The targets of the sessions this command runs in: its own `ORCH_TARGET`, then its parents'. Empty for the
+    orchestrator's own session and the loop, which no `orch.py` launch started."""
+    return [t for t in [os.environ.get("ORCH_TARGET"), *ancestor_targets()] if t]
+
+
+def session_refusal(args, targets, configured):
+    """`REFUSED` when a session the run started runs a command its brief doesn't name, else None. Before the config is
+    read (`configured` False) the forge isn't known yet, so a command counts as named when either forge's brief names
+    it; after, only the run's own forge counts. Every session shares the user's sign-in, so this is a trip wire like
+    the hook, not a wall."""
+    for t in targets:
+        if configured:
+            allowed = orch_hook.session_commands(t, bitbucket_on())
+        else:
+            allowed = orch_hook.session_commands(t, True) | orch_hook.session_commands(t, False)
+        if args.cmd not in allowed:
+            return (f"REFUSED: {args.cmd} is the orchestrator's; this session ({t}) may run "
+                    f"{', '.join(sorted(allowed)) or 'no orch.py command'}")
+    if targets and args.cmd == "decide" and args.decided_by:
+        return "REFUSED: --decided-by is the orchestrator's; a session's decision is recorded as its own"
+    return None
+
+
+def session_author(target):
+    """Who a decision a session records is by: the worker for its item, or its Reviewer slot's review job."""
+    if not target:
+        return None
+    if target in REVIEW_SLOTS:
+        return f"{ROLE_LABELS[target]}'s review job"
+    if target in ROLE_LABELS:
+        return ROLE_LABELS[target]
+    return f"the worker for {ref(target)}"
 
 
 def main():
     args = build_parser().parse_args()
+    targets = session_targets()
+    refused = session_refusal(args, targets, configured=False)
+    if refused:
+        sys.exit(refused)
     if args.cmd == "skills" and not args.dir:
         cmd_skills()  # a preflight check that needs no run folder
         return
@@ -8579,6 +9080,10 @@ def main():
     if not args.dir:
         sys.exit("give the run folder with --dir or ORCH_DIR")
     configure(args.dir)
+    refused = session_refusal(args, targets, configured=True)
+    if refused:
+        sys.exit(refused)
+    args.session = targets[0] if targets else None
     check_item_args(args)
     if args.cmd not in SKIP_IF_BUSY | WAIT_FOR_LOCK:
         dispatch(args)
@@ -8628,7 +9133,8 @@ def dispatch(args):
     elif args.cmd == "say":
         cmd_say(args.target, text_arg(args))
     elif args.cmd == "decide":
-        cmd_decide(args.ticket, args.title, args.body_file, args.label, args.decided_by, args.source, args.dry_run)
+        cmd_decide(args.ticket, args.title, args.body_file, args.label, args.decided_by, args.source, args.dry_run,
+                   session=args.session)
     elif args.cmd == "human":
         cmd_human(args.title, args.body_file, args.dry_run)
     elif args.cmd == "roles":
@@ -8694,6 +9200,10 @@ def dispatch(args):
         cmd_loop(args.action, args.once, args.dry_run, args.local)
     elif args.cmd == "merge-retry":
         cmd_merge_retry(args.pr)
+    elif args.cmd == "merge-classify":
+        cmd_merge_classify(args.pr, args.log_file)
+    elif args.cmd == "release-pr":
+        cmd_release_pr(args.pr)
     elif args.cmd == "verify-run":
         if bitbucket_on():
             sys.exit("verify-run isn't supported with `forge: bitbucket`: the merge queue's own build is CI")

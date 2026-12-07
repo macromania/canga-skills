@@ -17,7 +17,8 @@ reading its screen.
 
 `session-start` after a compaction or a resume prints Claude Code's `additionalContext`, so the session
 knows where its brief is without re-reading it. `pre-bash` refuses the few commands no orchestrated session
-may run; with `forge: bitbucket` in the run's config.json, also a direct Bitbucket merge, queue or delete call,
+may run, a cleared environment (`env -i`), and any orch.py subcommand the session's brief doesn't name; with
+`forge: bitbucket` in the run's config.json, also a direct Bitbucket merge, queue or delete call,
 the repository's own queue commands (`bitbucket.merge_commands`), any read of the Git credential, any mention
 of the run's session variables, and `bb-review` or `bb-resolve` from a session that isn't a Reviewer slot holding
 a running job. Any error lets the session carry on: a hook must never stop the work it observes.
@@ -52,8 +53,19 @@ NO_REVIEW_POST = ("Only a review job's own session posts a review or resolves a 
                   "Reply on your PR with `bb-reply`, and leave findings to the next review job.")
 NO_SESSION_VARS = ("No session sets, clears or reads the run's session variables (ORCH_TARGET, ORCH_RUN_DIR, ORCH_HOOK, "
                    "ORCH_BRIEF): orch.py and this hook decide who a session is from them.")
+NO_ENV_CLEAR = ("No session clears its environment (`env -i`, `env -`, `env --ignore-environment`): orch.py and this "
+                "hook tell sessions apart by it. Set or unset the one variable you need instead.")
 REVIEW_SLOTS = ("reviewer", "reviewer2", "reviewer3")
 REVIEW_COMMANDS = {"bb-review", "bb-resolve"}
+# The orch.py commands each session's brief names. orch.py refuses every other command for a session the run started
+# (`REFUSED`), and this hook refuses them by subcommand. A long-lived GitHub Reviewer or Merger, and a GitHub review
+# job, name none.
+WORKER_COMMANDS = frozenset({"decide"})
+BB_WORKER_COMMANDS = frozenset({"decide", "bb-reply", "bb-ci"})
+BB_REVIEW_JOB_COMMANDS = BB_WORKER_COMMANDS | {"bb-review", "bb-resolve"}
+PYTHON = re.compile(r"^python(?:3(?:\.\d+)?)?$")
+PYTHON_VALUE_OPTIONS = {"-W", "-X", "--check-hash-based-pycs"}
+ENV_VALUE_OPTIONS = {"-u", "-C", "-S", "--unset", "--chdir", "--split-string"}
 REVIEW_COMMAND_TEXT = re.compile(r"\bbb-(?:review|resolve)\b")
 SESSION_VARS = re.compile(r"\bORCH_(?:TARGET|RUN_DIR|HOOK|BRIEF)\b")
 BB_RISKY_API = re.compile(r"/merge\b|merge-queues|\bDELETE\b", re.I)
@@ -79,6 +91,7 @@ RAW = (
     (re.compile(r"\bgh\b[\s\S]*?\bpr\s+merge\b|\bgh\b[\s\S]*?(?:pulls/\d+/merge\b|mergePullRequest|enablePullRequestAutoMerge)"), NO_MERGE),
     (re.compile(r"\bgh\b[\s\S]*?(?:\bpr\s+update-branch\b|pulls/\d+/update-branch\b|updatePullRequestBranch)"), NO_UPDATE),
     (re.compile(r"\bgit\b[\s\S]*?\bmerge\s+(?:\S+\s+)*(?:[\w.-]+/)?main\b"), MERGE_MAIN),
+    (re.compile(r"\benv(?:\s+-\S*|\s+[A-Za-z_]\w*=\S*)*\s+(?:-\w*i\w*|-|--ignore-environment)(?=\s|$)"), NO_ENV_CLEAR),
 )
 
 
@@ -126,6 +139,63 @@ def program(words):
         else:
             return os.path.basename(w), words[i + 1:]
     return None, []
+
+
+def session_commands(target, bitbucket):
+    """The orch.py subcommands a session may run, by its target: a worker's item, or a Reviewer slot that runs review
+    jobs on a Bitbucket run. Every other target names none."""
+    if ITEM_TARGET.match(target or ""):
+        return BB_WORKER_COMMANDS if bitbucket else WORKER_COMMANDS
+    if bitbucket and target in REVIEW_SLOTS:
+        return BB_REVIEW_JOB_COMMANDS
+    return frozenset()
+
+
+def orch_refusal(sub, allowed):
+    may = ", ".join(sorted(allowed)) or "no orch.py command"
+    return (f"`orch.py {sub}` isn't one of this session's commands; it may run {may}. Say what you need in your status "
+            "note or a question file.")
+
+
+def clears_environment(words):
+    """Whether a simple command runs `env` with an empty environment: `env -i`, `env -`, `env --ignore-environment`, or
+    a cluster of short options with `i` in it, such as `env -vi`."""
+    for i, w in enumerate(words):
+        if os.path.basename(w) != "env":
+            continue
+        j = i + 1
+        while j < len(words):
+            a = words[j]
+            if a in ("-", "-i", "--ignore-environment"):
+                return True
+            if a in ENV_VALUE_OPTIONS:
+                j += 2
+                continue
+            if re.match(r"^-[^-uCS]", a) and "i" in a:
+                return True
+            if not (a.startswith("-") or ASSIGNMENT.match(a)):
+                break
+            j += 1
+    return False
+
+
+def orch_subcommand(name, args):
+    """The orch.py subcommand a simple command runs, from `orch.py ...` or a Python that runs it, else None."""
+    if name and PYTHON.match(name):
+        i = 0
+        while i < len(args) and args[i].startswith("-"):
+            if args[i] in ("-c", "-m"):
+                return None
+            i += 2 if args[i] in PYTHON_VALUE_OPTIONS else 1
+        if i >= len(args) or os.path.basename(args[i]) != "orch.py":
+            return None
+        args = args[i + 1:]
+    elif name != "orch.py":
+        return None
+    i = 0
+    while i < len(args) and args[i].startswith("-"):
+        i += 2 if args[i] == "--dir" else 1
+    return args[i] if i < len(args) else None
 
 
 def git_refusal(args):
@@ -231,11 +301,13 @@ def bitbucket_word_refusal(name, args, merge_names, may_review=False):
 def refusal(command, target, depth=0, bitbucket=None, run_dir=""):
     """The reason to refuse a shell command, or None to let it run. `bitbucket` is the run's `bitbucket` config
     when its forge is Bitbucket: its refusals hold for every session, the Merger's too. Only a Reviewer slot that
-    holds a running job may run `bb-review` or `bb-resolve`; orch.py checks the rest of the job itself."""
+    holds a running job may run `bb-review` or `bb-resolve`; orch.py checks the rest of the job itself. In every run,
+    a session may not clear its environment, and may run only the orch.py commands its brief names."""
     command = command or ""
     merger = target == "merger"
     merge_names = {os.path.basename(str(c)) for c in (bitbucket or {}).get("merge_commands") or [] if c}
     may_review = bitbucket is not None and holds_review_job(run_dir, target)
+    allowed = session_commands(target, bitbucket is not None)
     if bitbucket is not None:
         reason = bitbucket_text_refusal(command, merge_names, may_review)
         if reason:
@@ -247,12 +319,17 @@ def refusal(command, target, depth=0, bitbucket=None, run_dir=""):
                 return reason
         return None
     for words in parts:
+        if clears_environment(words):
+            return NO_ENV_CLEAR
         name, args = program(words)
         reason = None
         if bitbucket is not None:
             reason = bitbucket_word_refusal(name, args, merge_names, may_review)
         if reason:
             return reason
+        sub = orch_subcommand(name, args)
+        if sub is not None and sub not in allowed:
+            return orch_refusal(sub, allowed)
         if name == "git":
             reason = git_refusal(args)
         elif name == "gh":

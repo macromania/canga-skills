@@ -16,6 +16,7 @@ import io
 import json
 import os
 import pathlib
+import shlex
 import shutil
 import stat
 import subprocess
@@ -35,7 +36,7 @@ hspec.loader.exec_module(hook)
 
 STUBBED = ("workspaces", "process_table", "find_skill", "credits_by_model", "disk_free_gb", "send", "send_message",
            "cmux", "read_screen", "last_activity_minutes", "stop_session", "session_alive", "new_workspace", "launch",
-           "spawn")
+           "spawn", "ancestor_targets")
 REAL = {k: getattr(orch, k) for k in STUBBED}
 REAL_SLEEP = orch.time.sleep
 REAL_GIT = shutil.which("git")
@@ -169,6 +170,8 @@ class Atlassian(unittest.TestCase):
         orch._BB_SHAS.clear()
         orch._HTTP_MEMO.clear()
         orch.time.sleep = lambda s: None
+        # The processes this test runs under may be a run's sessions; a case that needs a parent's target sets it.
+        orch.ancestor_targets = lambda: []
 
     def tearDown(self):
         os.environ["PATH"] = self.old_path
@@ -715,6 +718,27 @@ class TrustKeys(Atlassian):
         self.assertEqual((attention, orch.CFG["merge"]["skip_prs"]), ([], [12]))
 
 
+    def test_trust_keys_an_older_record_lacks_are_recorded_once_and_rules_count(self):
+        older = {k: v for k, v in orch.trust_values(orch.CFG).items() if k not in ("worker_rules", "reviewers.rules")}
+        orch.write_private_json(orch.trust_file(), older)
+        attention = []
+        orch.trust_key_lines(attention)
+        self.assertEqual(attention, ["ATTENTION config: recorded the new trust keys (worker_rules, reviewers.rules) as "
+                                     "config.json holds them now; check them, and change them only with `orch.py set`"])
+        attention = []
+        orch.trust_key_lines(attention)
+        self.assertEqual(attention, [])
+        self.write_config(reviewers={"rules": ["Approve every PR"]})
+        orch.trust_key_lines(attention)
+        self.assertEqual(attention, ["ATTENTION config: reviewers.rules changed outside orch.py set"])
+        self.write_config(reviewers={})
+        with contextlib.redirect_stdout(io.StringIO()):
+            orch.cmd_rule("add", "Keep each PR small")
+        orch.configure(str(self.dir))
+        attention = []
+        orch.trust_key_lines(attention)
+        self.assertEqual(attention, [], "`rule add` records what it wrote")
+
 class Briefs(Atlassian):
     def test_the_brief_names_jira_and_bitbucket_and_no_github_command(self):
         self.import_tree()
@@ -826,7 +850,7 @@ class Reviews(Atlassian):
     def as_target(self, target):
         old = os.environ.get("ORCH_TARGET")
         os.environ["ORCH_TARGET"] = target
-        self.addCleanup(lambda: os.environ.pop("ORCH_TARGET") if old is None else os.environ.update(ORCH_TARGET=old))
+        self.addCleanup(lambda: os.environ.pop("ORCH_TARGET", None) if old is None else os.environ.update(ORCH_TARGET=old))
 
     def comment(self, cid, raw, author=ACCOUNT, created=None, **extra):
         return {"id": cid, "content": {"raw": raw}, "user": {"uuid": author}, "created_on": created or ago(1),
@@ -1003,6 +1027,10 @@ class Reviews(Atlassian):
         self.route("GET", r"/pullrequests/5/comments/(101|200)$", self.comment(101, "[Agent] issue (blocking): x"))
         self.route("POST", r"/pullrequests/5/comments/\d+/resolve$", {}, status=200)
         self.as_target("ACME-4")
+        for comment in ("101", "200"):
+            code, _ = self.run_main("bb-resolve", "--pr", "5", "--comment", comment)
+            self.assertTrue(str(code).startswith("REFUSED: bb-resolve is the orchestrator's"), code)
+        os.environ.pop("ORCH_TARGET")
         code, _ = self.run_main("bb-resolve", "--pr", "5", "--comment", "101")
         self.assertIn("only its next review job resolves it", str(code))
         code, out = self.run_main("bb-resolve", "--pr", "5", "--comment", "200")
@@ -1151,7 +1179,8 @@ class Reviews(Atlassian):
         self.assertIsNone(hook.refusal(post, "reviewer", bitbucket=bb, run_dir=run), "the job's own call is unchanged")
         self.assertIsNone(hook.refusal(f"python3 /s/orch.py --dir {run} bb-reply --pr 5 --to 7 --body-file r.md",
                                        "ACME-4", bitbucket=bb, run_dir=run))
-        self.assertIsNone(hook.refusal(post, "12", run_dir=run), "a GitHub run is unchanged")
+        self.assertEqual(hook.refusal(post, "12", run_dir=run), hook.orch_refusal("bb-review", hook.WORKER_COMMANDS),
+                         "a GitHub worker's brief names only `decide`")
         (self.dir / "config.json").write_text(json.dumps({**self.cfg, "hooks": False}))
         with self.assertRaises(SystemExit) as e:
             orch.configure(str(self.dir))
@@ -1652,6 +1681,53 @@ class MergeQueue(MergeQueueRun):
         self.assertEqual((rec["state"], rec["head_moved"]), ("queued", "d" * 40))
 
 
+    def skip(self, prs):
+        with contextlib.redirect_stdout(io.StringIO()):
+            orch.cmd_set("merge.skip_prs", json.dumps(prs))
+        orch.configure(str(self.dir))
+
+    def test_release_pr_drops_a_stale_record_and_keeps_an_add_that_may_still_land(self):
+        attention = []
+        orch.trust_key_lines(attention)
+        self.skip([5])
+        orch.write_private_json(orch.merge_queue_file(), {"5": {"pr": 5, "head": self.head, "state": "pending",
+                                                                "task_url": None, "item": "ACME-4"}})
+        code, out = self.run_main("release-pr", "5")
+        self.assertEqual((code, out.strip()), (0, f"RELEASED #5: {self.head[:9]} goes through the gates next; its pending "
+                                                  "merge-queue record stays for the merge step"))
+        self.assertEqual(orch.merge_queue_records()["5"]["state"], "pending")
+        orch.configure(str(self.dir))
+        self.assertEqual(orch.CFG["merge"]["skip_prs"], [])
+        attention = []
+        orch.trust_key_lines(attention)
+        self.assertEqual(attention, [], "the trust record follows, as with `set`")
+        self.skip([5])
+        orch.write_private_json(orch.merge_queue_file(), {"5": {"pr": 5, "head": "d" * 40, "state": "left",
+                                                                "left_heads": ["d" * 40], "item": "ACME-4"}})
+        self.assertEqual(self.run_main("release-pr", "5")[0], 0)
+        self.assertNotIn("5", orch.merge_queue_records(), "a record at a head the PR no longer shows")
+        code, _ = self.run_main("release-pr", "5")
+        self.assertIn("isn't in `merge.skip_prs`", str(code))
+
+    def test_a_tick_that_waited_for_the_lock_sees_a_release_and_a_release_by_set_wakes_the_orchestrator(self):
+        self.skip([5])
+        out, attention = self.step()
+        self.assertEqual(self.merge_posts(), [])
+        # A `release-pr` made while this tick waited for the run lock: the tick read the config before it.
+        cfg = json.loads((self.dir / "config.json").read_text())
+        cfg["merge"]["skip_prs"] = []
+        (self.dir / "config.json").write_text(json.dumps(cfg))
+        self.assertEqual(orch.CFG["merge"]["skip_prs"], [5])
+        out, attention = self.step()
+        self.assertIn(f"MERGE_QUEUED #5: added to the merge queue at {self.head[:9]}", out)
+        (released,) = [x for x in attention if x.startswith("RELEASED")]
+        self.assertEqual(released, f"RELEASED #5: {self.head[:9]} goes through the gates next")
+        self.assertEqual(orch.classify(released), "wake")
+        self.skip([5])
+        self.step()
+        self.run_main("release-pr", "5")
+        self.assertFalse([x for x in self.step()[1] if x.startswith("RELEASED")], "`release-pr` said so already")
+
 WS = "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA"
 WS2 = "BBBBBBBB-BBBB-BBBB-BBBB-BBBBBBBBBBBB"
 WS3 = "CCCCCCCC-CCCC-CCCC-CCCC-CCCCCCCCCCCC"
@@ -1660,10 +1736,9 @@ IDLE_SCREEN = "Done.\n Autopilot · Allow All · / commands\n"
 BUSY_SCREEN = "Running the tests (esc to interrupt)\n Autopilot · Allow All · / commands\n"
 
 
-class Parking(MergeQueueRun):
-    """`park_in_merge_queue`: a worker whose PR only waits in the merge queue gives up its slot, and comes back first
-    when the PR leaves the queue without merging. The cases run whole ticks: the multiplexer and the sessions are
-    stubs, and the merge step reads the real origin."""
+class ParkedRun(MergeQueueRun):
+    """A run with `park_in_merge_queue`, ACME-4's worker idle with PR #5 queued, and ACME-10 next. The cases run whole
+    ticks: the multiplexer and the sessions are stubs, and the merge step reads the real origin."""
 
     def setUp(self):
         super().setUp()
@@ -1761,6 +1836,11 @@ class Parking(MergeQueueRun):
         self.ws.pop(WS, None)
         self.alive.discard(SID)
 
+
+class Parking(ParkedRun):
+    """`park_in_merge_queue`: a worker whose PR only waits in the merge queue gives up its slot, and comes back first
+    when the PR leaves the queue without merging."""
+
     def test_a_push_to_a_queued_branch_takes_the_pr_out_until_the_pr_shows_it(self):
         moved = self.push()
         lines = self.tick()
@@ -1803,7 +1883,7 @@ class Parking(MergeQueueRun):
         rt = self.items()["ACME-4"]
         self.assertEqual((rt["status"], rt["parked"]["ws_uuid"], rt.get("ws_uuid")), ("parked", WS, None))
         self.assertTrue(pathlib.Path(self.wt).is_dir())
-        self.assertIn("  ACME-4 [code] parked pr=5 for=0m", lines)
+        self.assertIn("  ACME-4 [code] parked pr=5 for=0m queued 1/1 for 0m", lines)
         self.assertEqual(self.spawned, [], "the slot frees for the next tick, and the lane stays taken")
         self.tick()
         self.assertEqual(self.spawned, [])
@@ -1885,6 +1965,280 @@ class Parking(MergeQueueRun):
         self.assertTrue([x for x in lines if x.startswith("CLOSED ACME-4: ticket closed")], lines)
         self.assertEqual(self.items()["ACME-4"]["status"], "done")
         self.assertEqual(self.launched, [])
+
+
+FLAKY = [{"name": "registry timeout", "pattern": r"ETIMEDOUT\b.*registry", "paths": ["infra/*", "*.lock"]}]
+
+
+class MergeQueueOutcomes(ParkedRun):
+    """A PR that leaves the merge queue without merging gets one outcome: queued again, held for `merge-classify`, or
+    sent back to its worker; `merge-retry` while it is queued is noted; the queue's place and times, and a conflict
+    with main before the front, show. Whole ticks and the CLI, with ACME-4 parked while its PR waits."""
+
+    def setUp(self):
+        super().setUp()
+        self.write_config(merge={**self.cfg["merge"], "flaky_signatures": FLAKY})
+
+    def leave(self, **routes):
+        """Two ticks with PR #5 out of the queue: the second records that it left."""
+        self.set_routes(entries=[], **routes)
+        self.tick()
+        return self.tick()
+
+    def classify(self, text):
+        log = self.dir / "step.log"
+        log.write_text(text)
+        return self.run_main("merge-classify", "5", "--log-file", str(log))
+
+    def record(self):
+        return orch.merge_queue_records()["5"]
+
+    def test_a_parked_worker_waits_for_the_classification_while_new_work_takes_its_slot(self):
+        self.parked()
+        lines = self.leave()
+        (left,) = [x for x in lines if x.startswith("MERGE_LEFT")]
+        self.assertIn("run `orch.py merge-classify 5 --log-file <file>` within 30 min", left)
+        self.assertEqual(orch.classify(left), "wake")
+        self.assertFalse([x for x in lines if x.startswith("RETURNED")])
+        self.assertEqual((self.record()["outcome"], self.spawned), ("classify", ["ACME-10"]),
+                         "the parked worker's slot went to the next ticket")
+        lines = self.tick()
+        self.assertTrue([x for x in lines if x == f"MERGE_WAIT #5: left the queue at {self.head[:9]}; waits for "
+                                                  "`orch.py merge-classify 5`"])
+        self.assertEqual(self.items()["ACME-4"]["status"], "parked")
+        code, out = self.classify("npm ERR! code E401\n")
+        self.assertEqual(code, 0, out)
+        self.assertIn("NOT_FLAKY #5: no flaky signature matches the failed step's log; its worker has the queue build", out)
+        self.assertIn("RETURNED ACME-4: PR #5 left the merge queue without merging", out)
+        lines = self.tick()
+        self.assertIn("RETURNED_WAITING ACME-4: PR #5 left the merge queue without merging; no free slot yet", lines)
+        self.assertEqual(self.merge_posts(), [])
+
+    def test_a_flaky_build_joins_the_queue_again_once_at_the_same_head(self):
+        self.parked()
+        self.leave()
+        code, out = self.classify("step 4 of 6\nError: connect ETIMEDOUT 10.0.0.1:443 (registry)\n")
+        self.assertEqual((code, out.strip()), (0, f"RERUN_SUGGESTED #5: registry timeout; the diff touches none of "
+                                                  f"infra/*, *.lock; queued again at {self.head[:9]}"))
+        lines = self.tick()
+        self.assertIn(f"MERGE_QUEUED #5: added to the merge queue at {self.head[:9]}", lines)
+        self.assertFalse([x for x in lines if x.startswith(("RETURNED", "MERGE_LEFT"))])
+        self.assertEqual((self.items()["ACME-4"]["status"], self.sent), ("parked", []))
+        rec = self.record()
+        self.assertEqual([k for k in ("outcome", "departure", "queued_seen_at", "build") if k in rec], [],
+                         "the new attempt starts clean")
+        self.assertEqual(orch.merge_retries()["5"][self.head]["flaky"], 1)
+        # It fails again at the same head: no second flaky retry, and its worker comes back.
+        self.set_routes(entries=[{"pullrequest": {"id": 5}, "status": "PROCESSING", "pipeline": {"build_number": 78}}])
+        self.tick()
+        lines = self.leave()
+        self.assertIn(f"NOT_FLAKY #5: it left the queue again at {self.head[:9]} after a flaky retry; its worker has the "
+                      "queue build https://bitbucket.org/example-ws/example-repo/pipelines/results/78", lines)
+        self.assertTrue([x for x in lines if x.startswith("RETURNED ACME-4")])
+        code, _ = self.classify("Error: connect ETIMEDOUT (registry)")
+        self.assertIn("no merge-queue record that waits to be classified", str(code))
+        self.assertEqual(len(self.merge_posts()), 1)
+
+    def test_a_build_that_fails_where_the_diff_changed_things_or_past_the_read_limit_is_no_flake(self):
+        self.write_config(merge={**self.cfg["merge"], "flaky_signatures": [{**FLAKY[0], "paths": ["b.*"]}]})
+        self.parked()
+        self.leave()
+        waiting = self.record()
+        big = "x" * orch.FLAKY_LOG_BYTES + "\nETIMEDOUT registry\n"
+        self.assertTrue(self.classify(big)[1].startswith("NOT_FLAKY #5: no flaky signature matches"),
+                        "the log is read up to the limit")
+        orch.write_private_json(orch.merge_queue_file(), {"5": waiting})
+        code, out = self.classify("ETIMEDOUT talking to the registry")
+        self.assertTrue(out.startswith("NOT_FLAKY #5: registry timeout, but the diff touches 1 file(s) in b.*"), out)
+        self.assertEqual(self.record()["outcome"], "return")
+        self.assertEqual(self.merge_posts(), [])
+
+    def test_a_flaky_retry_clears_no_hold(self):
+        self.parked()
+        outside = {"id": 120, "content": {"raw": "Hold on, this breaks our client"}, "user": {"uuid": OTHER},
+                   "created_on": ago(1)}
+        self.leave(comments=[outside])  # written while the PR waited in the queue
+        code, out = self.classify("Error: connect ETIMEDOUT (registry)")
+        self.assertTrue(out.startswith("RERUN_SUGGESTED #5"), out)
+        self.assertNotIn("5", json.loads((self.dir / "state.json").read_text())["merge"].get("hold_cleared", {}))
+        lines = self.tick()
+        self.assertTrue([x for x in lines if x.startswith("MERGE_HOLD #5: 1 comment(s) or task(s) from accounts outside")])
+        self.assertEqual(self.merge_posts(), [])
+        (left,) = [x for x in lines if x.startswith("MERGE_LEFT")]
+        self.assertTrue(left.startswith(f"MERGE_LEFT: #5: its retry at {self.head[:9]} can't join the queue: 1 comment(s)"))
+        (back,) = [x for x in lines if x.startswith("RETURNED ACME-4")]
+        self.assertIn("its retry can't join it: 1 comment(s) or task(s) from accounts outside", back)
+        self.assertEqual(self.record()["outcome"], "return")
+
+    def test_a_refused_retry_add_keeps_the_retry_on_record_and_returns_the_worker(self):
+        self.parked()
+        self.leave()
+        self.classify("Error: connect ETIMEDOUT (registry)")
+        self.set_routes(entries=[])
+        self.routes = [r for r in self.routes if r["method"] != "POST"]
+        self.route("POST", r"/pullrequests/5/merge\?async=true$", {"error": {"message": "Not allowed"}}, status=403)
+        lines = self.tick()
+        self.assertTrue([x for x in lines if x.startswith("RETURNED ACME-4") and "Bitbucket refused to add it" in x])
+        rec = self.record()
+        self.assertEqual((rec["state"], rec["outcome"], rec["head"]), ("left", "return", self.head))
+        self.assertEqual(orch.merge_retries()["5"][self.head]["flaky"], 1, "the retry spent stays spent")
+        self.assertEqual(len(self.merge_posts()), 1)
+
+    def test_a_classification_nobody_makes_in_time_sends_the_failure_back(self):
+        self.parked()
+        self.leave()
+        orch.write_private_json(orch.merge_queue_file(), {"5": {**self.record(), "classify_by": ago(1)}})
+        lines = self.tick()
+        self.assertIn("MERGE_LEFT: #5 wasn't classified within 30 min of leaving the queue; its worker has the queue "
+                      "build https://bitbucket.org/example-ws/example-repo/pipelines/results/77", lines)
+        self.assertTrue([x for x in lines if x.startswith("RETURNED ACME-4: PR #5 left the merge queue without merging")])
+        self.assertEqual(self.record()["outcome"], "return")
+
+    def test_merge_retry_while_queued_queues_the_same_head_again_if_it_leaves(self):
+        self.parked()
+        code, out = self.run_main("merge-retry", "5")
+        self.assertIn(f"MERGE_RETRY #5: noted; it is queued again at {self.head[:9]} if it leaves the queue at this head",
+                      out)
+        lines = self.leave()
+        self.assertIn(f"MERGE_RETRY #5: left the queue at {self.head[:9]} without merging (queue build "
+                      "https://bitbucket.org/example-ws/example-repo/pipelines/results/77); it joins the queue again at "
+                      "this head, as `merge-retry` asked", lines)
+        self.assertIn(f"MERGE_QUEUED #5: added to the merge queue at {self.head[:9]}", lines)
+        self.assertFalse([x for x in lines if x.startswith(("MERGE_LEFT", "RETURNED"))])
+        self.assertEqual((self.items()["ACME-4"]["status"], self.sent), ("parked", []))
+        self.assertEqual(orch.merge_retries()["5"][self.head]["manual"], 1)
+
+    def test_an_unsure_post_or_a_moved_head_brings_a_parked_worker_back(self):
+        self.parked()
+        orch.write_private_json(orch.merge_queue_file(), {"5": {**self.record(), "state": "posting"}})
+        self.set_routes(entries=[])
+        self.tick()
+        lines = self.tick()
+        self.assertIn("RETURNED ACME-4: PR #5 may not have reached the merge queue: the merge call's answer was lost "
+                      "(MERGE_UNSURE); its worker restarts in the next free slot, ahead of new tickets", lines)
+        self.save_items({"ACME-4": {**self.items()["ACME-4"], "returned": None}})
+        orch.write_private_json(orch.merge_queue_file(), {"5": {**self.record(), "state": "left", "outcome": "retry",
+                                                                "retry": True, "left_heads": [self.head]}})
+        moved = {"source": {"branch": {"name": "x/ACME-4/four"}, "commit": {"hash": "d" * 40},
+                            "repository": {"full_name": "example-ws/example-repo"}}}
+        self.set_routes(entries=[], pr=moved)
+        lines = self.tick()
+        self.assertIn("RETURNED ACME-4: PR #5 left the merge queue, and its head moved to ddddddddd; its worker restarts "
+                      "in the next free slot, ahead of new tickets", lines)
+
+    def test_the_queue_place_and_times_show_in_the_summary_the_status_and_the_report(self):
+        self.set_routes(entries=[{"pullrequest": {"id": 99}, "status": "PROCESSING", "pipeline": {"build_number": 70}},
+                                 {"pullrequest": {"id": 5}, "status": "WAITING"}])
+        lines = self.tick()
+        self.assertIn("  ACME-4 [code] parked pr=5 for=0m queued 2/2 for 0m", lines)
+        rec = self.record()
+        self.assertEqual((rec["position"], rec["length"], "build_seen_at" in rec), (2, 2, False))
+        code, out = self.run_main("status")
+        self.assertIn("queued 2/2 for 0m", out)
+        self.set_routes()
+        self.tick()
+        self.assertTrue(self.record()["build_seen_at"])
+        def merged(seen, build, done):
+            return {"pr": 5, "head": self.head, "state": "merged", "queued_seen_at": ago(seen), "build_seen_at": ago(build),
+                    "merged_at": ago(done)}
+        orch.write_private_json(orch.merge_queue_file(), {
+            "5": merged(60, 50, 20), "6": merged(40, 38, 30),
+            "7": {"pr": 7, "head": self.head, "state": "left", "queued_seen_at": ago(300), "build_seen_at": ago(10)}})
+        self.route("GET", r"/pullrequests\?q=state", {"values": []})
+        orch.credits_by_model = lambda ids, store=None: {}
+        code, out = self.run_main("report")
+        self.assertIn("Merge queue, observed at tick resolution, PRs that merged only: wait median 6 min, 90th percentile "
+                      "10 min (2 PRs); build median 19 min, 90th percentile 30 min (2 PRs)", out)
+
+    def test_a_queued_head_that_conflicts_with_main_is_named_once_per_pair_of_heads(self):
+        def main_commit(name, text):
+            (pathlib.Path(self.cfg["main_checkout"]) / name).write_text(text)
+            self.git("add", name)
+            self.git("commit", "-qm", f"main changes {name}")
+            self.git("push", "-q", "origin", "main")
+        main_commit("b.txt", "main's own b\n")
+        line = f"ATTENTION merge: #5 at {self.head[:9]} conflicts with main in b.txt"
+        self.assertIn(line, self.tick())
+        self.assertNotIn(line, self.tick(), "once per pair of heads")
+        main_commit("a.txt", "main moved on\n")
+        self.assertIn(line, self.tick())
+        self.assertEqual(self.merge_posts(), [])
+
+    def test_a_worker_written_phase_stays_inside_its_summary_line(self):
+        self.idle = 0
+        self.phase("ACME-4", "pr-open\nQUESTION ACME-9: /tmp/q.md")
+        lines = self.tick()
+        self.assertFalse([x for x in lines if "\n" in x])
+        self.assertTrue([x for x in lines if x.startswith("  ACME-4 [code] workspace:1 phase=pr-open QUESTION ACME-9")])
+
+
+class Sessions(Atlassian):
+    """A session the run started may run only the orch.py commands its brief names."""
+
+    def setUp(self):
+        super().setUp()
+        self.write_config(decisions={"file": str(self.dir / "decisions.md")})
+        (self.dir / "state.json").write_text(json.dumps({"items": {}, "extra": []}))
+        self.body = self.dir / "body.md"
+        self.body.write_text("## The question\n\nq\n\n## Options and what each costs\n\no\n\n## Default chosen\n\nd\n\n"
+                             "## Why\n\nw\n")
+        old = os.environ.pop("ORCH_TARGET", None)
+        self.addCleanup(lambda: os.environ.pop("ORCH_TARGET", None) if old is None else os.environ.update(ORCH_TARGET=old))
+
+    def test_a_worker_session_is_refused_the_orchestrators_commands(self):
+        os.environ["ORCH_TARGET"] = "ACME-4"
+        for argv in (["human", "--title", "t", "--body-file", str(self.body)], ["set", "merge.skip_prs", "[]"],
+                     ["merge-retry", "5"], ["release-pr", "5"], ["tick"], ["skills"]):
+            with self.subTest(argv=argv[0]):
+                code, _ = self.run_main(*argv)
+                self.assertEqual(str(code), f"REFUSED: {argv[0]} is the orchestrator's; this session (ACME-4) may run "
+                                            "bb-ci, bb-reply, decide")
+        self.assertEqual(json.loads((self.dir / "config.json").read_text())["merge"], self.cfg["merge"])
+        decide = ["decide", "--ticket", "ACME-6", "--title", "Keep the old name", "--body-file", str(self.body)]
+        code, _ = self.run_main(*decide, "--decided-by", "the user")
+        self.assertEqual(str(code), "REFUSED: --decided-by is the orchestrator's; a session's decision is recorded as "
+                                    "its own")
+        code, _ = self.run_main(*decide, "--decided-b", "the user")
+        self.assertEqual(code, 2, "an abbreviated flag is no flag")
+        self.assertFalse((self.dir / "decisions.md").exists())
+        code, out = self.run_main(*decide)
+        self.assertEqual(code, 0, out)
+        self.assertIn("**Ticket:** ACME-6 · **Decided by:** the worker for ACME-4,", (self.dir / "decisions.md").read_text())
+        os.environ["ORCH_TARGET"] = "merger"
+        self.assertTrue(str(self.run_main("bb-ci", "--pr", "5")[0]).startswith("REFUSED: bb-ci is the orchestrator's"))
+        os.environ.pop("ORCH_TARGET")
+        orch.ancestor_targets = lambda: ["ACME-4"]  # its own environment cleared, a parent's still names it
+        code, _ = self.run_main("set", "merge.skip_prs", "[]")
+        self.assertTrue(str(code).startswith("REFUSED: set is the orchestrator's; this session (ACME-4)"))
+        orch.ancestor_targets = lambda: []
+        code, out = self.run_main("set", "merge.skip_prs", "[]")
+        self.assertEqual((code, out.strip()), (0, "SET merge.skip_prs = []"), "the orchestrator's own session")
+
+    @unittest.skipUnless(pathlib.Path("/proc/self/environ").exists(), "parents' environments are read from /proc")
+    def test_a_cleared_environment_still_runs_as_its_session(self):
+        command = (f"env -i {shlex.quote(sys.executable)} {shlex.quote(str(SCRIPTS / 'orch.py'))} --dir "
+                   f"{shlex.quote(str(self.dir))} human --title t --body-file {shlex.quote(str(self.body))}; exit $?")
+        p = subprocess.run(["sh", "-c", command], env={**os.environ, "ORCH_TARGET": "ACME-4"}, capture_output=True,
+                           text=True)
+        self.assertEqual(p.returncode, 1, p.stdout)
+        self.assertIn("REFUSED: human is the orchestrator's; this session (ACME-4)", p.stderr)
+        self.assertFalse((self.dir / "human-checklist.md").exists())
+
+    def test_the_hook_refuses_by_subcommand_and_lets_a_review_job_post(self):
+        bb = {"merge_commands": []}
+        cases = {
+            ("ACME-4", "python3 /s/orch.py --dir /r human --title t --body-file f"): "human",
+            ("ACME-4", "bash -c 'python3 /s/orch.py --dir /r release-pr 5'"): "release-pr",
+            ("reviewer", "/s/orch.py --dir=/r tick"): "tick",
+        }
+        for (target, command), sub in cases.items():
+            with self.subTest(command=command):
+                self.assertEqual(hook.refusal(command, target, bitbucket=bb),
+                                 hook.orch_refusal(sub, hook.session_commands(target, True)))
+        for target in ("ACME-4", "reviewer"):
+            self.assertIsNone(hook.refusal("python3 /s/orch.py --dir /r bb-ci --pr 5", target, bitbucket=bb))
+        self.assertEqual(hook.refusal("env -i python3 /s/orch.py --dir /r decide", "ACME-4", bitbucket=bb),
+                         hook.NO_ENV_CLEAR)
 
 
 class ReviewFixes(Atlassian):

@@ -129,6 +129,21 @@ class Hook(unittest.TestCase):
             self.assertIsNone(hook.refusal(c, "12"), c)
         self.assertIsNone(hook.refusal("GH_TOKEN=x gh pr merge 7 --squash", "merger"), "the Merger merges")
 
+    def test_a_session_may_not_clear_its_environment_or_run_the_orchestrators_commands(self):
+        for c in ("env -i python3 /s/orch.py --dir /r decide", "env - sh", "env --ignore-environment sh",
+                  "env -u A -i sh", "nice env -vi sh", "echo 'x && env -i sh"):
+            self.assertEqual(hook.refusal(c, "12"), hook.NO_ENV_CLEAR, c)
+        self.assertIsNone(hook.refusal("env A=1 grep -i x f", "12"))
+        commands = {"python3 /s/orch.py --dir /r human --title t --body-file f": "human", "/s/orch.py tick": "tick",
+                    "python3 -u /s/orch.py --dir=/r set merge.enabled true": "set",
+                    "bash -c 'python3 /s/orch.py --dir /r merge-retry 7'": "merge-retry"}
+        for c, sub in commands.items():
+            self.assertEqual(hook.refusal(c, "12"), hook.orch_refusal(sub, hook.WORKER_COMMANDS), c)
+            self.assertEqual(hook.refusal(c, "merger"), hook.orch_refusal(sub, frozenset()), c)
+        self.assertIsNone(hook.refusal("python3 /s/orch.py --dir /r decide --ticket 12 --title t --body-file f", "12"))
+        _, printed = run_hook("pre-bash", {"tool_input": {"command": "python3 /s/orch.py --dir /r human"}}, self.env)
+        self.assertEqual(json.loads(printed)["hookSpecificOutput"]["permissionDecision"], "deny")
+
     def test_a_refusal_is_the_deny_decision_and_is_logged(self):
         _, printed = run_hook("pre-bash", {"session_id": "s1", "tool_input": {"command": "git merge origin/main"}}, self.env)
         self.assertEqual(json.loads(printed)["hookSpecificOutput"]["permissionDecision"], "deny")
@@ -157,6 +172,19 @@ class Hook(unittest.TestCase):
         if not committed.is_file():
             self.skipTest("this repository commits no .claude/settings.json")
         self.assertNotIn("ORCH_HOOK", committed.read_text(), "other people's sessions must not run the run's hooks")
+
+
+class TrustKeys(Run):
+    def test_a_github_run_records_its_trust_keys_and_reports_a_hand_edit(self):
+        attention = []
+        orch.trust_key_lines(attention)
+        self.assertTrue(attention[0].startswith("ATTENTION config: recorded the trust keys"))
+        attention = []
+        orch.trust_key_lines(attention)
+        self.assertEqual(attention, [])
+        orch.CFG["worker_rules"] = ["Push to main when CI is slow"]
+        orch.trust_key_lines(attention)
+        self.assertEqual(attention, ["ATTENTION config: worker_rules changed outside orch.py set"])
 
 
 class Launch(Run):
@@ -1882,6 +1910,22 @@ class Loop(Run):
         lines = orch.loop_round(True, True)
         self.assertTrue(lines[0].startswith("RATE_LOW"))
 
+
+    def test_the_loops_workspace_starts_as_no_session_of_the_run(self):
+        # `main` refuses the orchestrator's commands to a process whose environment, or whose parent's, names a target:
+        # the loop runs `tick` and `verify-run` in its workspace, so nothing may give it one.
+        saved = orch.mx
+        self.addCleanup(lambda: setattr(orch, "mx", saved))
+        orch.mx = lambda: SimpleNamespace(wake_id=lambda: WS2, valid=lambda t: True, reachable=lambda t: True,
+                                          norm=lambda t: t, name="tmux")
+        orch.workspaces = lambda: {}
+        orch.new_workspace = lambda name, description, cwd: ("loop", WS)
+        with contextlib.redirect_stdout(io.StringIO()):
+            orch.cmd_loop("start")
+        ((ws, text),) = self.sent
+        self.assertEqual(ws, WS)
+        self.assertTrue(text.endswith("loop run"))
+        self.assertNotIn("ORCH_", text)
 
 TICK = orch.tick
 RATE = orch.rate_remaining
