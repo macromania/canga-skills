@@ -8,15 +8,18 @@ which only orch.py's launch commands set, so a session nobody orchestrates runs 
 
     python3 orch_hook.py <event>     event: session-start, prompt, stop, notification, pre-bash, post-bash
 
-It reads `ORCH_RUN_DIR` (the run folder), `ORCH_TARGET` (an item number or a role slot) and `ORCH_BRIEF`
-(the brief the session works from), and appends one JSON line to `<run>/events/<target>.ndjson`: the time,
-the event, the session id, and a few fields named below. It records no prompt, no tool input, and no tool
-output, except the number of a PR that `gh pr create` printed. orch.py reads these lines to tell when a
-session went idle, started, or opened a PR, instead of reading its screen.
+It reads `ORCH_RUN_DIR` (the run folder), `ORCH_TARGET` (an item number, a Jira key, or a role slot) and
+`ORCH_BRIEF` (the brief the session works from), and appends one JSON line to `<run>/events/<target>.ndjson`:
+the time, the event, the session id, and a few fields named below. It records no prompt, no tool input, and no
+tool output, except the number of a PR that `gh pr create`, or with `forge: bitbucket` a command that creates a
+PR, printed. orch.py reads these lines to tell when a session went idle, started, or opened a PR, instead of
+reading its screen.
 
 `session-start` after a compaction or a resume prints Claude Code's `additionalContext`, so the session
 knows where its brief is without re-reading it. `pre-bash` refuses the few commands no orchestrated session
-may run. Any error lets the session carry on: a hook must never stop the work it observes.
+may run; with `forge: bitbucket` in the run's config.json, also a direct Bitbucket merge, queue or delete call,
+the repository's own queue commands (`bitbucket.merge_commands`), and any read of the Git credential. Any error
+lets the session carry on: a hook must never stop the work it observes.
 """
 
 import json
@@ -31,16 +34,29 @@ EVENTS = ("session-start", "prompt", "stop", "notification", "pre-bash", "post-b
 TARGET_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
 MAX_LINE = 2048
 PR_URL = re.compile(r"https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)")
+BB_PR_URL = re.compile(r"https://bitbucket\.org/([\w.-]+/[\w.-]+)/pull-requests/(\d+)")
+# A worker's own target: an issue number or a Jira key.
+ITEM_TARGET = re.compile(r"^(?:\d+|[A-Z][A-Z0-9_]*-[1-9][0-9]*)$")
 REBASE_HELP = "Rebase instead: `git fetch origin && git rebase origin/main`, then `git push --force-with-lease`."
 MERGE_MAIN = "Never merge main into a branch. " + REBASE_HELP
 NO_MERGE = "Only the Merger or the orchestrator merges a PR in this run. Leave it open and say in your status that it's ready."
 NO_UPDATE = "No process updates a PR branch from main; the branch's author rebases it. " + REBASE_HELP
 NO_COPILOT = "Request no Copilot (AI) review: the run's Reviewer sessions review every PR."
+NO_BB_MERGE = ("Only the orchestrator's merge step adds a PR to Bitbucket's merge queue or takes one out; a direct "
+               "merge call merges at once when the queue isn't active. Leave the PR open and say in your status that "
+               "it's ready.")
+NO_CREDENTIAL = ("No session reads the Git credential: orch.py's Bitbucket commands (`bb-ci`, `bb-reply`) use it for "
+                 "you, and the repository's own tools read it themselves.")
+BB_RISKY_API = re.compile(r"/merge\b|merge-queues|\bDELETE\b", re.I)
+CREDENTIAL_FILES = re.compile(r"\.git-credentials|\bgit/credentials\b")
+GIT_CREDENTIAL_TEXT = re.compile(r"\bgit\b[\s\S]*?\bcredential\s+(?:fill|get)\b|\bgit[ -]credential-[\w-]+\s+get\b")
+
 # Words that run the command after them: `env FOO=1 git ...`, `command git ...`, `nice -n 5 git ...`, and the
 # shell's own keywords, so `if ...; then git merge main; fi` reads `git merge main`.
 WRAPPERS = {"env", "command", "exec", "time", "nohup", "nice", "timeout", "builtin", "noglob", "xargs", "sudo",
             "if", "then", "elif", "else", "do", "while", "until", "!"}
 SHELLS = {"bash", "sh", "zsh", "dash"}
+SCRIPT_RUNNERS = SHELLS | {"source", ".", "python", "python3", "perl", "node"}
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 OPERATORS = ";&|(){}!\n"
 # git's options that come before the subcommand and take a value.
@@ -147,10 +163,52 @@ def gh_refusal(args, merger):
     return None
 
 
-def refusal(command, target, depth=0):
-    """The reason to refuse a shell command, or None to let it run."""
+def bitbucket_text_refusal(command, merge_names):
+    """With `forge: bitbucket`: refusals read from the command's text, which a quote or a variable can't hide."""
+    if "api.bitbucket.org" in command and BB_RISKY_API.search(command):
+        return NO_BB_MERGE
+    if CREDENTIAL_FILES.search(command):
+        return NO_CREDENTIAL
+    if words_of(command) is None:
+        if GIT_CREDENTIAL_TEXT.search(command):
+            return NO_CREDENTIAL
+        if any(re.search(rf"(?:^|[\s/;&|(]){re.escape(n)}(?=$|[\s;&|)])", command) for n in merge_names):
+            return NO_BB_MERGE
+    return None
+
+
+def bitbucket_word_refusal(name, args, merge_names):
+    """With `forge: bitbucket`: a queue command of the repository's own, or a read of the Git credential."""
+    if name in merge_names:
+        return NO_BB_MERGE
+    if name in SCRIPT_RUNNERS:
+        script = next((a for a in args if not a.startswith("-")), "")
+        if os.path.basename(script) in merge_names:
+            return NO_BB_MERGE
+    if name == "git":
+        i = 0
+        while i < len(args) and args[i].startswith("-"):
+            i += 2 if args[i] in GIT_VALUE_OPTIONS else 1
+        sub, rest = (args[i], args[i + 1:]) if i < len(args) else ("", [])
+        if sub == "credential" and rest[:1] in (["fill"], ["get"]):
+            return NO_CREDENTIAL
+        if sub.startswith("credential-") and "get" in rest:
+            return NO_CREDENTIAL
+    if name and name.startswith("git-credential-") and "get" in args:
+        return NO_CREDENTIAL
+    return None
+
+
+def refusal(command, target, depth=0, bitbucket=None):
+    """The reason to refuse a shell command, or None to let it run. `bitbucket` is the run's `bitbucket` config
+    when its forge is Bitbucket: its refusals hold for every session, the Merger's too."""
     command = command or ""
     merger = target == "merger"
+    merge_names = {os.path.basename(str(c)) for c in (bitbucket or {}).get("merge_commands") or [] if c}
+    if bitbucket is not None:
+        reason = bitbucket_text_refusal(command, merge_names)
+        if reason:
+            return reason
     parts = words_of(command)
     if parts is None:
         for pattern, reason in RAW:
@@ -160,17 +218,35 @@ def refusal(command, target, depth=0):
     for words in parts:
         name, args = program(words)
         reason = None
+        if bitbucket is not None:
+            reason = bitbucket_word_refusal(name, args, merge_names)
+        if reason:
+            return reason
         if name == "git":
             reason = git_refusal(args)
         elif name == "gh":
             reason = gh_refusal(args, merger)
         elif depth < 3 and name in SHELLS and "-c" in args[:-1]:
-            reason = refusal(args[args.index("-c") + 1], target, depth + 1)
+            reason = refusal(args[args.index("-c") + 1], target, depth + 1, bitbucket)
         elif depth < 3 and name == "eval":
-            reason = refusal(" ".join(args), target, depth + 1)
+            reason = refusal(" ".join(args), target, depth + 1, bitbucket)
         if reason:
             return reason
     return None
+
+
+def bitbucket_settings(run_dir):
+    """The run's `bitbucket` config when its forge is Bitbucket, else None. A config that can't be read is no
+    Bitbucket run: the GitHub refusals still hold."""
+    try:
+        with open(os.path.join(run_dir, "config.json")) as fh:
+            cfg = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(cfg, dict) or cfg.get("forge") != "bitbucket":
+        return None
+    bb = cfg.get("bitbucket")
+    return bb if isinstance(bb, dict) else {}
 
 
 def response_text(data):
@@ -214,7 +290,7 @@ def main(argv, stdin, env, out):
     command = tool_input.get("command", "") if isinstance(tool_input, dict) else ""
 
     if event == "pre-bash":
-        reason = refusal(command, target)
+        reason = refusal(command, target, bitbucket=bitbucket_settings(run_dir))
         if reason:
             out.write(json.dumps({"hookSpecificOutput": {
                 "hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}}))
@@ -230,7 +306,7 @@ def main(argv, stdin, env, out):
             status = os.path.join(run_dir, "status", f"{target}.json")
             context = (
                 f"You are an orchestrated session for {'#' + target if target.isdigit() else target}. "
-                f"Your brief is {brief}" + (f"; your status file is {status}" if target.isdigit() else "")
+                f"Your brief is {brief}" + (f"; your status file is {status}" if ITEM_TARGET.match(target) else "")
                 + ". Re-read the brief only if you no longer know your next step."
             )
             out.write(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": context}}))
@@ -238,10 +314,15 @@ def main(argv, stdin, env, out):
         record["type"] = str(data.get("notification_type") or data.get("type") or "")[:40]
         record["message"] = str(data.get("message") or "")[:200]
     elif event == "post-bash":
-        if not re.search(r"\bgh\s+pr\s+create\b", command):
+        bitbucket = bitbucket_settings(run_dir) is not None
+        if bitbucket:
+            # The repository's own PR tool, whatever its name: a command that creates a PR.
+            if not (re.search(r"\bcreate\b", command) and re.search(r"\b(?:pr|pull-?requests?)\b", command, re.I)):
+                return 0
+        elif not re.search(r"\bgh\s+pr\s+create\b", command):
             return 0
         # `gh pr create` prints the new PR's address as its last line.
-        found = PR_URL.findall(response_text(data))
+        found = (BB_PR_URL if bitbucket else PR_URL).findall(response_text(data))
         if not found:
             return 0
         record["pr_repo"], record["pr"] = found[-1][0], int(found[-1][1])
