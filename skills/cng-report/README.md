@@ -46,10 +46,12 @@ It asks once, in one form, for any input you leave out:
 Each report shows:
 
 - what changed since the last one;
+- what you can try now, and what is on `main` with nothing to try yet;
 - the `main` tip and failing checks;
 - open blockers;
 - what each environment serves;
 - what each agent did;
+- progress on the epic as numbers, with completed and remaining as percentages;
 - the spend so far.
 
 By default it changes nothing. It has two exceptions:

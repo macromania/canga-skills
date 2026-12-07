@@ -156,6 +156,11 @@ class PatchIdentity(unittest.TestCase):
         self.assertNotEqual(head, self.reviewed)
         self.assertTrue(orch.same_patch(self.reviewed, head, checkout=str(self.repo), fetch=False))
 
+    def test_the_patch_id_is_text_a_json_record_can_hold(self):
+        pid = orch.patch_id(self.reviewed, checkout=str(self.repo))
+        self.assertIsInstance(pid, str)
+        self.assertEqual(json.loads(json.dumps({"patch_id": pid}))["patch_id"], pid)
+
     def test_an_indentation_change_is_a_new_patch(self):
         self.git("checkout", "-q", "feature")
         self.git("rebase", "-q", "origin/main")
@@ -164,30 +169,45 @@ class PatchIdentity(unittest.TestCase):
 
 
 class SlowPhase(RunDir):
+    def it(self):
+        return orch.defaults({"n": 5, "lane": "code", "parent": 1, "slug": "five", "title": "Five"}, None)
+
+    def sample(self, rt, worked_minutes_ago):
+        rt["sample"] = {"at": time.time() - worked_minutes_ago * 60, "waiting": None}
+
     def test_overrun_reports_once_then_waits_an_hour(self):
-        rt, attention = {}, []
+        rt, attention = {"status": "active"}, []
+        orch.observe_waits(self.it(), rt)
         orch.note_phase(5, rt, "implementing", attention)
         self.assertEqual(attention, [], "a new phase only starts the clock")
-        rt["phase_since"] = ago(300)
+        self.sample(rt, 300)
+        orch.observe_waits(self.it(), rt)
         orch.note_phase(5, rt, "implementing", attention)
         orch.note_phase(5, rt, "implementing", attention)
         self.assertEqual(len(attention), 1)
-        self.assertTrue(attention[0].startswith("SLOW #5: implementing for 300 min"))
+        self.assertTrue(attention[0].startswith("SLOW #5: implementing for 300 active min"), attention)
 
     def test_phase_change_resets_and_config_overrides(self):
         orch.CFG["phase_minutes"] = {"review-loop": 10}
-        rt, attention = {"phase": "implementing", "phase_since": ago(300)}, []
+        rt, attention = {"status": "active", "phase": "implementing", "phase_since": ago(300), "active_minutes": 300}, []
         orch.note_phase(5, rt, "review-loop", attention)
-        self.assertEqual(attention, [])
-        rt["phase_since"] = ago(11)
+        self.assertEqual((attention, rt["active_minutes"]), ([], 0))
+        self.sample(rt, 11)
+        orch.observe_waits(self.it(), rt)
         orch.note_phase(5, rt, "review-loop", attention)
         self.assertEqual(len(attention), 1)
+
+    def test_state_from_before_active_minutes_starts_counting_now(self):
+        rt, attention = {"status": "active", "phase": "implementing", "phase_since": ago(300)}, []
+        orch.observe_waits(self.it(), rt)
+        orch.note_phase(5, rt, "implementing", attention)
+        self.assertEqual((attention, rt.get("active_minutes", 0)), ([], 0))
 
 
 class KeptWorktrees(RunDir):
     def test_retried_until_the_process_leaves(self):
         results = iter([orch.RETRY_WORKTREE[0], " (worktree removed)"])
-        orch.remove_clean_worktree = lambda wt: next(results)
+        orch.remove_clean_worktree = lambda wt, base=None: next(results)
         st = {"items": {"5": {"status": "done", "worktree": "/w", "worktree_pending": 0}}}
         out, attention = [], []
         orch.retry_kept_worktrees(st, out, attention)
@@ -197,7 +217,7 @@ class KeptWorktrees(RunDir):
         self.assertNotIn("worktree_pending", st["items"]["5"])
 
     def test_gives_up_after_the_limit_and_says_so(self):
-        orch.remove_clean_worktree = lambda wt: orch.RETRY_WORKTREE[0]
+        orch.remove_clean_worktree = lambda wt, base=None: orch.RETRY_WORKTREE[0]
         st = {"items": {"5": {"status": "done", "worktree": "/w", "worktree_pending": orch.MAX_WORKTREE_RETRIES - 1}}}
         out, attention = [], []
         orch.retry_kept_worktrees(st, out, attention)
@@ -205,7 +225,7 @@ class KeptWorktrees(RunDir):
         self.assertNotIn("worktree_pending", st["items"]["5"])
 
     def test_changes_found_later_are_reported_not_retried(self):
-        orch.remove_clean_worktree = lambda wt: " (worktree kept: changes or untracked files)"
+        orch.remove_clean_worktree = lambda wt, base=None: " (worktree kept: changes or untracked files)"
         st = {"items": {"5": {"status": "done", "worktree": "/w", "worktree_pending": 2}}}
         out, attention = [], []
         orch.retry_kept_worktrees(st, out, attention)
@@ -295,6 +315,42 @@ class DecisionLog(RunDir):
         with self.assertRaises(SystemExit):
             self.decide("Pick A")
         self.assertFalse(self.log.exists())
+
+
+class GitHubRecords(RunDir):
+    """A GitHub run keeps its decision index and checklist issue as they were: the file-only flags are refused before
+    anything reaches GitHub."""
+
+    def setUp(self):
+        super().setUp()
+        orch.CFG["decisions"] = {"index": 77}
+        orch.gh_api = lambda *a, **k: self.fail("a refused flag must not call GitHub")
+        orch.run = lambda *a, **k: self.fail("a refused flag must not run a command")
+        self.body = self.dir / "body.md"
+        self.body.write_text(SECTIONS)
+
+    def tearDown(self):
+        orch.run = REAL_RUN
+        super().tearDown()
+
+    def refused(self, fn, *args, **kw):
+        with self.assertRaises(SystemExit) as e, contextlib.redirect_stdout(io.StringIO()):
+            fn(*args, **kw)
+        return str(e.exception)
+
+    def test_minor_and_theme_need_the_decision_log(self):
+        self.assertIn("decide --minor keeps a decision in the local log only",
+                      self.refused(orch.cmd_decide, [5], "Pick A", str(self.body), [], None, None, False, minor=True))
+        self.assertIn("decide --theme is for the decision log",
+                      self.refused(orch.cmd_decide, [5], "Pick A", str(self.body), [], None, None, False, theme="x"))
+
+    def test_amend_gate_and_done_need_the_checklist_file(self):
+        for kw, flag in (({"amend": 1}, "--amend"), ({"gate": 5}, "--gate-pr"), ({"done": 1}, "--done")):
+            with self.subTest(flag):
+                self.assertEqual(self.refused(orch.cmd_human, "t", str(self.body), False, **kw),
+                                 f"human {flag} needs the checklist file (`tracker: jira`); the GitHub checklist issue is "
+                                 "edited on GitHub")
+        self.assertFalse((self.dir / "gates.json").exists())
 
 
 class ReviewDealing(RunDir):
@@ -784,6 +840,14 @@ class RunLessons(RunDir):
         cmd = orch.copilot_cmd({"n": 5, "worktree": "/w"}, {"session": "sid"}, first=True)
         self.assertIn("COPILOT_TASK_WAIT_TIMEOUT_SECONDS=3600 NODE_OPTIONS=--max-old-space-size=6144 copilot", cmd)
 
+    def test_copilot_command_starts_workers_and_roles(self):
+        orch.CFG["copilot_command"] = "/run dir/sign-in.sh"
+        worker = orch.copilot_cmd({"n": 5, "worktree": "/w"}, {"session": "sid"}, first=False)
+        role = orch.role_cmd("reviewer", {"session": "rsid"}, False, "'go'")
+        for cmd in (worker, role):
+            self.assertIn("'/run dir/sign-in.sh' --model ", cmd)
+            self.assertNotIn(" copilot --model", cmd)
+
     def test_credits_count_previous_and_retired_sessions(self):
         (self.dir / "roles" / "reviewer2.retired-1.json").write_text(json.dumps({"session": "old-reviewer"}))
         st = {"items": {"5": {"session": "new", "previous_sessions": ["old"]}}}
@@ -812,6 +876,94 @@ class RunLessons(RunDir):
         self.assertEqual(rt["previous_sessions"], ["s1"])
         self.assertNotEqual(rt["session"], "s1")
         self.assertIn(f"--session-id {rt['session']}", sent[1])
+
+
+class HeavySlotSwitch(RunDir):
+    """A session switch never waits for the heavy-run slot under the run lock: while a process in the worker's worktree
+    has its lock file open, the switch is deferred, and a later round makes it once the slot is free."""
+
+    def setUp(self):
+        super().setUp()
+        for name in ("ancestor_targets", "rate_remaining"):
+            self.addCleanup(setattr, orch, name, getattr(orch, name))
+        orch.ancestor_targets = lambda: []
+        orch.rate_remaining = lambda: None
+        self.wt, self.lock = self.dir / "wt" / "x-issue-5", self.dir / "heavy-1.lock"
+        self.wt.mkdir(parents=True)
+        orch.save_state({"items": {"5": {"status": "active", "ws_uuid": "0A1B2C3D-0000-4000-8000-000000000005",
+                                         "session": "s1", "worktree": str(self.wt), "heavy_lock_file": str(self.lock)}},
+                         "extra": []})
+        self.sent, alive = [], [True]
+        orch.cmux = lambda *a, **k: subprocess.CompletedProcess(a, 0, "Autopilot · Allow All · / commands", "")
+        orch.send = lambda ws, text: (self.sent.append(text), alive.__setitem__(0, False) if text == "/exit" else None)
+        orch.session_alive = lambda sid: alive[0]
+        orch.time.sleep = lambda s: None
+        self.holder = subprocess.Popen(
+            [sys.executable, "-c", "import sys, time; f = open(sys.argv[1], 'a'); print(1, flush=True); time.sleep(60)",
+             str(self.lock)], cwd=self.wt, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(self.holder.stdout.close)
+        self.addCleanup(self.free)
+        self.holder.stdout.readline()  # it has the lock file open
+
+    def free(self):
+        if self.holder.poll() is None:
+            self.holder.kill()
+            self.holder.wait()
+
+    def cli(self, *argv):
+        out, code = io.StringIO(), 0
+        old, sys.argv = sys.argv, ["orch.py", "--dir", str(self.dir), *argv]
+        try:
+            with contextlib.redirect_stdout(out):
+                orch.main()
+        except SystemExit as e:
+            code = e.code
+        finally:
+            sys.argv = old
+        return code, out.getvalue()
+
+    def rt(self):
+        return json.loads((self.dir / "state.json").read_text())["items"]["5"]
+
+    def local_round(self):
+        self.cli("loop", "run", "--once", "--local")
+        return (self.dir / "logs" / "local-latest.txt").read_text().splitlines()
+
+    def test_the_switch_is_deferred_until_the_slot_is_free_and_says_so_after_an_hour(self):
+        code, out = self.cli("fresh-session", "5")
+        self.assertEqual((code, out.strip()), (0, "WAIT #5: holds or waits for the heavy-run slot; switch deferred"))
+        self.assertEqual((self.sent, self.rt()["session"], self.rt()["switch_pending"]["fresh"]), ([], "s1", True))
+        self.assertFalse([x for x in self.local_round() if x.startswith(("FRESH", "ATTENTION"))])
+        st = json.loads((self.dir / "state.json").read_text())
+        st["items"]["5"]["switch_pending"]["since"] = ago(61)
+        orch.save_state(st)
+        warned = "ATTENTION #5: switch deferred 60 min; the heavy-run slot is still in use"
+        self.assertIn(warned, self.local_round())
+        self.assertNotIn(warned, self.local_round(), "once")
+        self.assertEqual(self.sent, [])
+        self.free()
+        lines = self.local_round()
+        rt = self.rt()
+        self.assertIn(f"FRESH #5: session {rt['session']} (was s1)", lines)
+        self.assertEqual((rt["previous_sessions"], "switch_pending" in rt, self.sent[0]), (["s1"], False, "/exit"))
+
+    def test_force_switches_at_once_while_the_slot_is_busy(self):
+        self.assertEqual(self.cli("fresh-session", "5")[1].strip(),
+                         "WAIT #5: holds or waits for the heavy-run slot; switch deferred")
+        code, out = self.cli("fresh-session", "5", "--force")
+        self.assertEqual(code, 0)
+        self.assertEqual(out.strip(), f"FRESH #5: session {self.rt()['session']} (was s1)")
+        self.assertEqual((self.sent[0], "switch_pending" in self.rt()), ("/exit", False))
+
+    def test_a_deferred_switch_whose_session_changed_is_dropped(self):
+        self.cli("switch-model", "5")
+        st = json.loads((self.dir / "state.json").read_text())
+        st["items"]["5"]["session"] = "s2"
+        orch.save_state(st)
+        self.free()
+        self.assertIn("ATTENTION #5: dropped its deferred switch: its session or worktree changed since",
+                      self.local_round())
+        self.assertEqual((self.sent, "switch_pending" in self.rt()), ([], False))
 
 
 class WorkspaceGoneButSessionRuns(RunDir):
@@ -843,6 +995,42 @@ class WorkspaceGoneButSessionRuns(RunDir):
         self.assertIn("isn't a tmux id; was `multiplexer` changed mid-run?", attention[0])
 
 
+class ClosedTicketWithAnOpenFollowUp(RunDir):
+    """A ticket that closes while its worker's follow-up PR is open keeps the worker until that PR ends."""
+
+    def test_the_worker_stays_until_its_other_pr_merges(self):
+        for name in ("pr_for_branch", "close_worker", "set_ws_status", "known_finished"):
+            self.addCleanup(setattr, orch, name, getattr(orch, name))
+        states, closed = {7: "OPEN"}, []
+        orch.pr_for_branch = lambda branch: {"number": 5, "state": "MERGED"}
+        orch.pr_view = lambda p: {"number": p, "state": states[p]}
+        orch.known_finished = lambda p, active=False: None
+        orch.close_worker = lambda n, rt, why: closed.append(why) or f"CLOSED {n}: {why}"
+        orch.set_ws_status = lambda ws, text: None
+        orch.files_for(5)["s"].parent.mkdir(parents=True, exist_ok=True)
+        orch.files_for(5)["s"].write_text(json.dumps({"phase": "review-loop", "pr": 5, "prs": [7]}) + "\n")
+        it = orch.defaults({"n": 5, "lane": "code", "parent": 1, "slug": "five", "title": "Five"}, None)
+        it["_state"] = "CLOSED"
+        rt = {"status": "active", "ws_uuid": "W", "session": "sid-5", "worktree": "/w"}
+
+        def check():
+            out, attention = [], []
+            orch.check_worker(it, rt, {"W": {}}, "copilot --session-id sid-5 -i go", out, attention)
+            return out, attention
+
+        out, attention = check()
+        self.assertEqual([x for x in out if x.startswith("KEPT")],
+                         ["KEPT #5: ticket closed, but its PR #7 is still open; the worker stays until it merges or closes"])
+        self.assertEqual((closed, attention), ([], []))
+        self.assertEqual(rt["prs"], [7])
+        out, _ = check()
+        self.assertFalse([x for x in out if x.startswith("KEPT")], "reported once")
+        states[7] = "MERGED"
+        out, _ = check()
+        self.assertEqual(closed, ["ticket closed"])
+        self.assertNotIn("kept_for", rt)
+
+
 class ConfigEdits(RunDir):
     def test_set_reaches_into_objects_and_parses_json(self):
         orch.cmd_set("health.worker_minutes", "25")
@@ -855,6 +1043,41 @@ class ConfigEdits(RunDir):
         orch.cmd_unblock(5, [], True)
         item = json.loads((self.dir / "config.json").read_text())["items"][0]
         self.assertEqual((item["after"], item["early_start"]), ([], True))
+
+    def test_unblock_takes_over_from_an_edit(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            orch.cmd_edit(5, after=[6], early=False)
+            orch.cmd_unblock(5, [7], True)
+        orch.configure(str(self.dir))
+        _, items = orch.load_all()
+        self.assertEqual((items[0]["after"], items[0]["early_start"]), ([7], True))
+
+
+class Fold(RunDir):
+    def test_a_folded_github_issue_asks_for_its_close_once_the_one_it_went_into_closed(self):
+        st = {"items": {"5": {"status": "active"}, "6": {"status": "held", "held_why": "folded into #5",
+                                                        "folded": {"into": 5, "at": ago(5)}}}}
+        attention = []
+        self.assertFalse(orch.fold_pass(st, {5: {"state": "OPEN"}, 6: {"state": "OPEN"}}, attention))
+        self.assertEqual((attention, st["items"]["6"]["status"]), ([], "held"))
+        self.assertTrue(orch.fold_pass(st, {5: {"state": "CLOSED"}, 6: {"state": "OPEN"}}, attention))
+        self.assertEqual(attention, ["ATTENTION #6: folded into #5, which closed; close it"])
+        self.assertEqual((st["items"]["6"]["status"], st["items"]["6"]["closed_why"]), ("done", "folded into #5"))
+        attention = []
+        self.assertFalse(orch.fold_pass(st, {5: {"state": "CLOSED"}, 6: {"state": "CLOSED"}}, attention))
+        self.assertEqual(attention, [])
+
+    def test_release_or_a_new_hold_undoes_a_fold(self):
+        (self.dir / "state.json").write_text(json.dumps({"items": {"6": {"status": "triage", "title": "Six"}}, "extra": []}))
+        with contextlib.redirect_stdout(io.StringIO()):
+            orch.cmd_fold(6, 5)
+            self.assertIn("folded", orch.load_all()[0]["items"]["6"])
+            orch.cmd_release(6)
+            self.assertNotIn("folded", orch.load_all()[0]["items"]["6"])
+            orch.cmd_fold(6, 5)
+            orch.cmd_hold(6, "a person decides")
+        rt = orch.load_all()[0]["items"]["6"]
+        self.assertEqual((rt["held_why"], "folded" in rt), ("a person decides", False))
 
 
 class OwnerReviewIssues(RunDir):
@@ -955,6 +1178,23 @@ class TickSafety(RunDir):
         orch.end_of_tick_checks = lambda *a: None
         orch.tick()
         self.assertTrue((orch.DIR / "state.json").exists())
+
+    def test_a_spawn_that_fails_after_its_item_started_keeps_its_slot(self):
+        self.cfg.update(max_active=1, items=[{"n": n, "lane": "code", "parent": 1, "slug": f"s{n}"} for n in (5, 6, 7)])
+        (self.dir / "config.json").write_text(json.dumps(self.cfg))
+        orch.configure(str(self.dir))
+        self.stub_tick()
+        tried = []
+
+        def spawn(it, rt):
+            tried.append(it["n"])
+            rt.update({"status": "active", "session": f"sid{it['n']}"})
+            raise RuntimeError("refusing to send without a valid target")
+
+        orch.spawn = spawn
+        orch.end_of_tick_checks = lambda *a: None
+        orch.tick()
+        self.assertEqual(tried, [5], "the next tick restarts #5, so it still counts against max_active")
 
 
 class BudgetIsolation(RunDir):
@@ -1341,7 +1581,7 @@ class DryRun(RunDir):
     def test_a_dry_tick_leaves_kept_worktrees_alone(self):
         orch.DRY = True
         called = []
-        orch.remove_clean_worktree = lambda wt: called.append(wt) or " (worktree removed)"
+        orch.remove_clean_worktree = lambda wt, base=None: called.append(wt) or " (worktree removed)"
         st = {"items": {"5": {"status": "done", "worktree": "/w", "worktree_pending": 0}}}
         orch.retry_kept_worktrees(st, [], [])
         self.assertEqual(called, [])

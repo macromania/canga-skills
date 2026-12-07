@@ -8,7 +8,9 @@ with CNG_LIVE_HERDR=1, cmux with CNG_LIVE_CMUX=1 (it opens a visible workspace f
 CNG_LIVE_REX=1 (it opens a session of its own for a moment).
 """
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import pathlib
@@ -268,6 +270,12 @@ class TmuxContract(Contract, unittest.TestCase):
 class HerdrContract(Contract, unittest.TestCase):
     cls, good, self_env = mux.Herdr, "w3:p1", "HERDR_PANE_ID"
 
+    def test_ids_past_w9_carry_letters(self):
+        m = self.make()
+        self.assertTrue(all(m.valid(x) for x in ("wA:p1", "wK:p1", "w1Z:pB")))
+        m.send_line("wA:p1", "x")
+        self.assertEqual(self.cli.argv(), [["herdr", "pane", "run", "wA:p1", "x"]])
+
     def test_one_call_pastes_and_enters(self):
         m = self.make()
         m.send_line("w3:p1", "-leading dash\nand more")
@@ -295,6 +303,16 @@ class HerdrContract(Contract, unittest.TestCase):
         cli = FakeCLI()
         mux.Herdr(run=cli, cfg={"herdr_session": "cng"}).press("w1:p1", "Escape")
         self.assertEqual(cli.calls[0][0], ["herdr", "--session", "cng", "pane", "send-keys", "w1:p1", "esc"])
+
+    def test_a_workspace_with_one_pane_reads_that_pane_and_one_with_several_names_them(self):
+        panes = '{"result":{"panes":[%s]}}' % ",".join(
+            f'{{"pane_id":"{p}","workspace_id":"{p.split(":")[0]}"}}' for p in ("w3:p1", "w3:p2", "w4:p1"))
+        m = self.make([(lambda c: c[1:3] == ["workspace", "list"], done('{"result":{"workspaces":[]}}')),
+                       (lambda c: c[1:3] == ["pane", "list"], done(panes))])
+        self.assertEqual(m.resolve("w4"), ("w4:p1", None))
+        self.assertEqual(m.resolve("w3:p2"), ("w3:p2", None), "a pane id stands for itself")
+        self.assertEqual(m.resolve("w3"), (None, "w3 holds 2 panes in herdr; read one of them: w3:p1, w3:p2"))
+        self.assertIn("is no herdr target or workspace", m.resolve("w9")[1])
 
 
 REX_ID = "block:01a24694-3cd1-743a-b257-b896ea30dec5"
@@ -629,6 +647,23 @@ class OrchUsesTheConfiguredMultiplexer(unittest.TestCase):
         orch.CFG = {"epic": 3, "multiplexer": "z.py"}
         with self.assertRaisesRegex(RuntimeError, "MUX_NOT_APPROVED"):
             orch.workspaces()
+
+    def test_mux_read_takes_a_window_with_one_pane_and_names_the_panes_of_one_with_several(self):
+        orch.CFG = {"epic": 3, "multiplexer": "tmux"}
+        self.screen = "the worker's screen\n"
+        listing = "cng-3\t%7@99\tcng-3:1\t#7 Fix\ncng-3\t%8@99\tcng-3:2\t#8 Two\ncng-3\t%9@99\tcng-3:2\t#8 Two\n"
+        real_run = orch.run
+
+        def run(cmd, check=True, input=None, **k):
+            return done(listing) if "list-panes" in cmd else real_run(cmd, check=check, input=input, **k)
+        orch.run = run
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            orch.cmd_mux("read", target="cng-3:1", lines=5, have_dir=True)
+        self.assertEqual(out.getvalue(), "the worker's screen\n")
+        self.assertIn(["tmux", "capture-pane", "-p", "-J", "-t", "%7", "-S", "-5"], [c for c, _ in self.calls])
+        with self.assertRaises(SystemExit) as refused:
+            orch.cmd_mux("read", target="cng-3:2", lines=5, have_dir=True)
+        self.assertEqual(str(refused.exception), "cng-3:2 holds 2 panes in tmux; read one of them: %8@99, %9@99")
 
 
 class Platform(unittest.TestCase):

@@ -249,10 +249,28 @@ Lead with what matters:
 1. Holds, text that tried to direct you, and anything waiting on the user.
 2. What merged, as a table: local time, PR, the issue it closed, and one plain
    sentence on what it does.
-3. What each agent did and is doing, a line or two each.
-4. The `main` tip, failing checks, deploys, and what each environment serves.
-5. Progress on the epic, and what is left before it closes.
-6. The AI spend.
+3. What the user can use, in two parts: "Try it now", each item with its
+   command or link, and "On main, nothing to try yet", for merged work that
+   has no command or page to use yet. Check each command against `main` (the
+   file or help text that defines it), and each link against what the
+   environment serves, before you list it: a merged PR doesn't prove its
+   command works as written.
+4. What each agent did and is doing, a line or two each.
+5. The `main` tip, failing checks, deploys, and what each environment serves.
+6. Progress on the epic, and what is left before it closes.
+7. The AI spend.
+
+Show progress as a table of numbers only, stamped with the user's local time:
+total, completed, in progress, and remaining, with completed and remaining as
+percentages of the total. Count an item whose worker is parked (its session
+closed while its PR waits in the merge queue) as in progress. Keep work
+deferred to a QA list or a later pass in a row of its own, not in remaining,
+so remaining shows the work still planned.
+
+Take every count from one source, reconciled once per report: read the
+tracker, check it against the orchestrator's state and what merged, and name
+each item where they disagree, with the value you used. Counts mixed from two
+sources count a fresh merge twice, or miss one.
 
 Write for someone reading on a phone between other work. Use plain words, the
 user's local time, and issue numbers. Keep each item short. Follow

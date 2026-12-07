@@ -76,13 +76,16 @@ message into the session that needs it. Every session still runs in its multiple
   findings and what changed since, and it runs the rubber-duck and security passes only for a large change
   or one that touches authentication, permissions, money, or secrets. In an early pilot, those
   passes were half of a review job's cost. `reviewers.followup_effort` (such as `high`) lowers the effort of
-  follow-up jobs only.
+  follow-up jobs only. `orch.py rereview <pr> --reason <text>` deals a new job at the PR's head even when a
+  review covers it, with its own job id, result file and review, and the reason in its brief as data; the
+  merge holds the PR until GitHub shows the review its result names, submitted after the request. A job
+  result that says `blocking` with no blocking finding prints `ATTENTION review` and counts as `not-ready`.
 - **The scripted merge** (`merge.enabled`). The tick gives the oldest ready run PR the `check` label,
   `merge.ci_slots` (1) at a time, counts only a `CI gate` that started after it, and squash-merges with
   `--match-head-commit` when the review job reported `ready` with no blocking finding, that review is the
   latest full review, covers the head, and was made at the head its job reviewed, no inline comment of it, no unresolved thread, and no other
-  account's later comment objects, no file it changes was merged after its CI ran, and its `after` items
-  are done. Any read error holds the merge. A failed `CI gate` frees the slot and wakes the worker. With the
+  account's later comment objects, no file it changes was merged after its CI ran, its `after` items
+  are done, and no re-review request is open. Any read error holds the merge. A failed `CI gate` frees the slot and wakes the worker. With the
   user's yes to `allow_merge_without_ci`, the proof is the merge step's own run of `merge.verify_commands` on
   the head merged with `main`, in a fresh worktree, instead of `CI gate`; `references/mechanics.md` has the
   rules.

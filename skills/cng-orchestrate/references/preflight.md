@@ -7,7 +7,8 @@ Paths are relative to the `cng-orchestrate` skill folder.
 ## Check what's possible first
 
 Do these before starting a worker. Report each result and say which checkout you
-read it from.
+read it from. On a run with `"tracker": "jira"` and `"forge": "bitbucket"`, read
+"With Jira and Bitbucket" at the end first: it replaces the `gh` reads below.
 
 1. **Find the Reviewer and Merger, and start any that's missing.** With `events: true`, `reviewers.mode`
    `jobs` (the default) and `merge.enabled`, skip this step: the tick starts review jobs itself and merges
@@ -229,3 +230,26 @@ read it from.
     ask again.
 
 Then report what you found and the defaults you took, and start the workers.
+
+## With Jira and Bitbucket
+
+Nothing on this run calls `gh`, and a `gh` call fails on purpose. These replace
+the `gh` reads in steps 1 to 3; the other steps stay, and so does step 10's one
+question.
+
+- **Bitbucket (step 2).** Run `orch.py bb-smoke`. It writes nothing, and prints
+  the account, the open PRs, the statuses on main's head, and the merge queue.
+  The account must be `bitbucket.run_account`. With `merge.enabled`, the queue
+  must read `ACTIVE`: on a branch whose queue isn't, the merge call merges at
+  once. Check that `bitbucket.required_status_keys` names the keys CI reports on a
+  PR's head; main's head also carries the queue's own key, which no PR has.
+- **Jira.** Check that the Atlassian MCP server is signed in: read the epic with
+  it from this session. Every Jira read and write goes through it, and workers
+  get it from the repository's `.mcp.json` (list that in `copy_files`).
+- **The work (step 3).** Run `orch.py jira-jql` with no flag, search it and save
+  every page as `references/tick.md` says under "With Jira and Bitbucket", and run
+  a full `orch.py jira-import <pages>...`. Then run `orch.py tick --dry-run`: it
+  names the items it would start, by key, from that snapshot alone.
+- **Step 10.** Ask the same question. Drop the second key when the Bitbucket
+  repository is private, and the fifth: `allow_merge_without_ci` is refused on
+  Bitbucket.

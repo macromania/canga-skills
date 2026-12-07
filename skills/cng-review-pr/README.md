@@ -45,9 +45,11 @@ How it works:
    partly or not at all, citing the file, line or test.
 5. A finding that another story under the epic already covers becomes a
    non-blocking `note` that names that ticket. It does not become a change
-   request.
+   request. When you name a docs owner, a documentation finding goes to that
+   owner's notes instead.
 6. Each change-worthy gap that nobody owns gets a sub-issue, filed before the
-   review is posted so the comment can link it.
+   review is posted so the comment can link it. When you name a follow-up cap
+   or the kinds of finding that get one, it keeps to them.
 7. Everything goes out as one review with event `COMMENT`. Each comment is
    marked `(blocking)` or `(non-blocking)`, and security findings are also
    marked `(security)`.
@@ -55,7 +57,9 @@ How it works:
 It reports back:
 
 - the verdict: ready, ready after the blocking fixes, or not ready;
-- the number of findings, blocking and non-blocking;
+- the number of findings: the blocking ones split into carried from an earlier
+  review, new, and evidence-only (proof missing, not code), and the
+  non-blocking ones;
 - sub-issue coverage;
 - the issues it filed;
 - a link to the review.

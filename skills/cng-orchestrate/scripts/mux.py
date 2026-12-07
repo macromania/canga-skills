@@ -137,6 +137,23 @@ class Mux:
             raise MuxError(f"unsupported key {key!r}")
         self.press(self.target(target), key, check=False)
 
+    def resolve(self, target):
+        """(id, None) for the target a screen read of `target` means, or (None, why). An id stands for itself. A
+        workspace, the `ref` that `list` gives a target (a herdr workspace, a tmux window, a Rex tab, a cmux
+        `workspace:<n>`), stands for its one pane; one that holds several is refused with their ids, because a
+        screen read must name one."""
+        if self.valid(target):
+            return self.norm(target), None
+        try:
+            panes = sorted(t for t, w in self.list().items() if w.get("ref") == target)
+        except Exception as e:  # noqa: BLE001  an adapter the orchestrator wrote may raise anything
+            return None, f"couldn't list {self.name}'s targets: {e}"
+        if len(panes) == 1:
+            return panes[0], None
+        if panes:
+            return None, f"{target} holds {len(panes)} panes in {self.name}; read one of them: {', '.join(panes)}"
+        return None, f"{target!r} is no {self.name} target or workspace (see `mux list`)"
+
     def read(self, target, lines=6):
         """The screen's last lines, or None when it can't be read (the health check tells the two apart).
         Reading the orchestrator's own pane is fine."""
@@ -385,13 +402,13 @@ class Tmux(Mux):
 
 class Herdr(Mux):
     """herdr, the multiplexer for coding agents, on macOS or Linux. Each target is a herdr workspace, addressed
-    by its root pane (`w3:p1`); herdr never reuses those ids. `herdr_session` names a session other than the
-    default, for an orchestrator that runs outside herdr. Its server must be running: start herdr, or
-    `herdr server` for a headless one."""
+    by its root pane (`w3:p1`, or `wA:p1` after `w9`); herdr never reuses those ids. `herdr_session` names a
+    session other than the default, for an orchestrator that runs outside herdr. Its server must be running:
+    start herdr, or `herdr server` for a headless one."""
 
     name = "herdr"
     binary = "herdr"
-    id_re = re.compile(r"w\d+:p\d+")
+    id_re = re.compile(r"w[0-9A-Za-z]+:p[0-9A-Za-z]+")  # past w9 herdr counts on in letters: wA, wB, ...
     enter_delay = 0
 
     def cli(self, *args, check=True):

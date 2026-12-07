@@ -84,7 +84,8 @@ Each step prints `OK` or `FAILED`. A failure stops the run before any worker
 starts. Record the choice with `orch.py decide`.
 
 `orch.py mux list` lists the run's targets. `orch.py mux read <id> --lines 40`
-prints a target's screen. `orch.py mux cleanup` ends the run's own tmux or Rex
+prints a target's screen; `<id>` may also be the workspace `mux list` shows it in,
+when that workspace holds one pane. `orch.py mux cleanup` ends the run's own tmux or Rex
 session once nothing is left in it. Use these instead of a multiplexer's own commands,
 so the same steps work everywhere.
 

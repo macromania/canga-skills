@@ -44,6 +44,11 @@ when all of these hold on the same head commit:
   merged after this head's CI run.
 - **GitHub reports the PR mergeable.**
 
+When CI fails, it first decides whether the PR caused the failure. If the PR
+touches nothing in the failing area and the log shows an error known to be
+flaky, it reruns the failed jobs once at the same head; a second failure goes
+to you. It never asks the implementer to guess at a fix.
+
 The merge itself is `gh pr merge <n> --squash --match-head-commit <sha>`. It
 never uses `--admin`, never edits rulesets, never merges `main` into the branch,
 and never runs `gh pr update-branch`. When a rebase is needed, it asks the

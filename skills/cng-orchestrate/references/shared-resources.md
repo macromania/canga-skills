@@ -13,7 +13,9 @@ Paths are relative to the `cng-orchestrate` skill folder.
   port block (`port_blocks`). Without the lock, a worker tests another
   worktree's server and gets a confident wrong answer.
 - **Heavy runs.** `heavy_slots` gives each worker one of a few lock files, so only
-  that many builds and browser suites run at once on the machine.
+  that many builds and browser suites run at once on the machine. A session switch
+  (`fresh-session`, `switch-model`, the review loop's fresh session) waits while a
+  process in the worker's worktree holds or waits for its lock file.
 - **Shared database.** Only the main checkout runs Compose, seeds, and
   migrations, unless the repository says otherwise.
 - **A worker that dies of memory.** A Copilot process that runs out of JavaScript heap aborts and

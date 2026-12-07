@@ -32,13 +32,20 @@ Leave out `-g` to install into the current project instead of your user profile.
 /cng-plan add CSV export to the reports page, keeping the existing PDF export as is
 ```
 
-The agent researches the repository and writes the plan. It then runs a
-rubber-duck review and a security review of the plan, revises it, and reports:
+The agent researches the repository and writes the plan, within the timebox
+you name, or about 30 minutes for a follow-up or a ticket that touches a few
+files. It then runs a rubber-duck review and a security review of the plan,
+revises it, and reports:
 
 - the plan's full path;
 - a summary;
 - what the reviews changed;
+- the findings outside the plan's scope, proposed as follow-ups;
 - the decisions it needs from you.
+
+For a follow-up or a ticket that touches a few files, it runs one rubber-duck
+pass, and adds the security review only when the plan touches authentication,
+permissions, money, secrets, or input from outside.
 
 Nothing is implemented until you approve. To carry the plan out, run
 `/cng-implement` with the plan's path.
