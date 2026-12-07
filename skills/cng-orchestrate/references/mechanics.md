@@ -144,7 +144,10 @@ Each `tick`:
 3. For each active worker:
    - Ticket closed, or the PR merged for a `pr` item: closes the workspace (in cmux with
      `--force`, which a workspace with a running process needs) and marks it
-     done. If the
+     done. A ticket whose worker lists another PR in its status `prs` that is still
+     open keeps its worker, reported once as `KEPT`, until that PR merges or closes:
+     a review fix that missed its PR's merge goes out as a follow-up PR, and that
+     PR's review needs its author. If the
      close fails and the workspace is still open, the worker stays active with
      its slot and worktree, the tick reports `ATTENTION`, and the next tick
      tries the close again. After a successful close, it removes the worker's

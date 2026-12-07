@@ -856,6 +856,42 @@ class WorkspaceGoneButSessionRuns(RunDir):
         self.assertIn("isn't a tmux id; was `multiplexer` changed mid-run?", attention[0])
 
 
+class ClosedTicketWithAnOpenFollowUp(RunDir):
+    """A ticket that closes while its worker's follow-up PR is open keeps the worker until that PR ends."""
+
+    def test_the_worker_stays_until_its_other_pr_merges(self):
+        for name in ("pr_for_branch", "close_worker", "set_ws_status", "known_finished"):
+            self.addCleanup(setattr, orch, name, getattr(orch, name))
+        states, closed = {7: "OPEN"}, []
+        orch.pr_for_branch = lambda branch: {"number": 5, "state": "MERGED"}
+        orch.pr_view = lambda p: {"number": p, "state": states[p]}
+        orch.known_finished = lambda p, active=False: None
+        orch.close_worker = lambda n, rt, why: closed.append(why) or f"CLOSED {n}: {why}"
+        orch.set_ws_status = lambda ws, text: None
+        orch.files_for(5)["s"].parent.mkdir(parents=True, exist_ok=True)
+        orch.files_for(5)["s"].write_text(json.dumps({"phase": "review-loop", "pr": 5, "prs": [7]}) + "\n")
+        it = orch.defaults({"n": 5, "lane": "code", "parent": 1, "slug": "five", "title": "Five"}, None)
+        it["_state"] = "CLOSED"
+        rt = {"status": "active", "ws_uuid": "W", "session": "sid-5", "worktree": "/w"}
+
+        def check():
+            out, attention = [], []
+            orch.check_worker(it, rt, {"W": {}}, "copilot --session-id sid-5 -i go", out, attention)
+            return out, attention
+
+        out, attention = check()
+        self.assertEqual([x for x in out if x.startswith("KEPT")],
+                         ["KEPT #5: ticket closed, but its PR #7 is still open; the worker stays until it merges or closes"])
+        self.assertEqual((closed, attention), ([], []))
+        self.assertEqual(rt["prs"], [7])
+        out, _ = check()
+        self.assertFalse([x for x in out if x.startswith("KEPT")], "reported once")
+        states[7] = "MERGED"
+        out, _ = check()
+        self.assertEqual(closed, ["ticket closed"])
+        self.assertNotIn("kept_for", rt)
+
+
 class ConfigEdits(RunDir):
     def test_set_reaches_into_objects_and_parses_json(self):
         orch.cmd_set("health.worker_minutes", "25")

@@ -3880,6 +3880,28 @@ def note_phase(n, rt, phase, attention):
         )
 
 
+def open_other_prs(n, rt, own, attention):
+    """The PRs other than its own that a closed ticket's worker lists in its status `prs` and that are still open.
+    A worker files a follow-up PR when a review fix misses its PR's merge; closing it then would leave that PR
+    without anyone to answer its review. A PR that can't be read keeps the worker for this tick, except a 404,
+    which isn't a PR."""
+    listed = read_status(n).get("prs")
+    listed = {int(p) for p in listed if str(p).isdigit()} if isinstance(listed, list) else set()
+    mine = own["number"] if own else rt.get("pr")
+    still_open = []
+    for p in sorted((listed | set(rt.get("prs", []))) - {mine}):
+        try:
+            state = known_finished(p, active=True) or pr_view(p)["state"]
+        except RuntimeError as e:
+            if getattr(e, "status", None) == 404 or "(HTTP 404)" in str(e):
+                continue
+            attention.append(f"ATTENTION {ref(n)}: couldn't read its PR #{p}; the worker stays this tick: {str(e)[:120]}")
+            state = "OPEN"
+        if state == "OPEN":
+            still_open.append(p)
+    return still_open
+
+
 def check_worker(it, rt, wss, procs, out, attention):
     n = it["n"]
     stale = CFG.get("stale_minutes", 45)
@@ -3891,14 +3913,24 @@ def check_worker(it, rt, wss, procs, out, attention):
         finished, abandoned = state == "CLOSED", False
         pr = pr_for_branch(it["branch"])
     if finished:
-        out.append(close_worker(n, rt, "merged" if it["kind"] == "pr" else "ticket closed"))
-        return
+        still_open = [] if it["kind"] == "pr" else open_other_prs(n, rt, pr, attention)
+        if not still_open:
+            rt.pop("kept_for", None)
+            out.append(close_worker(n, rt, "merged" if it["kind"] == "pr" else "ticket closed"))
+            return
+        if rt.get("kept_for") != still_open:
+            rt["kept_for"] = still_open
+            listed = ", ".join(f"#{p}" for p in still_open)
+            out.append(f"KEPT {ref(n)}: ticket closed, but its PR {listed} is still open; the worker stays until it "
+                       "merges or closes")
     if abandoned:
         attention.append(f"ATTENTION {ref(n)}: the PR was closed without merging")
         return
     if pr:
         rt["pr"] = pr["number"]
-        if pr["state"] == "MERGED" and jira_on():
+        if finished:
+            pass  # the ticket closed; the worker stays only for its other open PRs
+        elif pr["state"] == "MERGED" and jira_on():
             note_merged(n, pr["number"])  # JIRA_TRANSITION asks for the Jira move until the snapshot shows it Done
         elif pr["state"] == "MERGED":
             attention.append(

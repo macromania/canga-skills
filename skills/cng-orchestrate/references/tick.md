@@ -36,7 +36,7 @@ Never wait for the user. Take a sane default, record it with `orch.py decide`, a
 keep going. Only a conflict with a hard limit waits, and the risk question in
 `references/preflight.md` step 10, which only the user can answer.
 
-- **`SUMMARY`, `GOAL_OK`, `BUDGET`, `REMOVED`, `REBASE`, `RESTARTED`, `NUDGED`,
+- **`SUMMARY`, `GOAL_OK`, `BUDGET`, `REMOVED`, `REBASE`, `RESTARTED`, `NUDGED`, `KEPT`,
   `ASSIGNED`, `WAITING_REVIEW`, `HEALTH_OK`, `BOARD`:** information. Act only when a number
   stops moving across ticks. An `ATTENTION board` line about one card retries
   on its own; act only when the same card fails on several ticks. A repeated
