@@ -1,0 +1,83 @@
+{
+  "tracker": "jira",
+  "forge": "bitbucket",
+  "main_checkout": "/Users/you/work/repo",
+  "worktree_root": "/Users/you/work/repo.worktrees",
+  "branch_prefix": "agent",
+  "harness": "copilot",
+  "multiplexer": "tmux",
+  "allow_unattended_workers": false,
+  "allow_public_repo": false,
+  "events": true,
+  "max_active": 3,
+  "lane_caps": {
+    "ci": 1
+  },
+  "copy_files": [
+    ".mcp.json"
+  ],
+  "bootstrap": "Install dependencies with the repository's documented command before any check.",
+  "worker_rules": [
+    "**Jira moves:** read the transitions your Story lists before you move it; never guess one."
+  ],
+  "hard_limits": [
+    "no production release or production change",
+    "no merge outside the merge queue, no PR approve or decline, no branch deletion",
+    "no weakened, skipped, or deleted check"
+  ],
+  "jira": {
+    "site": "example.atlassian.net",
+    "epic": "ACME-1",
+    "assignee": "",
+    "followups_parent": "ACME-9",
+    "record_parents": [
+      "ACME-3"
+    ],
+    "records_issue": "ACME-20",
+    "work_types": [
+      "Story",
+      "Bug",
+      "Task"
+    ],
+    "stale_minutes": 30
+  },
+  "bitbucket": {
+    "workspace": "example-ws",
+    "repo": "example-repo",
+    "main_branch": "main",
+    "run_account": "{00000000-0000-4000-8000-000000000000}",
+    "trusted_accounts": [],
+    "required_status_keys": [
+      "ci:build"
+    ],
+    "comment_prefix": "[Agent]",
+    "pr_tool_hint": "the repository's own pull request script, as its AGENTS.md names it",
+    "ci_hint": "",
+    "merge_commands": []
+  },
+  "merge": {
+    "enabled": false,
+    "title_prefix": "[Experimental]",
+    "skip_prs": [],
+    "stall_minutes": 60
+  },
+  "reviewers": {
+    "mode": "jobs",
+    "auto_start": false
+  },
+  "decisions": {
+    "file": "/Users/you/.copilot/orch/decisions.md",
+    "heading": "Example epic"
+  },
+  "human_checklist": {
+    "file": "/Users/you/.copilot/orch/human-checklist.md",
+    "title": "Example epic: human checklist"
+  },
+  "items": [
+    {
+      "n": "ACME-12",
+      "lane": "code",
+      "slug": "first-story"
+    }
+  ]
+}

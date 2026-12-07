@@ -112,7 +112,13 @@ At the end it reports:
   as zellij, WezTerm or kitty, the orchestrator writes an adapter for the run
   from `assets/mux_template.py`. It must pass the same probe, and you approve
   it before it is used.
-- **`gh`**, authenticated, on a repository that uses GitHub sub-issues.
+- **`gh`**, authenticated, on a repository that uses GitHub sub-issues; or, for
+  work in Jira Cloud and code in Bitbucket Cloud (`tracker: jira`,
+  `forge: bitbucket`), these instead:
+  - the Atlassian MCP server, signed in, for the orchestrator and every session;
+  - a Git credential for `https://bitbucket.org`;
+  - `curl`;
+  - a merge queue on the main branch.
 - **Copilot CLI or Claude Code** for the workers (`harness` in the config).
 - **Python 3.10+** for `scripts/orch.py`. It uses only the standard library.
 - **Reviewer agents named `rubber-duck` and `security-review`**. Copilot CLI
@@ -139,6 +145,7 @@ At the end it reports:
 | `scripts/platform_probe.py` | Processes, load, memory and lock commands on macOS and Linux |
 | `assets/mux_template.py` | The skeleton for an adapter to a multiplexer with none |
 | `assets/config.example.json` | A starting config |
+| `assets/config.jira-bitbucket.example.json` | A starting config for Jira issues and Bitbucket PRs |
 | `LICENSE.txt` | The MIT license; it travels with every install |
 
 ## Eval status
@@ -177,3 +184,12 @@ A full run needs a disposable repository and remains a manual pilot.
   operating system, tool versions and `copy_files`, not CI's runner, services
   or secrets. It can't stand in for checks that need those. If `main` runs no
   CI of its own, nothing catches a break after these merges.
+- **Jira is read from a snapshot.** Scripts never call Jira. The orchestrator
+  imports a search before each tick, so the tick sees Jira as of that import, and
+  a stale snapshot starts no worker.
+- **Bitbucket's merge call takes no expected head.** The merge step reads the
+  head right before and right after the call, and takes the PR out of the queue
+  if it moved. A push in the seconds between the last read and the call can still
+  queue an unreviewed head; the queue's own build still runs CI on it.
+- **Jira blockers can't be removed by hand.** `unblock --after` can't drop a
+  `Blocks` link, because the snapshot adds it back. Use `unblock --early`.

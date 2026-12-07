@@ -245,3 +245,86 @@ The other commands:
 
 Run `tick --dry-run` once before the first real tick. After `rule add` or `set`,
 run `rerender`, then `say workers` to tell them to re-read their brief.
+
+## Jira and Bitbucket
+
+A run whose work lives in Jira Cloud and whose code lives in Bitbucket Cloud sets
+`"tracker": "jira"` and `"forge": "bitbucket"`. Both default to `github`, and no
+other pair is accepted. Start from `assets/config.jira-bitbucket.example.json`.
+Items are Jira keys such as `ACME-12`; PRs are still numbers. GitHub is never
+called: the board, the Actions budget, GitHub's shared-failure reading and its
+rate limit are off, and a GitHub call on any path fails instead of running.
+
+Scripts never call Jira. You, the workers and the Reviewers read and write Jira
+through the Atlassian MCP server in the repository's `.mcp.json` (list it in
+`copy_files`). The tick reads only the snapshot you import with `jira-import`.
+Bitbucket is reached only through `bb_api` in `orch.py`. Each call is https to
+`api.bitbucket.org`, inside the run's repository or `/2.0/user`, and on a fixed
+list of reads and writes. The bitbucket.org Git credential goes to `curl` only as
+one config line on its standard input. curl runs with `-q` and follows no
+redirect. The only writes are comments, replies, resolves, adding a PR to the
+merge queue, and taking one out.
+
+The keys:
+
+| Key | What it does |
+|---|---|
+| `jira.epic` | the epic's key; fills `epic`, which must agree when both are set. `parents` defaults to `[epic]` |
+| `jira.site` | the Jira host, such as `example.atlassian.net`, named in the briefs |
+| `jira.work_types` | issue types that are work (`Story`, `Bug`, `Task`); any other type, Sub-tasks included, is walked through and never queued |
+| `jira.record_parents` | keys whose children are the owner's records, such as a plan's decision tasks: never queued |
+| `jira.assignee` | the account id workers assign their Story to when they claim it |
+| `jira.followups_parent` | where workers and Reviewers file follow-ups |
+| `jira.records_issue` | the issue whose description you mirror the decision log and the human checklist into (`JIRA_SYNC`) |
+| `jira.stale_minutes` | how old the snapshot may be before `JIRA_STALE` stops new starts (30) |
+| `bitbucket.workspace`, `bitbucket.repo` | the repository; `repo` defaults to `<workspace>/<repo>` and must equal it |
+| `bitbucket.main_branch` | the branch PRs merge into (`main`) |
+| `bitbucket.required_status_keys` | required: the commit status keys CI must report `SUCCESSFUL` on a PR's head. Anyone with write access can post a status, so only these count. `bb-smoke` shows the keys on main's head, which carries the merge queue's own key |
+| `bitbucket.run_account` | the run account's uuid, as `/2.0/user` names it; a credential for another account fails every ownership check |
+| `bitbucket.trusted_accounts` | uuids whose comments, tasks and change requests wake a worker; anyone else's reach you as `OUTSIDE_COMMENT` and hold the merge |
+| `bitbucket.comment_prefix` | the marker every comment the run posts starts with (`[Agent]`); a label for people only, never a reason to trust a comment |
+| `bitbucket.pr_tool_hint`, `bitbucket.ci_hint` | how workers open a PR, and read a failed build, in this repository |
+| `bitbucket.merge_commands` | the repository's own queue scripts; the hook refuses them in every session |
+| `merge.title_prefix` | the prefix every run PR's title starts with, `<prefix> <KEY>: <summary>`; needed with `merge.enabled` |
+| `merge.skip_prs` | PR numbers the merge step leaves alone, in place of GitHub's `orchestrator-merge` label |
+| `human_checklist.file` | the checklist file (`<run>/human-checklist.md`); with `tracker: jira`, `human` and `HUMAN:` questions write `H-<n>` items there |
+| `reviewers.auto_start` | `false` starts no review job until you set it to `true` |
+
+`decisions` needs `decisions.file`, the `D-<n>` log; `allow_merge_without_ci` is
+refused. The run folder also holds:
+
+```text
+jira/snapshot.json   # the last complete import: every issue's summary, status category, type, parent, blockers
+jira/pending.json    # items whose PR merged before Jira showed them Done
+jira/synced.json     # the last D-<n> and H-<n> you mirrored into jira.records_issue
+reviews/<pr>.json    # each review job's record: head, patch id, verdict, its comments
+merge-queue.json     # each PR's merge-queue attempt: posting, pending, queued, merged, left, unsure
+trust-keys.json      # the trust keys as `orch.py set` last wrote them
+bb-commits.json      # full commit ids of the PRs' short ones
+```
+
+The commands:
+
+| Command | Does |
+|---|---|
+| `jira-jql [--delta [--window-minutes N]]` | prints the search: the epic's whole tree, or with `--delta` the tree and every snapshot key updated in the last N minutes (by default since the snapshot was complete, plus a margin) |
+| `jira-import <page>...` | publishes every page of one full search as the snapshot, or nothing: it refuses a set whose last page names a next page, whose pages overlap, whose count differs, or with a malformed key or field, and an issue without its `parent` field unless it's the epic |
+| `jira-import --delta --window-minutes N <page>...` | merges one delta search into the snapshot by key; refused without a complete snapshot, or when the snapshot is older than N minutes less a minute |
+| `jira-synced [--decisions D-<n>] [--human H-<n>]` | records the entries you mirrored into `jira.records_issue` |
+| `bb-smoke` | read-only: the account, the open PRs, the statuses on main's head, and the merge queue's state |
+| `bb-ci --pr <pr>` | CI on the PR's head; exits 0 passed, 1 failed, 2 waiting |
+| `bb-review --job <id> --pr <pr> --head <sha> --verdict <v> --body-file <f> [--findings-file <f>] [--dry-run]` | a review job posts its review: a summary ending in its marker, one inline comment per finding, the record, and its result file. Only that job's own session may |
+| `bb-reply --pr <pr> --to <comment> --body-file <f> [--dry-run]` | a worker's reply on its own PR |
+| `bb-resolve --pr <pr> --comment <id> [--dry-run]` | resolves a comment; a review finding only from inside that PR's review job |
+
+A review counts only while its summary comment stands as posted: by the run
+account, after its job began, unedited, with the marker of its record. The merge
+step adds a PR to the main branch's merge queue only after all of these: every
+required status key is `SUCCESSFUL`; the latest review is `ready` with no
+blocking finding, at the head or the same patch; no trusted account's comment is
+unresolved, other than review summaries and non-blocking findings; no task is
+open; no participant requested changes; nothing came from an untrusted account
+since the last `merge-retry`; the title has its prefix; the head merges cleanly
+with main; and the queue reads `ACTIVE` right before the call. The same call
+merges at once when the queue isn't active. A merged item counts as done for the
+queue before Jira shows it Done, and the tick asks for its Jira move until then.

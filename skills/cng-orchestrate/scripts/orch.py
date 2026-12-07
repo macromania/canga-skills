@@ -47,6 +47,8 @@ Commands (all take --dir <run folder>, or ORCH_DIR):
   roles retire ROLE [--stop]     stop watching a role, and with --stop end its session
   jira-import PAGE-FILE ...      with `tracker: jira`: publish one complete Jira snapshot from every page of one
                                  search, or nothing
+  jira-jql [--delta [--window-minutes N]]  the JQL of the full search, or of a delta search
+  jira-synced [--decisions D-N] [--human H-N]   record the entries mirrored into `jira.records_issue`
   bb-smoke                       with `forge: bitbucket`: read-only checks of the account, the open PRs, CI on
                                  main's head, and the merge queue
   bb-ci --pr PR                  with `forge: bitbucket`: the PR's CI, from its head's commit statuses
@@ -574,8 +576,10 @@ def configure_bitbucket():
     OFF_LINES.extend([
         "INFO bitbucket: GitHub is never called, so the board, the Actions budget, GitHub's shared-failure reading, "
         "and its rate limit are off",
-        "INFO bitbucket: the scripted merge is off until Milestone 3 adds the merge queue; nothing merges",
     ])
+    if (CFG.get("merge") or {}).get("enabled") is True and not plain_text((CFG.get("merge") or {}).get("title_prefix")):
+        sys.exit("`merge.enabled` with `forge: bitbucket` needs `merge.title_prefix`: only a PR whose title starts with it "
+                 "joins the merge queue")
 
 
 def configure_jira():
@@ -611,8 +615,9 @@ def configure_jira():
     decisions = CFG.get("decisions")
     if decisions and not decisions.get("file"):
         sys.exit("`tracker: jira` records decisions in a file: set `decisions.file`; no script writes to Jira")
-    OFF_LINES.append("INFO jira: HUMAN: questions reach you as QUESTION lines, and `orch.py human` is off, until "
-                     "Milestone 3 keeps the human checklist in a file")
+    human = (CFG.get("human_checklist") or {}).get("file")
+    if human is not None and not plain_text(human):
+        sys.exit("`human_checklist.file` must be a path")
 
 
 def configure_items():
@@ -1285,6 +1290,14 @@ def parse_curl(out):
     return status, headers, text
 
 
+class BitbucketError(RuntimeError):
+    """A Bitbucket call that failed, with the HTTP status it got (0 for no answer)."""
+
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+
+
 def bb_api(method, target, body=None, query=None, memo=False, full=False):
     """The one way to call Bitbucket: the parsed JSON answer, or with `full` (status, headers, JSON). The URL passes
     `bb_url`'s checks. curl runs with `-q`, so no ~/.curlrc adds options, follows no redirect, and gets the
@@ -1326,9 +1339,10 @@ def bb_api(method, target, body=None, query=None, memo=False, full=False):
             with contextlib.suppress(OSError):
                 body_file.unlink()
     if status in (401, 403):
-        raise RuntimeError(f"Bitbucket answered {status} to {method} {short}: fix the bitbucket.org Git credential")
+        raise BitbucketError(status, f"Bitbucket answered {status} to {method} {short}: fix the bitbucket.org Git credential")
     if not 200 <= status < 300:
-        raise RuntimeError(f"Bitbucket answered {status or 'nothing'} to {method} {short}: {(text or err).strip()[:160]}")
+        raise BitbucketError(status, f"Bitbucket answered {status or 'nothing'} to {method} {short}: "
+                                     f"{(text or err).strip()[:160]}")
     try:
         data = json.loads(text) if text.strip() else None
     except ValueError:
@@ -2069,6 +2083,438 @@ You are {label}, a Reviewer for epic {epic} in {repo}, started by the orchestrat
 - **Waiting:** a session that sits idle {idle} minutes without its result file is stopped. The agents you start for the rubber-duck and security passes keep it alive while they write. A command you start in the background doesn't: don't end your turn while one runs, wait for it inside the turn.
 - **Finish:** after `bb-review` prints `REVIEW_POSTED`, delete the source snapshot and end your turn. If you can't review it, write `{result}` as one JSON line, `{{"pr": {pr}, "head": "{head}", "verdict": "skipped", "note": "why"}}`, then end your turn.
 """
+
+
+# ---------- Jira: what the run still owes it ----------
+
+
+def pending_file():
+    return DIR / "jira" / "pending.json"
+
+
+def jira_pending():
+    """{key: {"pr", "merged_at"}}: items whose PR merged while their Jira issue isn't Done yet."""
+    try:
+        data = json.loads(pending_file().read_text())
+    except (OSError, ValueError):
+        return {}
+    return {k: v for k, v in data.items() if ITEM_KEY_RE.match(k) and isinstance(v, dict)} if isinstance(data, dict) else {}
+
+
+def note_merged(key, pr):
+    """Record that item `key`'s PR merged: it counts as done for the queue now, and its Jira move is owed until the
+    snapshot shows it Done."""
+    if not jira_on() or not (isinstance(key, str) and ITEM_KEY_RE.match(key)) or DRY:
+        return
+    pending = jira_pending()
+    if key not in pending:
+        pending[key] = {"pr": pr, "merged_at": stamp()}
+        write_private_json(pending_file(), pending)
+
+
+def done_items(st):
+    """Items the queue counts as done: finished or skipped, or with `tracker: jira` merged and owed a Jira move."""
+    done = {parse_item(k) for k, v in st["items"].items() if v.get("status") in TERMINAL}
+    return done | set(jira_pending()) if jira_on() else done
+
+
+def jira_pending_lines(tree, attention):
+    """`JIRA_TRANSITION` for every merged item the snapshot doesn't show Done; one the snapshot shows Done is
+    dropped. Printed whether or not its worker is still open."""
+    pending = jira_pending()
+    if not pending:
+        return
+    issues = (jira_snapshot() or {}).get("issues") or {}
+    kept = {}
+    for key, v in sorted(pending.items(), key=lambda kv: item_order(kv[0])):
+        state = (tree.get(key) or {}).get("state") or ("CLOSED" if (issues.get(key) or {}).get("category") == "done" else "OPEN")
+        if state == "CLOSED":
+            continue
+        kept[key] = v
+        attention.append(f"JIRA_TRANSITION: {key}: PR #{v.get('pr')} merged; move it to Done")
+    if kept != pending and not DRY:
+        write_private_json(pending_file(), kept)
+
+
+# ---------- Jira: the decision log and the human checklist, mirrored by the orchestrator ----------
+
+
+def human_file():
+    return pathlib.Path((CFG.get("human_checklist") or {}).get("file") or DIR / "human-checklist.md").expanduser()
+
+
+HUMAN_FILE_INTRO = """Agents don't wait for anyone on this run. When something needs a choice, they pick a sane default, record it, and keep going. This file collects the few things only a person can do. Nothing in the run waits on them; do them when it suits you, and tick the box.
+"""
+
+
+def add_human_to_file(title, content, dry=False, say=print):
+    """A numbered item `H-<k>` with plain steps and a checkbox, appended to the human checklist file under a lock.
+    Returns (file, k, added); an item of the same title already there counts, with its number."""
+    path = human_file()
+    with FileLock(DIR / ".human.lock"):
+        text = path.read_text() if path.exists() else (
+            f"# {(CFG.get('human_checklist') or {}).get('title') or 'Human checklist: epic ' + ref(CFG['epic'])}\n\n"
+            + HUMAN_FILE_INTRO)
+        found = re.findall(r"^## H-(\d+): (.+)$", text, re.M)
+        same = [int(n) for n, t in found if t.strip().lower() == title.strip().lower()]
+        if same:
+            say(f"HUMAN {path}: an item titled {title!r} is already there")
+            return path, same[0], False
+        k = max((int(n) for n, _ in found), default=0) + 1
+        section = f"\n## H-{k}: {title.strip()}\n\n{content.strip()}\n" + ("" if "- [ ]" in content else "\n- [ ] Done\n")
+        if dry:
+            say(section)
+            return path, k, False
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text.rstrip("\n") + "\n" + section)
+    return path, k, True
+
+
+def synced_file():
+    return DIR / "jira" / "synced.json"
+
+
+def record_numbers():
+    """The newest decision (`D-<n>`) and human checklist item (`H-<n>`) the run's files hold."""
+    def newest(path, word):
+        try:
+            return max((int(n) for n in re.findall(rf"^## {word}-(\d+)", path.read_text(), re.M)), default=0)
+        except OSError:
+            return 0
+    log = decision_log()
+    return (newest(log, "D") if log else 0), newest(human_file(), "H")
+
+
+def jira_synced():
+    try:
+        data = json.loads(synced_file().read_text())
+    except (OSError, ValueError):
+        data = {}
+    data = data if isinstance(data, dict) else {}
+    return int(data.get("decisions") or 0), int(data.get("human") or 0)
+
+
+def jira_sync_line():
+    """`JIRA_SYNC` naming the decisions and checklist items not yet mirrored into `jira.records_issue`."""
+    key = jira_conf().get("records_issue")
+    if not key:
+        return None
+    (d, h), (sd, sh) = record_numbers(), jira_synced()
+    parts = ([f"D-{sd + 1}..D-{d}"] if d > sd else []) + ([f"H-{sh + 1}..H-{h}"] if h > sh else [])
+    return f"JIRA_SYNC: {', '.join(parts)} to {key}" if parts else None
+
+
+def cmd_jira_synced(decisions, human):
+    """Record that the orchestrator mirrored the entries up to `D-<n>` and `H-<n>` into `jira.records_issue`."""
+    if not jira_on():
+        sys.exit("jira-synced needs `tracker: jira` in config.json")
+    if not decisions and not human:
+        sys.exit("give --decisions D-<n>, --human H-<n>, or both")
+    (d, h), (sd, sh) = record_numbers(), jira_synced()
+    marks = {}
+    for arg, word, newest, old, name in ((decisions, "D", d, sd, "decisions"), (human, "H", h, sh, "human")):
+        if not arg:
+            marks[name] = old
+            continue
+        m = re.fullmatch(rf"{word}-([1-9][0-9]*)", arg.strip())
+        if not m:
+            sys.exit(f"{arg!r} isn't {word}-<n>")
+        n = int(m.group(1))
+        if n > newest:
+            sys.exit(f"{arg} isn't recorded yet: the newest is {word}-{newest}")
+        marks[name] = max(old, n)
+    write_private_json(synced_file(), marks)
+    print(f"JIRA_SYNCED: decisions to D-{marks['decisions']}, human checklist to H-{marks['human']}")
+
+
+# ---------- Bitbucket: the merge queue ----------
+
+
+def merge_queue_file():
+    return DIR / "merge-queue.json"
+
+
+def merge_queue_records():
+    try:
+        data = json.loads(merge_queue_file().read_text())
+    except (OSError, ValueError):
+        return {}
+    return {k: v for k, v in data.items() if DIGITS_RE.match(k) and isinstance(v, dict)} if isinstance(data, dict) else {}
+
+
+def save_merge_queue(records):
+    if not DRY:
+        write_private_json(merge_queue_file(), records)
+
+
+def bb_main_queue():
+    """The main branch's merge queue, read fresh: {uuid, state, ...}, or None when it has none."""
+    for q in bb_pages("merge-queues"):
+        if isinstance(q, dict) and (q.get("target_branch") or {}).get("name") == main_branch():
+            if not re.fullmatch(BB_UUID, str(q.get("uuid") or "")):
+                raise RuntimeError("the merge queue's uuid isn't one")
+            return q
+    return None
+
+
+def queue_path(q, *rest):
+    enc = q["uuid"].replace("{", "%7B").replace("}", "%7D")
+    return "/".join([f"merge-queues/{enc}", *map(str, rest)])
+
+
+def bb_queue_entries(q):
+    """{PR id: queue entry} for the main branch's queue."""
+    return {(e.get("pullrequest") or {}).get("id"): e for e in bb_pages(queue_path(q, "queue"), [("pagelen", "50")])
+            if isinstance(e, dict)}
+
+
+def written_after(x, since):
+    """Whether a comment or task was written after `since`; anything counts when there is no `since`, or a time
+    doesn't parse."""
+    if not since:
+        return True
+    try:
+        return parse_ts(x.get("created_on") or "") > parse_ts(since)
+    except ValueError:
+        return True
+
+
+def bb_review_blocker(st, p, pr):
+    """Why PR `p` can't join the queue at its head, as (code, reason), or None. The review record is the authority,
+    trusted only while its summary comment stands as posted (`bb_full_reviews`): the latest must be `ready` with no
+    blocking finding, at the head or at the same patch. Beside it nothing may hold the PR: an unresolved comment
+    (`bb_open_blocking_threads`), an open task, a participant who requested changes, or text from an account outside
+    the trusted list since the last `merge-retry`."""
+    comments = bb_comments(p)
+    reviews = bb_full_reviews(p, comments)
+    if not reviews:
+        return "wait", "no review record checks out on Bitbucket"
+    latest = reviews[-1]["record"]
+    if latest.get("verdict") != "ready" or int(latest.get("blocking") or 0):
+        return "wait", f"its latest review says {latest.get('verdict')!r} with {latest.get('blocking')} blocking"
+    head = pr["headSha"]
+    if latest["head"] != head and not same_patch(latest["head"], head, fetch=not DRY):
+        return "wait", "the latest review doesn't cover the head"
+    asking, outside_asking = bb_change_requests(pr)
+    if asking or outside_asking:
+        return "hold", f"{len(asking) + len(outside_asking)} participant(s) requested changes"
+    cleared = ((st.get("merge") or {}).get("hold_cleared") or {}).get(str(p))
+    tasks = bb_tasks(p)
+    outside = [x for x in comments + tasks if not bb_trusted(bb_author(x)) and written_after(x, cleared)]
+    if outside:
+        return "hold", (f"{len(outside)} comment(s) or task(s) from accounts outside `bitbucket.trusted_accounts`; relay "
+                        f"what needs doing, then `orch.py merge-retry {p}`")
+    open_tasks = [t for t in tasks if t.get("state") != "RESOLVED"]
+    if open_tasks:
+        return "wait", f"{len(open_tasks)} open task(s)"
+    threads = bb_open_blocking_threads(p, comments)
+    if threads:
+        return "wait", f"{threads} unresolved comment(s)"
+    return None
+
+
+def bb_merge_step(st, items, out, attention):
+    """The scripted merge on Bitbucket: add each ready run PR to the main branch's merge queue, which builds and
+    merges it, and follow it there. Ready is green CI on every required key, a review that passes `bb_review_blocker`,
+    the title's prefix, no conflict with main, the head the gates passed still the head, and the queue `ACTIVE`, read
+    right before the call: the same call merges at once when the queue isn't active. `<run>/merge-queue.json` records
+    each attempt before the call, so a tick killed mid-call never posts twice."""
+    conf = merge_conf()
+    if not conf["enabled"]:
+        return
+    if not jobs_on():
+        attention.append("ATTENTION merge: `merge.enabled` needs `events: true` and review jobs; nothing merges")
+        return
+    prefix = (CFG.get("merge") or {}).get("title_prefix")
+    ms = st.setdefault("merge", {})
+    waits = ms.setdefault("waits", {})
+    records = merge_queue_records()
+    done = done_items(st)
+    after = {it["n"]: it.get("after", []) for it, _ in items}
+    prs = review_prs(st)
+    skip = set((CFG.get("merge") or {}).get("skip_prs") or [])
+    cache = {}
+
+    def queue():
+        if "q" not in cache:
+            cache["q"] = bb_main_queue()
+        return cache["q"]
+
+    def entries():
+        if "e" not in cache:
+            cache["e"] = bb_queue_entries(queue()) if queue() else {}
+        return cache["e"]
+
+    def wait(p, head, why):
+        w = waits.get(str(p))
+        if not w or w["head"] != head or w["why"] != why:
+            waits[str(p)] = w = {"head": head, "why": why, "since": stamp()}
+        if minutes_since(w["since"]) > conf["stall_minutes"] and not w.get("told"):
+            w["told"] = True
+            attention.append(f"MERGE_STALLED #{p}: {why}, for {minutes_since(w['since']):.0f} min at {head[:9]}")
+        else:
+            out.append(f"MERGE_WAIT #{p}: {why}")
+
+    def tell(n, text):
+        rt = st["items"].get(str(n)) or {}
+        if rt.get("status") != "active":
+            return False
+        try:
+            send_message(rt.get("ws_uuid"), rt.get("session"), text)
+            return True
+        except RuntimeError as e:
+            out.append(f"WAKE_DEFERRED {ref(n)}: {e}")
+            return False
+
+    # Follow what is in flight.
+    for key, rec in sorted(records.items()):
+        if rec.get("state") not in ("posting", "pending", "queued"):
+            continue
+        p, n = int(key), prs.get(int(key)) or rec.get("item")
+        try:
+            forget_pr(p)
+            pr = pr_view(p)
+            if pr["state"] == "MERGED":
+                rec.update(state="merged", merged_at=stamp(), merged_head=pr["headSha"])
+                out.append(f"MERGED #{p}: the merge queue merged it at {pr['headSha'][:9]}")
+                if pr["headSha"] != rec["head"]:
+                    attention.append(f"ATTENTION merge: #{p} merged at {pr['headSha'][:9]}, queued at {rec['head'][:9]}")
+                note_merged(n, p)
+                waits.pop(key, None)
+                continue
+            if pr["state"] != "OPEN":
+                rec.update(state="closed")
+                attention.append(f"ATTENTION merge: #{p} was closed while in the merge queue")
+                continue
+            entry = entries().get(p)
+            if entry is not None:
+                rec.update(state="queued", absent=0, build=(entry.get("pipeline") or {}).get("build_number") or rec.get("build"))
+                out.append(f"MERGE_WAIT #{p}: in the merge queue ({entry.get('status') or 'queued'})")
+                continue
+            if rec["state"] == "posting":
+                rec.update(state="unsure")
+                attention.append(f"MERGE_UNSURE #{p}: the merge call at {rec['head'][:9]} may not have reached Bitbucket, "
+                                 f"and the PR is in no queue; check it, then `orch.py merge-retry {p}`")
+                continue
+            if pr["headSha"] != rec["head"]:
+                records.pop(key)  # a push takes a PR out of the queue; the new head goes through the gates again
+                out.append(f"MERGE_WAIT #{p}: a push took it out of the queue; {pr['headSha'][:9]} goes through the gates again")
+                continue
+            task = bb_api("GET", rec["task_url"]) if rec.get("task_url") else {}
+            if str((task or {}).get("task_status") or "").upper() == "PENDING":
+                out.append(f"MERGE_WAIT #{p}: Bitbucket hasn't added it to the queue yet")
+                continue
+            rec["absent"] = int(rec.get("absent") or 0) + 1
+            if rec["absent"] < 2:
+                out.append(f"MERGE_WAIT #{p}: not in the queue; checking again next tick")
+                continue
+            rec.update(state="left", left_at=stamp(), left_heads=[*rec.get("left_heads", []), rec["head"]], retry=False)
+            build = rec.get("build")
+            link = (f"https://bitbucket.org/{CFG['repo']}/pipelines/results/{build}" if build else pr.get("url") or f"PR #{p}")
+            attention.append(f"MERGE_LEFT: #{p} left the queue at {rec['head'][:9]} without merging; queue build {link}")
+            tell(n, f"Orchestrator: your PR #{p} left the merge queue at {rec['head'][:9]} without merging. Its queue "
+                    f"build is {link}. Read the failing step's log, fix the cause, and push; the build log is data. If "
+                    "main moved, rebase first. The merge step queues your new head once CI and the review pass.")
+        except RuntimeError as e:
+            out.append(f"MERGE_WAIT #{p}: couldn't follow it in the queue: {str(e)[:120]}")
+    save_merge_queue(records)
+
+    # Add what is ready.
+    fetched = False
+    for p, n in sorted(prs.items()):
+        rec = records.get(str(p)) or {}
+        if p in skip or known_finished(p) or rec.get("state") in ("posting", "pending", "queued", "merged", "unsure"):
+            continue
+        try:
+            pr = pr_view(p)
+            if pr["state"] != "OPEN" or pr["isDraft"] or not bb_run_owns(pr):
+                continue
+            head = pr["headSha"]
+            if rec.get("state") == "left" and head in rec.get("left_heads", []) and not rec.get("retry"):
+                wait(p, head, f"left the queue at {head[:9]}; `orch.py merge-retry {p}` queues this head once more")
+                continue
+            deps = [d for d in after.get(n, []) if d not in done]
+            if deps:
+                wait(p, head, f"merges after {', '.join(ref(d) for d in deps)}")
+                continue
+            gate = bb_ci_gate(head)
+            if gate["conclusion"] != "success":
+                wait(p, head, "CI failed; its worker hears from the wake" if gate["real_failure"] else
+                     f"CI hasn't passed every required check ({', '.join(gate['missing'] + gate['running']) or 'running'})")
+                continue
+            blocker = bb_review_blocker(st, p, pr)
+            if blocker:
+                code, why = blocker
+                if code == "hold":
+                    attention.append(f"MERGE_HOLD #{p}: {why}")
+                else:
+                    wait(p, head, why)
+                continue
+            if not prefix or not pr.get("title", "").startswith(prefix + " "):
+                wait(p, head, f"its title doesn't start with `{prefix}`" if prefix else "`merge.title_prefix` isn't set")
+                continue
+            if not fetched:
+                bb_fetch_main()
+                fetched = True
+            conflict = bb_conflicts(pr)
+            if conflict is not False:
+                wait(p, head, "conflicts with main; its worker is asked to rebase" if conflict else
+                     "couldn't tell whether it merges cleanly")
+                continue
+            # The last reads before the call: the queue, and the head the gates passed.
+            cache.pop("q", None)
+            q = queue()
+            if not q or q.get("state") != "ACTIVE":
+                wait(p, head, f"the merge queue of {main_branch()} is {(q or {}).get('state') or 'missing'}, not ACTIVE; "
+                     "a merge call would merge at once")
+                continue
+            forget_pr(p)
+            if pr_view(p)["headSha"] != head:
+                out.append(f"MERGE_WAIT #{p}: its head moved during the checks; the next tick starts over")
+                continue
+        except RuntimeError as e:
+            out.append(f"MERGE_WAIT #{p}: couldn't read what the merge needs: {str(e)[:120]}")
+            continue
+        if DRY:
+            out.append(f"MERGE_READY #{p} (dry run): would add it to the merge queue at {head[:9]}")
+            continue
+        rec = {**rec, "pr": p, "item": n, "head": head, "state": "posting", "at": stamp(), "task_url": None,
+               "absent": 0, "retry": False}
+        records[str(p)] = rec
+        save_merge_queue(records)
+        try:
+            status, headers, _ = bb_api("POST", f"pullrequests/{int(p)}/merge", body={"close_source_branch": False},
+                                        query=[("async", "true")], full=True)
+        except RuntimeError as e:
+            # A 4xx answer refused it: nothing was queued. No answer, or a 5xx, may have queued it: the record stays
+            # `posting`, and the next tick looks for the PR in the queue before anything posts again.
+            status = getattr(e, "status", 400)
+            if status == 0 or status >= 500:
+                attention.append(f"ATTENTION merge: the merge call for #{p} got {status or 'no answer'}; the next tick "
+                                 "looks for it in the queue")
+            else:
+                records.pop(str(p))
+                save_merge_queue(records)
+                attention.append(f"ATTENTION merge: couldn't add #{p} to the merge queue: {str(e)[:160]}")
+            continue
+        rec.update(state="pending", task_url=headers.get("location") or None, posted_status=status)
+        save_merge_queue(records)
+        log(f"queued #{p} at {head}")
+        out.append(f"MERGE_QUEUED #{p}: added to the merge queue at {head[:9]}")
+        try:
+            forget_pr(p)
+            moved = pr_view(p)["headSha"]
+        except RuntimeError:
+            moved = head
+        if moved != head:
+            try:
+                bb_api("DELETE", queue_path(q, "queue", int(p)))
+                why = "took it out of the queue"
+            except RuntimeError as e:
+                why = f"couldn't take it out of the queue ({str(e)[:80]}); Bitbucket drops it on the push"
+            records.pop(str(p))
+            save_merge_queue(records)
+            attention.append(f"MERGE_BLOCKED #{p}: its head moved from {head[:9]} to {moved[:9]} as it was queued; {why}")
 
 
 # ---------- the keys that decide who and what the run trusts ----------
@@ -3152,7 +3598,9 @@ def check_worker(it, rt, wss, procs, out, attention):
         return
     if pr:
         rt["pr"] = pr["number"]
-        if pr["state"] == "MERGED":
+        if pr["state"] == "MERGED" and jira_on():
+            note_merged(n, pr["number"])  # JIRA_TRANSITION asks for the Jira move until the snapshot shows it Done
+        elif pr["state"] == "MERGED":
             attention.append(
                 f"ATTENTION {ref(n)}: PR #{pr['number']} merged but the ticket is still open"
             )
@@ -3350,7 +3798,7 @@ def tick(roles=True):
     lane_count = {}
     for it in active:
         lane_count[it["lane"]] = lane_count.get(it["lane"], 0) + 1
-    done = {parse_item(k) for k, v in st["items"].items() if v["status"] in TERMINAL}
+    done = done_items(st)
     closers = None
     slots = 0 if stale else CFG.get("max_active", 3) - len(active)
     for it, rt in items:
@@ -3386,6 +3834,14 @@ def tick(roles=True):
     save_state(st)
     end_of_tick_checks(st, items, out, attention, roles)
     save_state(st)
+    owed = False
+    if jira_on():
+        # After the merge step, so a PR merged in this tick is owed its Jira move in this tick's lines.
+        jira_pending_lines(tree, attention)
+        sync = jira_sync_line()
+        if sync:
+            attention.append(sync)
+        owed = bool(jira_pending()) or bool(sync)
 
     counts = {}
     for v in st["items"].values():
@@ -3399,8 +3855,8 @@ def tick(roles=True):
             lines.append(f"  {ref(it['n'])} [{it['lane']}] {rt.get('ws_ref')} phase={phase} pr={rt.get('pr')} idle={idle}")
     lines += out + attention
     pending = [v for v in st["items"].values() if v["status"] not in TERMINAL]
-    if stale:
-        pass  # a snapshot that can't be trusted can't say the run is finished
+    if stale or owed:
+        pass  # a snapshot that can't be trusted, or Jira moves and records still owed, keep the run open
     elif not pending:
         lines.append("ALL_DONE")
     elif all(v["status"] == "held" for v in pending):
@@ -3469,8 +3925,8 @@ def end_of_tick_checks(st, items, out, attention, roles):
             attention.append(f"ATTENTION tick: the {name} check failed: {type(e).__name__}: {str(e)[:160]}")
 
 
-# What `forge: bitbucket` doesn't run: GitHub-only checks, and the merge step until it adds to the merge queue.
-BITBUCKET_OFF_CHECKS = {"shared failures", "board", "merge"}
+# What `forge: bitbucket` doesn't run: the checks that read only GitHub.
+BITBUCKET_OFF_CHECKS = {"shared failures", "board"}
 
 
 # ---------- after the workers: rebases, goals, shared CI failures ----------
@@ -3685,8 +4141,6 @@ SECRET_RE = re.compile(
 def human_from_question(n, rt):
     """A worker's `HUMAN:` question becomes a human checklist item and an answer, as tick.md said to do by hand.
     Returns the line to print, or None to leave the question for the orchestrator."""
-    if jira_on():
-        return None  # the GitHub checklist isn't the run's; the orchestrator reads the QUESTION line
     f = files_for(n)
     try:
         text = f["q"].read_text()
@@ -3708,12 +4162,13 @@ def human_from_question(n, rt):
     if DRY:
         return f"HUMAN_ADDED {ref(n)} (dry run): would add {title!r} to the human checklist and answer the worker"
     issue, k, _ = add_human(title, body, say=log)
+    where = f"as item H-{k}" if jira_on() else f"#{issue} as item {k}"
     f["a"].write_text(
-        f"# Orchestrator's answer for {ref(n)} ({stamp()})\n\nAdded to the human checklist #{issue} as item {k}. "
+        f"# Orchestrator's answer for {ref(n)} ({stamp()})\n\nAdded to the human checklist {where}. "
         "Carry on, and record that part as pending.\n"
     )
     log(f"human item {k} from {ref(n)}")
-    line = f"HUMAN_ADDED {ref(n)}: human checklist #{issue} item {k}"
+    line = f"HUMAN_ADDED {ref(n)}: human checklist H-{k}" if jira_on() else f"HUMAN_ADDED {ref(n)}: human checklist #{issue} item {k}"
     try:
         send_message(rt["ws_uuid"], rt.get("session"), f"The orchestrator answered your question in {f['q']}. Read {f['a']} and continue.")
         rt["last_wake_at"] = time.time()
@@ -4702,7 +5157,7 @@ def merge_step(st, items, out, attention):
     if not conf["enabled"]:
         return
     if bitbucket_on():
-        return  # until Milestone 3 adds the merge queue
+        return bb_merge_step(st, items, out, attention)
     if not jobs_on() or not CFG.get("gh_user"):
         attention.append("ATTENTION merge: `merge.enabled` needs `events: true`, review jobs, and `gh_user`; nothing merges")
         return
@@ -5078,6 +5533,21 @@ def cmd_merge_retry(pr):
     ms.setdefault("hold_cleared", {})[str(pr)] = stamp()
     ms.setdefault("waits", {}).pop(str(pr), None)
     save_state(st)
+    if bitbucket_on():
+        # Once per command: a head that left the queue joins it once more, and an unsure post may be made again.
+        records = merge_queue_records()
+        q = records.get(str(pr))
+        state = (q or {}).get("state")
+        if state == "left":
+            q["retry"] = True
+        elif state == "unsure":
+            q.update(state="cleared", retry=False)
+        if state in ("left", "unsure"):
+            save_merge_queue(records)
+        print(f"MERGE_RETRY #{pr}: " + (f"its {state} merge-queue record lets it join the queue once more, "
+                                        if state in ("left", "unsure") else "")
+              + "and comments from accounts outside the trusted list until now no longer hold it")
+        return
     print(f"MERGE_RETRY #{pr}: " + (f"its {rec['state']} CI record is cleared, " if rec else "")
           + (f"its {vrec['state']} local verification is cleared, " if vrec else "")
           + "and comments from other accounts until now no longer hold it")
@@ -5465,7 +5935,7 @@ def quick_tick(reads=True):
     _HTTP_MEMO.clear()
     st, raw_items = load_all()
     out, attention = [], []
-    done = {parse_item(k) for k, v in st["items"].items() if v["status"] in TERMINAL}
+    done = done_items(st)
     for raw in raw_items:
         rt = st["items"].get(str(raw["n"]))
         if not rt or rt.get("status") != "active":
@@ -6945,10 +7415,10 @@ def add_human_item(body, title, content):
 
 def add_human(title, content, dry=False, say=print):
     """Add a numbered item with plain steps to the human checklist, opening the checklist first. Returns
-    (issue, item number, added); an item of the same title already there counts, with its number."""
+    (issue, item number, added); an item of the same title already there counts, with its number. With
+    `tracker: jira`, (file, item number, added), in the checklist file the orchestrator mirrors into Jira."""
     if jira_on():
-        raise RuntimeError("the human checklist isn't on GitHub with `tracker: jira`; until Milestone 3 keeps it in a "
-                           "file, the orchestrator keeps it")
+        return add_human_to_file(title, content, dry, say)
     conf = CFG.get("human_checklist") or {}
     with FileLock(DIR / ".github-write.lock"):
         hs = human_state()
@@ -6989,7 +7459,7 @@ def cmd_human(title, body_file, dry):
     except RuntimeError as e:
         sys.exit(str(e))
     if added:
-        print(f"HUMAN #{issue} item {k}: {title}")
+        print(f"HUMAN H-{k}: {title} ({issue})" if jira_on() else f"HUMAN #{issue} item {k}: {title}")
 
 
 # ---------- housekeeping commands ----------
@@ -7101,7 +7571,7 @@ def cmd_fresh_session(n, force):
 def cmd_rerender():
     """Rewrite active workers' briefs after a rule or config change. Tell them with `say workers`."""
     st, raw_items = load_all()
-    done = {parse_item(k) for k, v in st["items"].items() if v["status"] in TERMINAL}
+    done = done_items(st)
     for raw in raw_items:
         rt = st["items"].get(str(raw["n"]), {})
         if rt.get("status") != "active":
@@ -7486,6 +7956,9 @@ def build_parser():
     jq.add_argument("--delta", action="store_true")
     jq.add_argument("--window-minutes", type=int)
     sub.add_parser("bb-smoke", help="read-only Bitbucket checks: account, open PRs, CI on main, merge queue")
+    js = sub.add_parser("jira-synced", help="record the decisions and checklist items mirrored into jira.records_issue")
+    js.add_argument("--decisions", help="the last decision mirrored, D-<n>")
+    js.add_argument("--human", help="the last checklist item mirrored, H-<n>")
     br = sub.add_parser("bb-review", help="post a review job's review and record it (only from inside that job)")
     br.add_argument("--job", required=True)
     br.add_argument("--pr", type=int, required=True)
@@ -7512,7 +7985,7 @@ def build_parser():
 # for it. Workers' `decide` and `human` calls take their own lock, so a tick never blocks them.
 SKIP_IF_BUSY = {"tick", "health", "reviewers"}
 WAIT_FOR_LOCK = {"answer", "queue", "hold", "release", "unblock", "set", "rule", "rerender", "switch-model", "fresh-session", "review",
-                 "merge-retry"}
+                 "merge-retry", "jira-synced"}
 
 
 def main():
@@ -7654,6 +8127,8 @@ def dispatch(args):
         cmd_jira_jql(args.delta, args.window_minutes)
     elif args.cmd == "bb-smoke":
         cmd_bb_smoke()
+    elif args.cmd == "jira-synced":
+        cmd_jira_synced(args.decisions, args.human)
     elif args.cmd == "bb-ci":
         cmd_bb_ci(args.pr)
     elif args.cmd == "bb-review":

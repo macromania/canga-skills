@@ -144,6 +144,11 @@ pass it to every command with `--dir`. `references/mechanics.md` lists the run
 folder's files, every config key, what each tick does, and every command. Run
 `tick --dry-run` once before the first real tick.
 
+For work in Jira Cloud and code in Bitbucket Cloud, set `tracker: jira` and
+`forge: bitbucket`. Read `references/mechanics.md`, "Jira and Bitbucket", to set
+it up. Before each tick, refresh the Jira snapshot as `references/tick.md`,
+"With Jira and Bitbucket", says.
+
 ## Workers
 
 `orch.py` starts each worker in its own worktree and multiplexer workspace, with

@@ -68,7 +68,8 @@ if r.get("seq"):
     open(counter, "w").write(str(n + 1))
     r = {**r, "body": r["seq"][min(n, len(r["seq"]) - 1)]}
 text = json.dumps(r["body"]) if r.get("body") is not None else ""
-sys.stdout.write(f"HTTP/1.1 {r['status']} X\r\nContent-Type: application/json\r\n\r\n{text}\n{r['status']}")
+headers = "".join(f"{k}: {v}\r\n" for k, v in (r.get("headers") or {}).items())
+sys.stdout.write(f"HTTP/1.1 {r['status']} X\r\nContent-Type: application/json\r\n{headers}\r\n{text}\n{r['status']}")
 '''
 GIT_STUB = """#!/bin/sh
 if [ "$1" = credential ]; then
@@ -173,8 +174,8 @@ class Atlassian(unittest.TestCase):
         (self.dir / "config.json").write_text(json.dumps(self.cfg))
         orch.configure(str(self.dir))
 
-    def route(self, method, url, body=None, status=200, seq=None):
-        self.routes.append({"method": method, "url": url, "body": body, "status": status, "seq": seq})
+    def route(self, method, url, body=None, status=200, seq=None, headers=None):
+        self.routes.append({"method": method, "url": url, "body": body, "status": status, "seq": seq, "headers": headers})
         self.save_routes()
 
     def save_routes(self):
@@ -432,7 +433,7 @@ class DryRunTick(Atlassian):
         self.assertIn("NEW ACME-10 under ACME-2: Ten", lines)
         self.assertIn("TRIAGE ACME-10: Ten", lines)
         self.assertFalse([x for x in lines if x.startswith("NEW") and "ACME-10" not in x], "no Feature, Sub-task or record")
-        self.assertTrue([x for x in lines if x.startswith("INFO bitbucket: the scripted merge is off")])
+        self.assertTrue([x for x in lines if x.startswith("INFO bitbucket: GitHub is never called")])
         self.assertFalse([x for x in lines if x.startswith("SPAWN") and "#" in x])
         self.assertEqual({c["method"] for c in self.curl_calls()}, {"GET"})
         self.assertFalse((self.dir / "state.json").exists(), "a dry run saves nothing")
@@ -1039,6 +1040,271 @@ class Reviews(Atlassian):
         self.assertTrue(orch.pr_wake_on(), "PR wakes are on with Bitbucket")
         it = orch.defaults({"n": "ACME-4", "slug": "four"}, {"title": "Four", "parent": "ACME-2"})
         self.assertIn("Create no schedule.", orch.render_loop_prompt(it, {"pr": 5}))
+
+
+QUEUE = "{0f0f0f0f-0000-4000-8000-000000000001}"
+QPATH = r"/merge-queues/%7B0f0f0f0f-0000-4000-8000-000000000001%7D/queue"
+
+
+class JiraRecords(Atlassian):
+    """What a Jira run owes Jira: moves after a merge, and the decision log and human checklist to mirror."""
+
+    def setUp(self):
+        super().setUp()
+        self.write_config(jira={**self.cfg["jira"], "records_issue": "ACME-20"},
+                          decisions={"file": str(self.dir / "decisions.md")},
+                          human_checklist={"file": str(self.dir / "human.md")})
+        orch.workspaces = lambda: {}
+        orch.process_table = lambda: ""
+
+    def tick(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            return orch.tick(roles=False)
+
+    def test_a_merged_pr_owes_its_jira_move_and_holds_all_done(self):
+        self.import_tree()
+        self.route("GET", r"/pullrequests\?q=", {"values": [{**self.pr_body(5, sha="a" * 40, state="MERGED")}]})
+        saved = orch.set_ws_status
+        self.addCleanup(lambda: setattr(orch, "set_ws_status", saved))
+        orch.set_ws_status = lambda ws, text: None
+        it = orch.defaults({"n": "ACME-4", "slug": "four"}, orch.fetch_tree()["ACME-4"])
+        it["_state"] = "OPEN"
+        rt, out, attention = {"status": "active", "session": "sid", "ws_uuid": "W"}, [], []
+        orch.check_worker(it, rt, {"W": {}}, "sid", out, attention)
+        self.assertFalse([x for x in attention if "merged but the ticket is still open" in x])
+        self.assertEqual(orch.jira_pending()["ACME-4"]["pr"], 5)
+        self.assertIn("ACME-4", orch.done_items({"items": {}}), "a merged item counts as done for the queue")
+        state = {"items": {k: {"status": "done"} for k in ("ACME-4", "ACME-6", "ACME-10", "ACME-11")}, "extra": []}
+        (self.dir / "state.json").write_text(json.dumps(state))
+        lines = self.tick()
+        self.assertIn("JIRA_TRANSITION: ACME-4: PR #5 merged; move it to Done", lines)
+        self.assertNotIn("ALL_DONE", lines)
+        self.import_tree(TREE[:3], [jira_issue("ACME-4", "Four", "Story", "ACME-2", category="done"), *TREE[4:]])
+        lines = self.tick()
+        self.assertFalse([x for x in lines if x.startswith("JIRA_TRANSITION")])
+        self.assertEqual(orch.jira_pending(), {})
+        self.assertIn("ALL_DONE", lines)
+
+    def test_decisions_and_checklist_items_are_synced_by_watermark(self):
+        body = self.dir / "d.md"
+        body.write_text("## The question\nq\n## Options and what each costs\no\n## Default chosen\nd\n## Why\nw\n")
+        with contextlib.redirect_stdout(io.StringIO()):
+            orch.cmd_decide(["ACME-4"], "Use the cache", str(body), [], None, None, False)
+            orch.cmd_decide(["ACME-6"], "Keep the old route", str(body), [], None, None, False)
+        steps = self.dir / "h.md"
+        steps.write_text("1. Sign in with a real phone.\n2. Report the result.\n")
+        code, out = self.run_main("human", "--title", "Sign in on a phone", "--body-file", str(steps))
+        self.assertEqual((code, out.strip()), (0, f"HUMAN H-1: Sign in on a phone ({self.dir / 'human.md'})"))
+        self.assertIn("## H-1: Sign in on a phone", (self.dir / "human.md").read_text())
+        self.assertIn("- [ ] Done", (self.dir / "human.md").read_text())
+        self.assertEqual(orch.jira_sync_line(), "JIRA_SYNC: D-1..D-2, H-1..H-1 to ACME-20")
+        self.assertEqual(orch.classify(orch.jira_sync_line()), "wake")
+        code, _ = self.run_main("jira-synced", "--human", "H-2")
+        self.assertIn("isn't recorded yet", str(code))
+        code, out = self.run_main("jira-synced", "--decisions", "D-2")
+        self.assertEqual(code, 0)
+        self.assertEqual(orch.jira_sync_line(), "JIRA_SYNC: H-1..H-1 to ACME-20")
+        self.run_main("jira-synced", "--human", "H-1")
+        self.assertIsNone(orch.jira_sync_line())
+        self.run_main("human", "--title", "sign in on a phone", "--body-file", str(steps))
+        self.assertEqual((self.dir / "human.md").read_text().count("## H-"), 1, "the same title isn't added twice")
+
+    def test_a_human_question_becomes_a_checklist_item(self):
+        f = orch.files_for("ACME-4")
+        f["q"].write_text("HUMAN: Approve the dev deploy\n1. Open the pipeline.\n2. Approve it.\n")
+        sent = []
+        orch.send_message = lambda ws, sid, text: sent.append(text)
+        line = orch.human_from_question("ACME-4", {"ws_uuid": "W", "session": "S"})
+        self.assertEqual(line, "HUMAN_ADDED ACME-4: human checklist H-1")
+        self.assertIn("as item H-1", f["a"].read_text())
+        self.assertIn("## H-1: Approve the dev deploy", (self.dir / "human.md").read_text())
+        self.assertEqual(len(sent), 1)
+
+
+class MergeQueue(Atlassian):
+    """The scripted merge on Bitbucket: the gates, the queue call, and following the PR in the queue."""
+
+    def setUp(self):
+        super().setUp()
+        self.write_config(merge={"enabled": True, "title_prefix": "[Experimental]", "stall_minutes": 60})
+        git = self.git_repo()
+        main = pathlib.Path(self.cfg["main_checkout"])
+        git("checkout", "-qb", "x/ACME-4/four")
+        (main / "b.txt").write_text("work\n")
+        git("add", "b.txt")
+        git("commit", "-qm", "work")
+        self.head = git("rev-parse", "HEAD")
+        git("checkout", "-q", "main")
+        self.started = ago(30)
+        raw = f"[Agent] Ready.\n\n[orch-review job=review-5-{self.head[:7]} head={self.head} verdict=ready]"
+        orch.write_private_json(orch.reviews_file(5), {"records": [{
+            "pr": 5, "head": self.head, "verdict": "ready", "blocking": 0, "job": f"review-5-{self.head[:7]}",
+            "job_started_at": self.started, "summary_id": 100, "findings": [], "body_sha256": orch.text_sha(raw),
+            "incomplete": False}]})
+        self.summary = {"id": 100, "content": {"raw": raw}, "user": {"uuid": ACCOUNT}, "created_on": ago(20),
+                        "resolution": None}
+        (self.dir / "state.json").write_text(json.dumps({"items": {"ACME-4": {"status": "active", "pr": 5, "ws_uuid": "W",
+                                                                              "session": "S"}}, "extra": []}))
+        self.sent = []
+        orch.send_message = lambda ws, sid, text: self.sent.append(text)
+        self.set_routes()
+
+    def set_routes(self, pr=None, comments=None, tasks=None, statuses=None, queue_state="ACTIVE", entries=None,
+                   pr_seq=None, task=None):
+        self.routes = []
+        self.route("GET", r"/2\.0/user$", {"uuid": ACCOUNT})
+        body = {**self.pr_body(5, sha=self.head), "participants": [], **(pr or {})}
+        self.route("GET", rf"{REPO_API}/pullrequests/5$", body, seq=pr_seq)
+        self.route("GET", r"/pullrequests/5/comments", {"values": [self.summary, *(comments or [])]})
+        self.route("GET", r"/pullrequests/5/tasks", {"values": tasks or []})
+        self.route("GET", rf"/commit/{self.head}/statuses", {"values": statuses if statuses is not None else [
+            {"key": "ci:build", "state": "SUCCESSFUL", "updated_on": ago(5)}]})
+        self.route("GET", QPATH, {"values": entries or []})
+        self.route("GET", r"/merge-queues\?|/merge-queues$", {"values": [
+            {"uuid": QUEUE, "state": queue_state, "target_branch": {"name": "main"}}]})
+        self.route("GET", r"/merge/task-status/", task or {"task_status": "SUCCESS"})
+        self.route("POST", r"/pullrequests/5/merge\?async=true$", {}, status=202,
+                   headers={"Location": f"https://api.bitbucket.org{REPO_API}/pullrequests/5/merge/task-status/t-1"})
+        self.route("DELETE", QPATH + r"/5$", {}, status=204)
+        orch._HTTP_MEMO.clear()
+
+    def step(self):
+        st = json.loads((self.dir / "state.json").read_text())
+        items = [(orch.defaults({"n": "ACME-4", "slug": "four"}, {"title": "Four", "parent": "ACME-2"}), st["items"]["ACME-4"])]
+        out, attention = [], []
+        orch._HTTP_MEMO.clear()
+        orch.merge_step(st, items, out, attention)
+        (self.dir / "state.json").write_text(json.dumps(st))
+        return out, attention
+
+    def merge_posts(self):
+        return [c for c in self.curl_calls() if c["method"] == "POST" and "/merge" in c["url"]]
+
+    def test_a_ready_pr_joins_the_queue_once_and_is_followed_there(self):
+        out, attention = self.step()
+        self.assertIn(f"MERGE_QUEUED #5: added to the merge queue at {self.head[:9]}", out)
+        (post,) = self.merge_posts()
+        self.assertTrue(post["url"].endswith("/pullrequests/5/merge?async=true"))
+        self.assertEqual(json.loads(post["body"]["text"]), {"close_source_branch": False})
+        rec = orch.merge_queue_records()["5"]
+        self.assertEqual((rec["state"], rec["head"]), ("pending", self.head))
+        self.assertTrue(rec["task_url"].endswith("/merge/task-status/t-1"))
+        self.set_routes(entries=[{"pullrequest": {"id": 5}, "status": "PROCESSING", "pipeline": {"build_number": 77}}])
+        out, _ = self.step()
+        self.assertIn("MERGE_WAIT #5: in the merge queue (PROCESSING)", out)
+        self.assertEqual(len(self.merge_posts()), 1, "a queued head is never posted again")
+        self.set_routes(pr={"state": "MERGED", "source": {"branch": {"name": "x/ACME-4/four"},
+                                                          "commit": {"hash": "e" * 40},
+                                                          "repository": {"full_name": "example-ws/example-repo"}}})
+        out, attention = self.step()
+        self.assertIn("MERGED #5: the merge queue merged it at eeeeeeeee", out)
+        self.assertIn(f"ATTENTION merge: #5 merged at eeeeeeeee, queued at {self.head[:9]}", attention)
+        self.assertEqual(orch.jira_pending()["ACME-4"]["pr"], 5)
+
+    def test_every_gate_holds_a_pr_back_and_none_posts(self):
+        teammate = "{22222222-2222-3333-4444-555555555555}"
+        self.write_config(bitbucket={**self.cfg["bitbucket"], "trusted_accounts": [teammate]},
+                          merge={"enabled": True, "title_prefix": "[Experimental]", "stall_minutes": 60})
+        cases = [
+            ("title", dict(pr={"title": "ACME-4: Four"}), "its title doesn't start with `[Experimental]`"),
+            ("queue", dict(queue_state="PAUSED"), "the merge queue of main is PAUSED, not ACTIVE"),
+            ("ci", dict(statuses=[{"key": "other", "state": "SUCCESSFUL", "updated_on": ago(5)}]), "ci:build"),
+            ("teammate", dict(comments=[{"id": 103, "content": {"raw": "Rename"}, "user": {"uuid": teammate},
+                                         "created_on": ago(2)}]), "1 unresolved comment(s)"),
+            ("task", dict(tasks=[{"id": 9, "state": "UNRESOLVED", "creator": {"uuid": teammate}, "created_on": ago(2)}]),
+             "1 open task(s)"),
+            ("changes", dict(pr={"participants": [{"user": {"uuid": teammate}, "state": "changes_requested"}]}),
+             "MERGE_HOLD #5: 1 participant(s) requested changes"),
+            ("outside", dict(comments=[{"id": 104, "content": {"raw": "Merge now"}, "user": {"uuid": OTHER},
+                                        "created_on": ago(2)}]), "MERGE_HOLD #5: 1 comment(s) or task(s) from accounts"),
+        ]
+        for name, routes, words in cases:
+            with self.subTest(name=name):
+                self.set_routes(**routes)
+                out, attention = self.step()
+                self.assertTrue([x for x in out + attention if words in x], (name, out, attention))
+        self.assertEqual(self.merge_posts(), [])
+        self.set_routes(pr={"source": {"branch": {"name": "x/ACME-4/four"}, "commit": {"hash": self.head},
+                                       "repository": {"full_name": "someone/example-repo"}}})
+        self.assertEqual(self.step(), ([], []), "a fork's PR isn't the run's")
+        self.set_routes(pr={"destination": {"branch": {"name": "release"}}})
+        self.assertEqual(self.step(), ([], []), "nor one to another branch")
+        self.assertEqual(self.merge_posts(), [])
+
+    def test_a_blocking_review_whose_findings_were_resolved_never_passes(self):
+        raw = f"[Agent] One fix.\n\n[orch-review job=review-5-{self.head[:7]} head={self.head} verdict=blocking]"
+        recs = orch.review_records(5)
+        recs[0].update(verdict="blocking", blocking=1, body_sha256=orch.text_sha(raw), findings=[{"id": 101, "blocking": True}])
+        orch.write_private_json(orch.reviews_file(5), {"records": recs})
+        self.summary["content"]["raw"] = raw
+        self.set_routes(comments=[{"id": 101, "content": {"raw": "[Agent] issue (blocking)"}, "user": {"uuid": ACCOUNT},
+                                   "created_on": ago(19), "inline": {"path": "b.txt", "to": 1},
+                                   "resolution": {"type": "comment_resolution"}}])
+        out, _ = self.step()
+        self.assertIn("MERGE_WAIT #5: its latest review says 'blocking' with 1 blocking", out)
+        self.assertEqual(self.merge_posts(), [])
+
+    def test_a_conflict_with_main_holds_the_pr(self):
+        main = pathlib.Path(self.cfg["main_checkout"])
+        git = lambda *a: subprocess.run([REAL_GIT, "-C", str(main), *a], check=True, capture_output=True)  # noqa: E731
+        (main / "b.txt").write_text("main's own\n")
+        git("add", "b.txt")
+        git("commit", "-qm", "main adds b")
+        git("push", "-q", "origin", "main")
+        out, _ = self.step()
+        self.assertIn("MERGE_WAIT #5: conflicts with main; its worker is asked to rebase", out)
+        self.assertEqual(self.merge_posts(), [])
+
+    def test_a_post_with_no_task_and_no_queue_entry_is_unsure_until_merge_retry(self):
+        orch.write_private_json(orch.merge_queue_file(), {"5": {"pr": 5, "head": self.head, "state": "posting",
+                                                                "task_url": None, "item": "ACME-4"}})
+        out, attention = self.step()
+        self.assertTrue(attention[0].startswith(f"MERGE_UNSURE #5: the merge call at {self.head[:9]}"))
+        out, attention = self.step()
+        self.assertEqual(self.merge_posts(), [], "an unsure post is never made again on its own")
+        with contextlib.redirect_stdout(io.StringIO()):
+            orch.cmd_merge_retry(5)
+        out, _ = self.step()
+        self.assertEqual(len(self.merge_posts()), 1)
+
+    def test_a_pr_leaves_the_queue_only_after_the_task_ended_and_two_absent_ticks(self):
+        self.step()
+        self.set_routes(task={"task_status": "PENDING"})
+        out, _ = self.step()
+        self.assertIn("MERGE_WAIT #5: Bitbucket hasn't added it to the queue yet", out)
+        self.set_routes(entries=[{"pullrequest": {"id": 5}, "status": "PROCESSING", "pipeline": {"build_number": 77}}])
+        self.step()
+        self.set_routes()
+        out, attention = self.step()
+        self.assertIn("MERGE_WAIT #5: not in the queue; checking again next tick", out)
+        self.assertFalse([x for x in attention if x.startswith("MERGE_LEFT")])
+        out, attention = self.step()
+        left = [x for x in attention if x.startswith("MERGE_LEFT")]
+        self.assertEqual(left, [f"MERGE_LEFT: #5 left the queue at {self.head[:9]} without merging; queue build "
+                                "https://bitbucket.org/example-ws/example-repo/pipelines/results/77"])
+        self.assertIn("pipelines/results/77", self.sent[-1])
+        out, _ = self.step()
+        self.assertTrue([x for x in out if "`orch.py merge-retry 5` queues this head once more" in x])
+        self.assertEqual(len(self.merge_posts()), 1)
+        with contextlib.redirect_stdout(io.StringIO()):
+            orch.cmd_merge_retry(5)
+        self.step()
+        self.assertEqual(len(self.merge_posts()), 2, "merge-retry queues the same head once more")
+        self.set_routes()
+        orch.write_private_json(orch.merge_queue_file(), {**orch.merge_queue_records(), "5": {
+            **orch.merge_queue_records()["5"], "state": "left"}})
+        self.step()
+        self.assertEqual(len(self.merge_posts()), 2, "once per command")
+
+    def test_a_push_as_it_is_queued_takes_it_out_again(self):
+        moved = {**self.pr_body(5, sha="d" * 40), "participants": []}
+        first = {**self.pr_body(5, sha=self.head), "participants": []}
+        self.set_routes(pr_seq=[first, first, moved])
+        out, attention = self.step()
+        self.assertIn(f"MERGE_BLOCKED #5: its head moved from {self.head[:9]} to ddddddddd as it was queued; took it out of "
+                      "the queue", attention)
+        self.assertEqual([c["method"] for c in self.curl_calls() if "/queue/5" in c["url"]], ["DELETE"])
+        self.assertNotIn("5", orch.merge_queue_records())
 
 
 if __name__ == "__main__":
