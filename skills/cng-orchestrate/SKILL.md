@@ -191,7 +191,8 @@ each PR's head merged with `main`, in a fresh worktree, in place of `CI gate`
   `orchestrator-merge` so the Merger skips it, tell the Merger, add `check`, and
   when `CI gate` passes with no blocking finding open, merge with
   `gh pr merge <n> --squash --match-head-commit <sha>`. Never use `--admin`.
-- **Slow workers.** On a `SLOW` line, read the worker's screen. When it's doing
+- **Slow workers.** On a `SLOW` line, read the worker's screen. It counts only the
+  minutes the worker worked, never the minutes it waited. When it's doing
   more proof or process than the change needs, tell it to stop and open the PR
   with what it has.
 - **One fix for a shared failure.** On `SHARED_FAILURE`, compare with `main` and
@@ -253,7 +254,9 @@ again.
 Stop the schedule on `ALL_DONE`, or on `ONLY_HELD` when every held item is the
 user's (the decision indexes, the human checklist, and anything only the user may
 release). Check every goal first; if one fails, find the ticket that owns it and
-keep going. Then:
+keep going. `QUIET` doesn't finish a run: it says only held items remain and
+nothing changed for three ticks, so a run that can't finish yet ticks less often
+(`references/tick.md`). Then:
 
 1. **Shut the sessions down.** Tell the Reviewers and Merger to stop their
    schedules and delete their source snapshots (`say roles`), and tell any worker
@@ -262,10 +265,13 @@ keep going. Then:
    and loop workspaces. Then run `orch.py mux cleanup`, which ends the run's own
    tmux or Rex session once no tab is left in it.
 2. **Clean up the worktrees.** The ticks removed each finished worker's clean
-   worktree. For any worktree a `CLOSED` or `ATTENTION` line kept, back up its
+   worktree. For any worktree a `CLOSED` or `ATTENTION` line kept, and each one
+   `orch.py report` names as a worktree no item names, back up its
    tracked changes and untracked files as in step 8 of `references/preflight.md`, push or note its unpushed
    commits, and then remove it. Branches stay.
-3. **Report**, using `orch.py report` for the numbers:
+3. **Report**, using `orch.py report` for the numbers. It ends within five
+   minutes; a `REPORT_TIMEOUT` line names a read that didn't answer, which its
+   numbers leave out, so get that part another way:
    - the PRs merged and the issues closed, with links;
    - the follow-up issues the workers and reviewers filed;
    - anything held, and what each item needs from the user;

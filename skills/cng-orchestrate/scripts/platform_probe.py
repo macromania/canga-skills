@@ -1,7 +1,8 @@
 """What the orchestrator reads about the machine, on macOS and on Linux (WSL included).
 
 The health check needs the process table and every process's working folder (a worktree is removed only when
-no process sits inside it), and the tick's machine check needs the load and free memory. macOS answers with
+no process sits inside it), a session switch the processes in a worktree that have its heavy-run lock file open,
+and the tick's machine check needs the load and free memory. macOS answers with
 `ps`, `lsof`, `sysctl` and `memory_pressure`; Linux with `ps` and `/proc`, so `lsof` needn't be installed.
 Standard library only, like orch.py.
 """
@@ -56,6 +57,53 @@ def process_cwds():
         except OSError:
             return False, paths
     return bool(paths), paths
+
+
+def lock_users(lock_path, folder):
+    """(checked, pids): the processes whose working folder is inside `folder` and that have `lock_path` open, so hold
+    the lock or wait for it. Linux reads /proc/<pid>/fd; elsewhere `lsof` runs, when it is installed. `checked` is
+    False when neither works, and then nobody can tell. A process that can't be read is skipped."""
+    lock = os.path.realpath(os.path.expanduser(lock_path))
+    root = os.path.realpath(os.path.expanduser(folder))
+
+    def inside(cwd):
+        try:
+            return os.path.commonpath([os.path.realpath(cwd), root]) == root
+        except ValueError:
+            return False
+
+    if not is_mac() and os.path.isdir(os.path.join(PROC, "self", "fd")):
+        found = []
+        for pid in (d for d in os.listdir(PROC) if d.isdigit()):
+            base = os.path.join(PROC, pid)
+            try:
+                if not inside(os.readlink(os.path.join(base, "cwd"))):
+                    continue
+                fds = os.listdir(os.path.join(base, "fd"))
+            except OSError:
+                continue
+            for fd in fds:
+                try:
+                    if os.path.realpath(os.readlink(os.path.join(base, "fd", fd))) == lock:
+                        found.append(int(pid))
+                        break
+                except OSError:
+                    continue
+        return True, found
+    if not shutil.which("lsof"):
+        return False, []
+    r = subprocess.run(["lsof", "-F", "p", "--", lock], capture_output=True, text=True)
+    pids = [line[1:] for line in r.stdout.splitlines() if line.startswith("p") and line[1:].isdigit()]
+    if not pids:
+        return True, []  # lsof exits 1 and prints nothing when no process has the file open
+    r = subprocess.run(["lsof", "-a", "-d", "cwd", "-F", "pn", "-p", ",".join(pids)], capture_output=True, text=True)
+    found, pid = [], None
+    for line in r.stdout.splitlines():
+        if line.startswith("p"):
+            pid = line[1:]
+        elif line.startswith("n") and pid and pid.isdigit() and inside(line[1:]):
+            found.append(int(pid))
+    return True, found
 
 
 def meminfo():

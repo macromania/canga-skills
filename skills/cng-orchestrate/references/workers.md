@@ -10,8 +10,10 @@ The script does this. Do it by hand the same way.
 
 1. **Worktree:** `<worktree_root>/<branch_prefix>-issue-<n>` on
    `<branch_prefix>/issue-<n>/<slug>`, from `origin/main` or from the existing
-   branch. Copy the files `copy_files` lists (none by default) from the main
-   checkout. A worktree inherits nothing else.
+   branch, with umask `022`, so a build that runs as another user can read it.
+   Copy the files `copy_files` lists (none by default) from the main checkout,
+   readable by you only (mode `600`, or `700` for a program). A worktree
+   inherits nothing else.
 2. **Brief:** write `prompts/<n>.md`, as in "The worker's brief" below.
 3. **Workspace:** a new target in the run's multiplexer, named `#<n> <title>`,
    with a shell in the worktree (`references/multiplexers.md`). Its id is what

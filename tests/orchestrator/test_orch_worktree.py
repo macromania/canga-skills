@@ -7,7 +7,9 @@ Nothing touches the real repository, cmux, or the network.
 """
 
 import importlib.util
+import os
 import pathlib
+import stat
 import subprocess
 import tempfile
 import unittest
@@ -61,6 +63,29 @@ class RemoveFinishedWorktree(unittest.TestCase):
         it8 = {"n": 8, "worktree": str(root / "wt8"), "branch": "x/issue-8/eight"}
         orch.ensure_worktree(it8)
         self.assertEqual((root / "wt8" / ".env").read_text(), "SECRET=1\n")
+
+    def test_a_checkout_is_readable_by_others_and_a_copied_file_by_its_owner_only(self):
+        root = pathlib.Path(self.tmp.name).resolve()
+        (self.main / ".env").write_text("SECRET=1\n")
+        (self.main / ".env").chmod(0o600)
+        (self.main / "local.cfg").write_text("x\n")
+        (self.main / "local.cfg").chmod(0o644)
+        orch.CFG["copy_files"] = [".env", "local.cfg"]
+
+        def mode(p):
+            return stat.S_IMODE(p.stat().st_mode)
+
+        for umask, n in ((0o022, 9), (0o077, 10)):
+            with self.subTest(umask=oct(umask)):
+                old = os.umask(umask)
+                try:
+                    orch.ensure_worktree({"n": n, "worktree": str(root / f"wt{n}"), "branch": f"x/issue-{n}/w"})
+                    self.assertEqual(os.umask(umask), umask, "the process's own umask is back after the checkout")
+                finally:
+                    os.umask(old)
+                wt = root / f"wt{n}"
+                self.assertEqual(mode(wt / "a.txt"), 0o644, "a build that runs as another user reads tracked files")
+                self.assertEqual((mode(wt / ".env"), mode(wt / "local.cfg")), (0o600, 0o600))
 
     def test_clean_pushed_branch_is_removed(self):
         self.assertIn("worktree removed", orch.remove_clean_worktree(str(self.wt)))

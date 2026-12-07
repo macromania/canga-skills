@@ -37,8 +37,14 @@ keep going. Only a conflict with a hard limit waits, and the risk question in
 `references/preflight.md` step 10, which only the user can answer.
 
 - **`SUMMARY`, `GOAL_OK`, `BUDGET`, `REMOVED`, `REBASE`, `RESTARTED`, `NUDGED`, `KEPT`,
-  `ASSIGNED`, `WAITING_REVIEW`, `HEALTH_OK`, `BOARD`:** information. Act only when a number
-  stops moving across ticks. An `ATTENTION board` line about one card retries
+  `ASSIGNED`, `WAITING_REVIEW`, `HEALTH_OK`, `BOARD`, `RESUMED`, `WAIT`:** information. Act only when a number
+  stops moving across ticks. A worker line in the `SUMMARY` that ends `waiting=<what>`
+  has waited past its phase's time: on the merge queue, a review, CI, its question, or
+  what its status file says. That's no `SLOW`; act only on what it waits for.
+  `RESUMED` after `release` means the held worker carries on with its own session.
+  `WAIT <n>` means a `fresh-session` or `switch-model` (yours, or the automatic one
+  into the review loop) waits while a process in the worktree holds or waits for its
+  heavy-run slot; a later tick makes it. An `ATTENTION board` line about one card retries
   on its own; act only when the same card fails on several ticks. A repeated
   `couldn't read PR #<n> of #<ticket>` means the worker listed a number that
   isn't its PR: while it's active, run `orch.py nudge <ticket> "<what to fix>"`
@@ -143,17 +149,26 @@ keep going. Only a conflict with a hard limit waits, and the risk question in
   around the check. If denials keep costing steps, tell the user about
   `allow_unchecked_removals` (`references/preflight.md` step 10); don't set it.
 - **`ATTENTION #n`:** read the worker's screen (`orch.py mux read <id> --lines 40`,
-  with the id from `orch.py mux list`), its status file, and its PR, then nudge, hold, or release, and
-  record any judgment call with `decide`. A `blocked` or `waiting-for-owner`
+  with the id from `orch.py mux list`, or its workspace when that holds one pane), its
+  status file, and its PR, then nudge, hold, or release, and
+  record any judgment call with `decide`. A hold frees the worker's slot, and its
+  session stays; `release` puts it back in the queue, where it carries on once the
+  caps give it a slot. A `blocked` or `waiting-for-owner`
   status counts too: read its note, give it a default, and move the person-only
   part to the human checklist. A line that says a Claude Code dialog waits for a
   person needs the user: tell them the workspace and the dialog it names. The
   bypass-mode warning is answered once per machine. A worktree a process kept is retried on the next
   ticks on its own.
-- **`SLOW #n`:** read the screen. If the worker is doing more proof or process
-  than the change needs (dozens of repeat runs, another review round, sub-issues
-  for findings its own PR fixes), tell it with `orch.py say <n>` to stop and open
-  the PR with the proof it has.
+- **`SLOW #n`:** the worker has worked past its phase's time; minutes it waited don't
+  count. Read the screen. If it's doing more proof or process than the change needs
+  (dozens of repeat runs, another review round, sub-issues for findings its own PR
+  fixes), tell it with `orch.py say <n>` to stop and open the PR with the proof it has.
+- **`ATTENTION #n: switch deferred 60 min`:** the worker's heavy run still holds, or
+  waits for, its slot. Read its screen. If the run is stuck, tell the worker to end it;
+  `orch.py fresh-session <n> --force` switches at once, and the heavy run goes on
+  without the session that started it.
+  `dropped its deferred switch` means the session or worktree changed meanwhile;
+  ask for the switch again if it's still needed.
 - **`STOPPED`:** a Reviewer or the Merger lost its process. The line says whether
   it was restarted with its session, and why not when it wasn't: Copilot or
   Claude Code still shows on its screen (it may run without `--session-id`), its workspace can't be
@@ -189,6 +204,13 @@ keep going. Only a conflict with a hard limit waits, and the risk question in
   tell the user. **`DISK_DROP`:** run `orch.py snapclean` to see where it went.
 - **`ALL_DONE` or `ONLY_HELD`:** check every goal. If all answer, follow
   `SKILL.md`, "Finish", and stop this schedule. If one fails, keep going.
+- **`QUIET`:** only held items remain, nothing is in flight, and nothing changed for
+  three ticks. The finish rule comes first: when it applies, finish. Otherwise the run
+  can't finish yet (a held item isn't the user's, or a goal fails), so with a schedule,
+  replace the tick's schedule with one every 60 minutes, and go back to every 10 minutes
+  on the first tick whose lines change. With `events`, change nothing: the loop keeps
+  its pace, wakes you for no `ONLY_HELD` while quiet, and any other line that needs you
+  ends the quiet.
 
 ## With Jira and Bitbucket
 

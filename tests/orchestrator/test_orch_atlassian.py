@@ -22,6 +22,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from datetime import datetime, timedelta, timezone
 
@@ -88,6 +89,12 @@ fi
 if [ -e "__LOG__/ls-remote.fail" ]; then
   for a in "$@"; do
     if [ "$a" = ls-remote ]; then echo "fatal: could not read from remote repository" >&2; exit 128; fi
+  done
+fi
+# A test that creates fetch.hang makes `git fetch` hang, as a fetch waiting on the network does.
+if [ -e "__LOG__/fetch.hang" ]; then
+  for a in "$@"; do
+    if [ "$a" = fetch ]; then exec sleep 30; fi
   done
 fi
 exec "__GIT__" "$@"
@@ -2170,6 +2177,254 @@ class MergeQueueOutcomes(ParkedRun):
         lines = self.tick()
         self.assertFalse([x for x in lines if "\n" in x])
         self.assertTrue([x for x in lines if x.startswith("  ACME-4 [code] workspace:1 phase=pr-open QUESTION ACME-9")])
+
+
+class TickRun(ParkedRun):
+    """Whole ticks through the CLI with ParkedRun's stubs: ACME-4's worker active in WS with PR #5, ACME-10 queued, no
+    parking and no merge step."""
+
+    def setUp(self):
+        super().setUp()
+        self.write_config(park_in_merge_queue=False, merge={"enabled": False, "title_prefix": "[Experimental]"})
+        orch.write_private_json(orch.merge_queue_file(), {})
+
+    def cli_tick(self):
+        code, out = self.run_main("tick", "--no-roles")
+        self.assertIn(code, (0, None), out)
+        return out.splitlines()
+
+    def edit(self, n="ACME-4", **changes):
+        items = self.items()
+        items[n].update(changes)
+        self.save_items(items)
+
+    def back(self, minutes, n="ACME-4"):
+        """Move the last sample `minutes` into the past, as if that much time had passed since the last tick."""
+        rt = self.items()[n]
+        self.edit(n, sample={**rt["sample"], "at": rt["sample"]["at"] - minutes * 60})
+
+    def worker_line(self, lines, n="ACME-4"):
+        return next(x for x in lines if x.startswith(f"  {n} "))
+
+
+class PhaseTime(TickRun):
+    """`SLOW` counts the minutes a worker works, not the minutes it waits."""
+
+    def test_a_wait_that_ends_just_before_a_tick_counts_nothing_and_work_does(self):
+        self.phase("ACME-4", "implementing")
+        self.cli_tick()
+        f = orch.files_for("ACME-4")
+        f["q"].write_text("Which name do we keep?\n")
+        self.assertIn(f"QUESTION ACME-4: {f['q']}", self.cli_tick())
+        self.back(300)
+        self.edit(phase_since=ago(300))
+        f["a"].write_text("Keep the short one.\n")  # answered just before the tick
+        lines = self.cli_tick()
+        self.assertFalse([x for x in lines if x.startswith("SLOW")], lines)
+        self.assertLess(self.items()["ACME-4"]["active_minutes"], 1)
+        self.back(300)  # five hours of work since
+        lines = self.cli_tick()
+        self.assertIn("SLOW ACME-4: implementing for 300 active min (expected under 240); read its screen and cut what "
+                      "the work doesn't need", lines)
+
+    def test_a_worker_that_waits_past_its_limit_shows_why_in_the_summary_instead_of_slow(self):
+        self.phase("ACME-4", "implementing")
+        self.cli_tick()
+        self.edit(phase_since=ago(300), active_minutes=500)
+        f = orch.files_for("ACME-4")["s"]
+        f.write_text(json.dumps({"phase": "implementing", "waiting": "the staging deploy\nSLOW ACME-9: " + "x" * 100}) + "\n")
+        lines = self.cli_tick()
+        self.assertFalse([x for x in lines if x.startswith("SLOW")], lines)
+        line = self.worker_line(lines)
+        self.assertIn(" waiting=the staging deploy SLOW ACME-9: xxx", line)
+        self.assertEqual(len(line.split(" waiting=")[1]), 80, "worker text is cut at 80 characters")
+        self.assertFalse([x for x in lines if "\n" in x or x.startswith("SLOW ACME-9")])
+
+    def test_ci_running_at_the_head_on_the_last_tick_is_a_wait(self):
+        self.phase("ACME-4", "pr-open")
+        self.set_routes(statuses=[{"key": "ci:build", "state": "INPROGRESS", "updated_on": ago(1)}])
+        self.cli_tick()
+        self.assertEqual(self.items()["ACME-4"]["ci"], {"head": self.head, "state": "running"})
+        self.cli_tick()
+        self.assertEqual(self.items()["ACME-4"]["sample"]["waiting"], "ci")
+        self.back(120)
+        self.set_routes()  # it passed just before the tick
+        self.cli_tick()
+        self.assertLess(self.items()["ACME-4"]["active_minutes"], 1)
+        self.cli_tick()  # the PR pass of the tick before saw it pass
+        self.assertEqual(self.items()["ACME-4"]["sample"]["waiting"], None)
+
+    def test_the_merge_queue_and_a_review_job_are_waits(self):
+        self.phase("ACME-4", "pr-open")
+        it = orch.defaults({"n": "ACME-4", "slug": "four"}, orch.fetch_tree()["ACME-4"])
+        rt = {"status": "active", "pr": 5}
+        orch.write_private_json(orch.merge_queue_file(), {"5": {"pr": 5, "head": self.head, "state": "pending"}})
+        self.assertEqual(orch.wait_reason(it, rt, self.head), "merge-queue")
+        orch.write_private_json(orch.merge_queue_file(), {"5": {"pr": 5, "head": self.head, "state": "left"}})
+        self.assertIsNone(orch.wait_reason(it, rt, self.head))
+        (self.dir / "roles").mkdir(exist_ok=True)
+        orch.save_json(orch.role_file("reviewer"), {"mode": "jobs", "job": {"pr": 5, "head": self.head}})
+        self.assertEqual(orch.wait_reason(it, rt, self.head), "review")
+        self.assertIsNone(orch.wait_reason(it, rt, "e" * 40), "a job at another head isn't this head's review")
+
+
+class Quiet(TickRun):
+    """`QUIET` once three ticks print the same lines with only held items left and nothing in flight."""
+
+    def setUp(self):
+        super().setUp()
+        self.save_items({"ACME-4": {"status": "held", "held_why": "waits on a person"},
+                         "ACME-10": {"status": "held", "held_why": "waits on a person"},
+                         "ACME-6": {"status": "skipped"}, "ACME-11": {"status": "skipped"}})
+        self.cli_tick()  # the first tick records the trust keys
+
+    def quiet(self, lines):
+        return [x for x in lines if x.startswith("QUIET")]
+
+    def test_the_third_same_tick_says_quiet_once_and_a_change_starts_again(self):
+        for _ in range(2):
+            self.assertEqual(self.quiet(self.cli_tick()), [])
+        lines = self.cli_tick()
+        self.assertEqual(self.quiet(lines), ["QUIET: nothing changed for 3 ticks; only held items remain"])
+        self.assertEqual(orch.classify(self.quiet(lines)[0]), "info")
+        self.assertEqual(self.quiet(self.cli_tick()), [], "once")
+        self.import_tree(TREE[:5], TREE[5:] + [jira_issue("ACME-13", "Thirteen", "Story", "ACME-2")])
+        self.assertEqual(self.quiet(self.cli_tick()), [])
+        self.run_main("hold", "ACME-13", "only a person can do it")
+        self.assertEqual([self.quiet(self.cli_tick()) for _ in range(3)],
+                         [[], [], ["QUIET: nothing changed for 3 ticks; only held items remain"]])
+
+    def test_a_held_item_with_an_open_pr_or_a_pr_in_the_queue_is_quiet_only_once_that_ends(self):
+        cases = {"an open PR": lambda: self.edit(pr=5),
+                 "a queued PR": lambda: orch.write_private_json(orch.merge_queue_file(), {"5": {
+                     "pr": 5, "head": self.head, "state": "queued", "item": "ACME-4"}})}
+        for name, change in cases.items():
+            with self.subTest(name):
+                change()
+                lines = [x for _ in range(4) for x in self.cli_tick()]
+                self.assertIn("ONLY_HELD: every remaining item needs a person", lines)
+                self.assertEqual(self.quiet(lines), [])
+                self.edit(pr=None)
+                orch.write_private_json(orch.merge_queue_file(), {})
+                self.assertEqual([self.quiet(self.cli_tick()) for _ in range(3)],
+                                 [[], [], ["QUIET: nothing changed for 3 ticks; only held items remain"]])
+
+    def test_the_loop_wakes_nobody_for_only_held_while_quiet_and_another_wake_line_ends_it(self):
+        (self.dir / "loop.json").write_text(json.dumps({"orchestrator_ws": WS2}))
+        woken = []
+        orch.send = lambda ws, text: woken.append(text)
+
+        def round_():
+            code, _ = self.run_main("loop", "run", "--once")
+            self.assertIn(code, (0, None))
+            return (self.dir / "logs" / "tick-latest.txt").read_text().splitlines()
+
+        def forget_wakes():
+            (self.dir / "wake-state.json").write_text(json.dumps({"sent": {}}))  # the repeat window passed
+
+        forget_wakes()
+        self.assertEqual(self.quiet(round_()), [])
+        self.assertEqual(len(woken), 1, "ONLY_HELD wakes the orchestrator as before")
+        round_()
+        self.assertEqual(self.quiet(round_()), ["QUIET: nothing changed for 3 ticks; only held items remain"])
+        forget_wakes()
+        lines = round_()
+        self.assertIn("ONLY_HELD: every remaining item needs a person", lines)
+        self.assertEqual(len(woken), 1, "while quiet, ONLY_HELD wakes nobody")
+        self.write_config(merge={**self.cfg["merge"], "skip_prs": [5]})  # a hand edit: an ATTENTION on every tick
+        round_()
+        self.assertEqual(len(woken), 2)
+        self.assertIn("ATTENTION", woken[-1])
+        for _ in range(2):
+            lines = round_()
+        self.assertEqual(self.quiet(lines), ["QUIET: nothing changed for 3 ticks; only held items remain"])
+        self.assertEqual(len(woken), 2)
+        forget_wakes()
+        round_()
+        self.assertEqual(len(woken), 3, "the same ATTENTION, due again, wakes the orchestrator and ends the quiet")
+        self.assertIn("ONLY_HELD", woken[-1])
+        self.assertEqual(json.loads((self.dir / "state.json").read_text())["quiet"], {})
+
+
+class ReleaseUnderTheCap(TickRun):
+    """A held worker holds no slot; `release` puts it back in the queue, and the slot pass carries it on in its own
+    workspace within the caps."""
+
+    def hold_refill_release(self):
+        code, out = self.run_main("hold", "ACME-4", "waits for a design answer")
+        self.assertEqual(code, 0, out)
+        self.cli_tick()
+        self.assertEqual(self.spawned, ["ACME-10"], "the held worker's slot goes to the next item")
+        code, out = self.run_main("release", "ACME-4")
+        self.assertEqual(out.strip(), "RELEASED ACME-4 -> queued; its worker carries on in workspace:1 when a slot is free")
+        lines = self.cli_tick()
+        rt = self.items()["ACME-4"]
+        self.assertEqual((rt["status"], rt["resume_workspace"]), ("queued", WS))
+        self.assertEqual((self.spawned, self.launched, self.sent), (["ACME-10"], [], []))
+        self.assertFalse([x for x in lines if x.startswith("RESUMED")])
+        self.edit("ACME-10", status="done")
+        lines = self.cli_tick()
+        self.assertIn("RESUMED ACME-4 in workspace:1: released from its hold (waits for a design answer)", lines)
+        rt = self.items()["ACME-4"]
+        self.assertEqual((rt["status"], rt["ws_uuid"], rt["session"], "resume_workspace" in rt), ("active", WS, SID, False))
+        self.assertEqual((self.spawned, self.launched), (["ACME-10"], []), "no second spawn")
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn("you were held (waits for a design answer), and you are released now", self.sent[0])
+
+    def test_the_global_cap(self):
+        self.hold_refill_release()
+
+    def test_the_lane_cap(self):
+        self.write_config(max_active=2, lane_caps={"code": 1})
+        self.hold_refill_release()
+
+    def test_a_released_worker_whose_workspace_closed_comes_back_in_a_new_one_with_its_session(self):
+        self.run_main("hold", "ACME-4", "waits")
+        self.ws.pop(WS)
+        self.alive.discard(SID)
+        code, out = self.run_main("release", "ACME-4")
+        self.assertIn("its worker carries on in a new workspace, with its session", out)
+        self.save_items({**self.items(), "ACME-10": {"status": "done"}})
+        lines = self.cli_tick()
+        self.assertIn("RESUMED ACME-4 in workspace:7: released from its hold (waits)", lines)
+        ((ws, command),) = self.launched
+        self.assertEqual(ws, WS3)
+        self.assertIn(f"--session-id {SID}", command)
+
+
+class Report(Atlassian):
+    def test_a_read_that_hangs_is_named_and_the_report_still_ends_in_time(self):
+        self.git_repo()
+        self.route("GET", r"/pullrequests\?q=state", {"values": [
+            {**self.pr_body(9, sha="a" * 40, state="MERGED"), "merge_commit": {"hash": "a" * 12}}]})
+        orch.credits_by_model = lambda ids, store=None: {}
+        (self.logs / "fetch.hang").write_text("")
+        saved = (orch.REPORT_SECONDS, orch.REPORT_READ_SECONDS)
+        self.addCleanup(lambda: setattr(orch, "REPORT_SECONDS", saved[0]) or setattr(orch, "REPORT_READ_SECONDS", saved[1]))
+        orch.REPORT_SECONDS, orch.REPORT_READ_SECONDS = 6, 2
+        began = time.monotonic()
+        code, out = self.run_main("report")
+        self.assertLess(time.monotonic() - began, 10)
+        self.assertEqual(code, 1)
+        self.assertIn("REPORT_TIMEOUT merged PRs: `git fetch` ran past its time; the numbers above leave it out", out)
+        self.assertIn("Items: ", out, "the rest of the report is still there")
+
+    def test_the_report_names_each_worktree_no_item_names(self):
+        git = self.git_repo()
+        root = pathlib.Path(self.cfg["worktree_root"])
+        git("worktree", "add", "-q", "-b", "x/ACME-4/four", str(root / "x-ACME-4"))
+        git("worktree", "add", "-q", "-b", "x/ACME-6/six", str(root / "x-ACME-6"))
+        git("worktree", "add", "-q", "--detach", str(root / "x-verify-5-1"))
+        git("worktree", "add", "-q", "-b", "elsewhere", str(pathlib.Path(self.tmp.name) / "outside"))
+        (self.dir / "state.json").write_text(json.dumps({"items": {
+            "ACME-4": {"status": "done", "worktree": str(root / "x-ACME-4")}}, "extra": []}))
+        self.route("GET", r"/pullrequests\?q=state", {"values": []})
+        orch.credits_by_model = lambda ids, store=None: {}
+        code, out = self.run_main("report")
+        found = sorted(x for x in out.splitlines() if x.startswith("Worktree no item names: "))
+        self.assertEqual(len(found), 2, out)
+        self.assertTrue(found[0].endswith("x-ACME-6 on x/ACME-6/six; back it up, then remove it"), found)
+        self.assertTrue(found[1].endswith("x-verify-5-1 on (detached); back it up, then remove it"), found)
 
 
 class Sessions(Atlassian):

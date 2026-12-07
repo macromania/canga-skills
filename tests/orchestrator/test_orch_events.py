@@ -13,6 +13,7 @@ import json
 import os
 import pathlib
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -542,6 +543,27 @@ class LoopSession(Run):
         orch.fresh_loop_switch(self.item(), self.rt, out, [])
         self.assertEqual(self.restarts, [])
         self.assertIn("(dry run)", out[0])
+
+    def test_the_switch_waits_while_a_process_in_the_worktree_holds_the_heavy_run_slot(self):
+        orch.idle_minutes = lambda *a: 3
+        wt, lock = self.dir / "wt" / "x-issue-5", self.dir / "heavy-1.lock"
+        wt.mkdir(parents=True)
+        self.rt.update(worktree=str(wt), heavy_lock_file=str(lock))
+        holder = subprocess.Popen([sys.executable, "-c", "import sys, time; f = open(sys.argv[1], 'a'); print(1, flush=True); "
+                                   "time.sleep(60)", str(lock)], cwd=wt, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(holder.stdout.close)
+        self.addCleanup(lambda: holder.poll() is not None or (holder.kill(), holder.wait()))
+        holder.stdout.readline()
+        out = []
+        for _ in range(2):
+            orch.fresh_loop_switch(self.item(), self.rt, out, [])
+        self.assertEqual((self.restarts, out), ([], ["WAIT #5: holds or waits for the heavy-run slot; switch deferred"]))
+        holder.kill()
+        holder.wait()
+        orch.pending_switch(self.item(), self.rt, out, [])
+        orch.fresh_loop_switch(self.item(), self.rt, out, [])
+        self.assertEqual(self.restarts, [(True, True)], "once the slot is free, the switch decides again and runs")
+        self.assertNotIn("switch_pending", self.rt)
 
     def test_briefs_with_events_drop_the_schedule_and_without_keep_it(self):
         text = orch.render_prompt(self.item())
@@ -1868,6 +1890,24 @@ class VerifyRun(Run):
         self.assertIn("no heavy-run slot came free", res["error"])
         self.assertEqual(self.statuses[-1][1], "error")
         self.assertEqual(list((self.dir / "wt").iterdir()), [])
+
+    def test_its_checkout_is_readable_by_others_and_a_copied_file_by_its_owner_only(self):
+        env = self.dir / "main" / ".env"
+        env.write_text("SECRET=1\n")
+        env.chmod(0o600)
+        orch.CFG["copy_files"] = [".env"]
+
+        def mode_is(name, mode):
+            return f"{sys.executable} -c \"import os, sys; sys.exit(os.stat('{name}').st_mode & 0o777 != {mode})\""
+
+        for umask in (0o022, 0o077):
+            with self.subTest(umask=oct(umask)):
+                old = os.umask(umask)
+                try:
+                    res = self.verify(mode_is("feature.txt", 0o644), mode_is(".env", 0o600))
+                finally:
+                    os.umask(old)
+                self.assertTrue(res["passed"], res)
 
 
 class Loop(Run):

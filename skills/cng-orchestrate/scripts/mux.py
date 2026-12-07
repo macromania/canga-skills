@@ -137,6 +137,23 @@ class Mux:
             raise MuxError(f"unsupported key {key!r}")
         self.press(self.target(target), key, check=False)
 
+    def resolve(self, target):
+        """(id, None) for the target a screen read of `target` means, or (None, why). An id stands for itself. A
+        workspace, the `ref` that `list` gives a target (a herdr workspace, a tmux window, a Rex tab, a cmux
+        `workspace:<n>`), stands for its one pane; one that holds several is refused with their ids, because a
+        screen read must name one."""
+        if self.valid(target):
+            return self.norm(target), None
+        try:
+            panes = sorted(t for t, w in self.list().items() if w.get("ref") == target)
+        except Exception as e:  # noqa: BLE001  an adapter the orchestrator wrote may raise anything
+            return None, f"couldn't list {self.name}'s targets: {e}"
+        if len(panes) == 1:
+            return panes[0], None
+        if panes:
+            return None, f"{target} holds {len(panes)} panes in {self.name}; read one of them: {', '.join(panes)}"
+        return None, f"{target!r} is no {self.name} target or workspace (see `mux list`)"
+
     def read(self, target, lines=6):
         """The screen's last lines, or None when it can't be read (the health check tells the two apart).
         Reading the orchestrator's own pane is fine."""

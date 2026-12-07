@@ -42,7 +42,7 @@ Under Claude Code, which gives a session no folder, make one such as
 ├── prompts/<n>-loop.md # with `events`: the review-loop brief a fresh session starts from
 ├── questions/<n>.md    # written by a worker: HUMAN items, hard-limit conflicts
 ├── answers/<n>.md      # written by the orchestrator
-├── status/<n>.json     # one line from the worker: phase, PR, other PRs, note
+├── status/<n>.json     # one line from the worker: phase, PR, other PRs, note, and what it waits on (`waiting`), if anything
 ├── events/<target>.ndjson  # written by the hooks: session starts, turns, refusals, opened PRs
 ├── wakes/<n>.md        # the links behind each PR wake
 ├── http-cache/         # stored GitHub replies and their ETags
@@ -66,8 +66,8 @@ optional keys:
 | `max_active`, `lane_caps` | the cap, and the cap per lane |
 | `park_in_merge_queue`, `park_idle_minutes` | close the session of a worker whose PR waits in the merge queue, at a head the tick's merge step saw on its branch, and that has been idle this long (15), so its slot goes to the next ticket on the next tick; its worktree stays, and it restarts first if the PR leaves the queue without merging. Bitbucket merge queue only |
 | `stale_minutes` | silence before the tick types a check-in (45) |
-| `phase_minutes` | how long a phase may run before the tick reports `SLOW` |
-| `copy_files` | files copied from the main checkout into each worktree (none by default; list `.env` here only if workers need it, knowing every worker then holds its secrets). Only the user's answer to `references/preflight.md` step 10 sets it |
+| `phase_minutes` | how many active minutes a phase may take before the tick reports `SLOW`. Minutes the worker waits don't count: its PR in the merge queue, a review job on its head, CI still running at its head, a question without an answer, a hold or a park, or a `waiting` note in its status file |
+| `copy_files` | files copied from the main checkout into each worktree (none by default; list `.env` here only if workers need it, knowing every worker then holds its secrets). Each copy keeps its source's mode for the owner and none for anyone else, so a `0600` file stays `0600` and a `0644` one becomes `0600`. Only the user's answer to `references/preflight.md` step 10 sets it |
 | `port_lock`, `port_lock_covers` | one shared lock for fixed ports |
 | `port_blocks`, `port_block_rule` | a port block per worker, and the brief line for it (`{b}`) |
 | `heavy_slots`, `heavy_slot_rule` | heavy-run lock files, and the brief line for them (`{file}`) |
@@ -123,6 +123,10 @@ minutes of waiting on a background task, and the worker sits idle at its prompt
 until something types into it. Claude Code needs no such setting: a background
 task that ends wakes its session.
 
+Git checks each worktree out with umask `022`, whatever the user's own, so a
+tool that reads the checkout as another user, such as an image build, can read
+its tracked files; the run's own umask is back right after.
+
 Workers keep their branches on top of `main` by rebasing and pushing with
 `--force-with-lease`. No process merges `main` into a branch, and the Merger
 never updates a branch; it asks the author to rebase.
@@ -169,14 +173,24 @@ Each `tick`:
      types a check-in, up to four times, then reports `ATTENTION`.
    - Records every PR the worker lists in its status `prs`, beside its ticket's
      PR, so each one reaches the Reviewers and the rebase check.
-   - In one phase longer than `phase_minutes` allows: reports `SLOW`, at most
-     once an hour.
+   - Takes one sample: is the worker working, or waiting, and on what. The
+     minutes since the last tick count toward its phase only when the last
+     sample was work, so a wait that ends just before a tick counts nothing.
+   - Working longer in one phase than `phase_minutes` allows: reports `SLOW`, at
+     most once an hour. Waiting past it: no `SLOW`; its `SUMMARY` line shows
+     `waiting=<what>` instead (`merge-queue`, `review`, `ci`, `question`, or the
+     worker's own `waiting` note, cut at 80 characters).
+   - With a session switch deferred for the heavy-run slot: makes the switch
+     once no process in the worktree has the slot's lock file open.
    - Shows the worker's phase on its workspace: the cmux sidebar, the tmux pane
      option `@cng_status`, or the herdr or Rex pane label.
 4. Starts queued items while slots are free, inside the lane caps, once their
    `after` issues have closed (or at once, with `early_start`), with a heavy-run
    slot and a port block when the run has them. Holds an item instead if another
-   open PR already closes its issue (`closingIssuesReferences`).
+   open PR already closes its issue (`closingIssuesReferences`). A held worker
+   holds no slot. A worker `release` put back in the queue comes first: it
+   carries on in its own workspace when that is still open, or in a new one, with
+   its own session and a message (`RESUMED`), never as a second worker.
 5. Asks a worker to rebase when its PR conflicts with `main`, or is behind `main`
    while it carries `check` or `orchestrator-merge` (`REBASE`).
 6. Checks each goal URL (`GOAL_OK`, `GOAL_FAIL`).
@@ -210,7 +224,12 @@ Each `tick`:
      doesn't hide the others. When Actions comes back after a block, it tells the
      workers and the Merger once.
 10. Prints `SUMMARY`, one line per active worker, the event lines, and `ALL_DONE`
-   when nothing is left, or `ONLY_HELD` when only held items remain.
+   when nothing is left, or `ONLY_HELD` when only held items remain. With
+   `ONLY_HELD`, no PR on its way through the merge queue, no review job running,
+   no Jira move owed, and no held item with an open PR, a third tick in a row
+   whose lines are the same (the `SUMMARY`, `MACHINE` and `BUDGET` lines, times
+   and minute counts aside) also prints `QUIET` once. With `events`, the loop
+   then wakes nobody for `ONLY_HELD`; any other wake line ends the quiet.
 
 A tick that finds another orch.py command running prints `BUSY` and stops.
 Commands that change state or config wait up to five minutes for the lock, then
@@ -254,12 +273,12 @@ The other commands:
 | `skills` | prints where each companion skill's `SKILL.md` is, and exits 1 with the install command if one is missing; needs no `--dir` |
 | `mux detect` | names the multiplexer a new run should use and why; needs no `--dir` |
 | `mux check [--adapter <name or file>]` | the live probe: creates a target, runs a command in it, reads it back, closes it; prints an adapter file's SHA-256 for the user's approval |
-| `mux list`, `mux read <id> [--lines N]` | the run's targets, and one target's screen, in any multiplexer |
+| `mux list`, `mux read <id> [--lines N]` | the run's targets, and one target's screen, in any multiplexer. `<id>` may also be the workspace `mux list` shows a target in (its second column): one with a single pane reads that pane, one with several is refused with their ids |
 | `mux cleanup` | at the end of the run: ends the run's own tmux or Rex session once no tab is left in it |
 | `machine` | cores, memory, load, free memory, and free disk where the worktrees go, on macOS or Linux; needs no `--dir` |
 | `answer <n> --file <f>` | saves an answer and tells worker `n` to read it |
 | `queue <n> --lane <l> [--parent <p>] [--decision <text>] [--after <n>...] [--early]` | adds an item |
-| `hold <n> <reason>`, `release <n>` | keeps an item out of the queue, or puts it back |
+| `hold <n> <reason>`, `release <n>` | keeps an item out of the queue, and frees its slot; or puts it back in the queue, where a worker that was held carries on in its workspace once the caps give it a slot |
 | `unblock <n> [--after <n>...] [--early]` | changes what an item waits on |
 | `nudge <n> <text>`, `say <target> <text>` | types a message to worker `n`, a role, `workers`, `roles`, or `all` |
 | `decide --ticket <n> --title <t> --body-file <f>` | records a default as a sub-issue of the decision index, or as a numbered section of the `decisions.file` log |
@@ -268,11 +287,11 @@ The other commands:
 | `review <pr>` | sends a PR the orchestrator opened itself to the Reviewers |
 | `health [--act]`, `reviewers [--assign]`, `budget` | runs one of the tick's checks on its own |
 | `snapclean [--apply]` | lists, or deletes, the roles' source snapshots of merged or closed PRs |
-| `switch-model <n>` | restarts worker `n` into the configured model, keeping its session |
-| `fresh-session <n>` | restarts worker `n` in a new session; the old one's credits still count |
+| `switch-model <n> [--force]` | restarts worker `n` into the configured model, keeping its session |
+| `fresh-session <n> [--force]` | restarts worker `n` in a new session; the old one's credits still count. While a process in its worktree has its heavy-run lock file open, this and `switch-model` don't switch: they print `WAIT`, and a later tick or round switches once the slot is free (Linux reads `/proc`; elsewhere `lsof`, when it's installed; with neither, nothing is checked). `--force` switches at once |
 | `rerender` | rewrites the active workers' briefs after a rule or config change |
 | `set <key> <value>`, `rule add <text>`, `rule list` | changes the config without hand-editing JSON, and records a trust key it changes |
-| `report [--json]` | the finish summary: items, PRs, lines, decisions, hours, AI credits and dollars; with `forge: bitbucket`, the observed merge-queue wait and build times |
+| `report [--json]` | the finish summary: items, PRs, lines, decisions, hours, AI credits and dollars; with `forge: bitbucket`, the observed merge-queue wait and build times; and each worktree under `worktree_root` that no item names, with its branch. It ends within five minutes: a read that takes longer is named on a `REPORT_TIMEOUT` line, left out of the numbers, and the command exits 1 |
 | `loop start`, `loop run [--once] [--dry-run]`, `loop status`, `loop stop` | with `events`: starts the loop from the orchestrator's workspace, runs it (or one round), checks it, or ends it |
 | `merge-retry <pr>` | lets the merge step run CI, or its local verification, again on a head that failed or got stuck, and stops comments from other accounts until now from holding the merge. With `forge: bitbucket`, a PR that left the queue joins it again at the same head; one still on its way into the queue, or in it, does that if it leaves at that head |
 | `verify-run <pr> <head> --job <id>` | the local verification of one PR head; the merge step starts it, so you don't |

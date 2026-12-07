@@ -169,24 +169,39 @@ class PatchIdentity(unittest.TestCase):
 
 
 class SlowPhase(RunDir):
+    def it(self):
+        return orch.defaults({"n": 5, "lane": "code", "parent": 1, "slug": "five", "title": "Five"}, None)
+
+    def sample(self, rt, worked_minutes_ago):
+        rt["sample"] = {"at": time.time() - worked_minutes_ago * 60, "waiting": None}
+
     def test_overrun_reports_once_then_waits_an_hour(self):
-        rt, attention = {}, []
+        rt, attention = {"status": "active"}, []
+        orch.observe_waits(self.it(), rt)
         orch.note_phase(5, rt, "implementing", attention)
         self.assertEqual(attention, [], "a new phase only starts the clock")
-        rt["phase_since"] = ago(300)
+        self.sample(rt, 300)
+        orch.observe_waits(self.it(), rt)
         orch.note_phase(5, rt, "implementing", attention)
         orch.note_phase(5, rt, "implementing", attention)
         self.assertEqual(len(attention), 1)
-        self.assertTrue(attention[0].startswith("SLOW #5: implementing for 300 min"))
+        self.assertTrue(attention[0].startswith("SLOW #5: implementing for 300 active min"), attention)
 
     def test_phase_change_resets_and_config_overrides(self):
         orch.CFG["phase_minutes"] = {"review-loop": 10}
-        rt, attention = {"phase": "implementing", "phase_since": ago(300)}, []
+        rt, attention = {"status": "active", "phase": "implementing", "phase_since": ago(300), "active_minutes": 300}, []
         orch.note_phase(5, rt, "review-loop", attention)
-        self.assertEqual(attention, [])
-        rt["phase_since"] = ago(11)
+        self.assertEqual((attention, rt["active_minutes"]), ([], 0))
+        self.sample(rt, 11)
+        orch.observe_waits(self.it(), rt)
         orch.note_phase(5, rt, "review-loop", attention)
         self.assertEqual(len(attention), 1)
+
+    def test_state_from_before_active_minutes_starts_counting_now(self):
+        rt, attention = {"status": "active", "phase": "implementing", "phase_since": ago(300)}, []
+        orch.observe_waits(self.it(), rt)
+        orch.note_phase(5, rt, "implementing", attention)
+        self.assertEqual((attention, rt.get("active_minutes", 0)), ([], 0))
 
 
 class KeptWorktrees(RunDir):
@@ -825,6 +840,94 @@ class RunLessons(RunDir):
         self.assertEqual(rt["previous_sessions"], ["s1"])
         self.assertNotEqual(rt["session"], "s1")
         self.assertIn(f"--session-id {rt['session']}", sent[1])
+
+
+class HeavySlotSwitch(RunDir):
+    """A session switch never waits for the heavy-run slot under the run lock: while a process in the worker's worktree
+    has its lock file open, the switch is deferred, and a later round makes it once the slot is free."""
+
+    def setUp(self):
+        super().setUp()
+        for name in ("ancestor_targets", "rate_remaining"):
+            self.addCleanup(setattr, orch, name, getattr(orch, name))
+        orch.ancestor_targets = lambda: []
+        orch.rate_remaining = lambda: None
+        self.wt, self.lock = self.dir / "wt" / "x-issue-5", self.dir / "heavy-1.lock"
+        self.wt.mkdir(parents=True)
+        orch.save_state({"items": {"5": {"status": "active", "ws_uuid": "0A1B2C3D-0000-4000-8000-000000000005",
+                                         "session": "s1", "worktree": str(self.wt), "heavy_lock_file": str(self.lock)}},
+                         "extra": []})
+        self.sent, alive = [], [True]
+        orch.cmux = lambda *a, **k: subprocess.CompletedProcess(a, 0, "Autopilot · Allow All · / commands", "")
+        orch.send = lambda ws, text: (self.sent.append(text), alive.__setitem__(0, False) if text == "/exit" else None)
+        orch.session_alive = lambda sid: alive[0]
+        orch.time.sleep = lambda s: None
+        self.holder = subprocess.Popen(
+            [sys.executable, "-c", "import sys, time; f = open(sys.argv[1], 'a'); print(1, flush=True); time.sleep(60)",
+             str(self.lock)], cwd=self.wt, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(self.holder.stdout.close)
+        self.addCleanup(self.free)
+        self.holder.stdout.readline()  # it has the lock file open
+
+    def free(self):
+        if self.holder.poll() is None:
+            self.holder.kill()
+            self.holder.wait()
+
+    def cli(self, *argv):
+        out, code = io.StringIO(), 0
+        old, sys.argv = sys.argv, ["orch.py", "--dir", str(self.dir), *argv]
+        try:
+            with contextlib.redirect_stdout(out):
+                orch.main()
+        except SystemExit as e:
+            code = e.code
+        finally:
+            sys.argv = old
+        return code, out.getvalue()
+
+    def rt(self):
+        return json.loads((self.dir / "state.json").read_text())["items"]["5"]
+
+    def local_round(self):
+        self.cli("loop", "run", "--once", "--local")
+        return (self.dir / "logs" / "local-latest.txt").read_text().splitlines()
+
+    def test_the_switch_is_deferred_until_the_slot_is_free_and_says_so_after_an_hour(self):
+        code, out = self.cli("fresh-session", "5")
+        self.assertEqual((code, out.strip()), (0, "WAIT #5: holds or waits for the heavy-run slot; switch deferred"))
+        self.assertEqual((self.sent, self.rt()["session"], self.rt()["switch_pending"]["fresh"]), ([], "s1", True))
+        self.assertFalse([x for x in self.local_round() if x.startswith(("FRESH", "ATTENTION"))])
+        st = json.loads((self.dir / "state.json").read_text())
+        st["items"]["5"]["switch_pending"]["since"] = ago(61)
+        orch.save_state(st)
+        warned = "ATTENTION #5: switch deferred 60 min; the heavy-run slot is still in use"
+        self.assertIn(warned, self.local_round())
+        self.assertNotIn(warned, self.local_round(), "once")
+        self.assertEqual(self.sent, [])
+        self.free()
+        lines = self.local_round()
+        rt = self.rt()
+        self.assertIn(f"FRESH #5: session {rt['session']} (was s1)", lines)
+        self.assertEqual((rt["previous_sessions"], "switch_pending" in rt, self.sent[0]), (["s1"], False, "/exit"))
+
+    def test_force_switches_at_once_while_the_slot_is_busy(self):
+        self.assertEqual(self.cli("fresh-session", "5")[1].strip(),
+                         "WAIT #5: holds or waits for the heavy-run slot; switch deferred")
+        code, out = self.cli("fresh-session", "5", "--force")
+        self.assertEqual(code, 0)
+        self.assertEqual(out.strip(), f"FRESH #5: session {self.rt()['session']} (was s1)")
+        self.assertEqual((self.sent[0], "switch_pending" in self.rt()), ("/exit", False))
+
+    def test_a_deferred_switch_whose_session_changed_is_dropped(self):
+        self.cli("switch-model", "5")
+        st = json.loads((self.dir / "state.json").read_text())
+        st["items"]["5"]["session"] = "s2"
+        orch.save_state(st)
+        self.free()
+        self.assertIn("ATTENTION #5: dropped its deferred switch: its session or worktree changed since",
+                      self.local_round())
+        self.assertEqual((self.sent, "switch_pending" in self.rt()), ([], False))
 
 
 class WorkspaceGoneButSessionRuns(RunDir):

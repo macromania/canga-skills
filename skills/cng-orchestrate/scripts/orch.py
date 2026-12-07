@@ -88,6 +88,7 @@ import shlex
 import shutil
 import signal
 import sqlite3
+import stat
 import statistics
 import subprocess
 import sys
@@ -246,10 +247,54 @@ def run(cmd, *, check=True, cwd=None, env_extra=None, input=None):
     env["CMUX_QUIET"] = "1"
     if env_extra:
         env.update(env_extra)
-    p = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd, env=env, input=input)
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd, env=env, input=input, timeout=call_timeout())
+    except subprocess.TimeoutExpired:
+        raise ReadTimeout(f"`{command_words(cmd)}` ran past its time") from None
     if check and p.returncode != 0:
         raise RuntimeError(f"{' '.join(cmd)} -> {p.returncode}: {(p.stderr or p.stdout).strip()}")
     return p
+
+
+# `report` reads under one deadline, so it ends within REPORT_SECONDS even when a fetch or an API call hangs; each
+# read gets at most REPORT_READ_SECONDS of it. Every other command waits for its reads as long as they take.
+REPORT_SECONDS = 300
+REPORT_READ_SECONDS = 120
+_DEADLINE = {}
+
+
+class ReadTimeout(Exception):
+    """A read that ran past `report`'s time. Not a RuntimeError, so no caller takes it for an ordinary failure."""
+
+
+def call_timeout(default=None):
+    """The timeout for the next subprocess: `default` outside `report` (None waits as long as it takes); under its
+    deadline, the time left, at most `default` or REPORT_READ_SECONDS. ReadTimeout once none is left."""
+    if not _DEADLINE:
+        return default
+    left = _DEADLINE["at"] - time.time()
+    if left <= 0:
+        raise ReadTimeout(f"the report's {REPORT_SECONDS // 60} minutes ran out")
+    return min(left, default or REPORT_READ_SECONDS)
+
+
+def pause(seconds):
+    """time.sleep, but never past `report`'s deadline."""
+    time.sleep(min(seconds, max(0.0, _DEADLINE["at"] - time.time())) if _DEADLINE else seconds)
+
+
+def command_words(cmd):
+    """A command's program and subcommand, as an error names them: `git fetch`, `gh api`; never a path."""
+    words, skip = [pathlib.Path(cmd[0]).name], False
+    for a in cmd[1:]:
+        if skip:
+            skip = False
+        elif a in ("-C", "-c"):
+            skip = True
+        elif not a.startswith("-"):
+            words.append(a)
+            break
+    return " ".join(words)
 
 
 def gh_off():
@@ -455,9 +500,12 @@ def cmd_mux(action, adapter=None, target=None, lines=40, have_dir=False):
             print(f"{tid}\t{w['ref']}\t{w['name']}")
         return
     if action == "read":
-        screen = read_screen(target, lines)
+        tid, why = mx().resolve(target)
+        if why:
+            sys.exit(why)
+        screen = read_screen(tid, lines)
         if screen is None:
-            sys.exit(f"couldn't read {target!r} in {mx().name}")
+            sys.exit(f"couldn't read {tid!r} in {mx().name}")
         print(screen, end="" if screen.endswith("\n") else "\n")
     if action == "cleanup":
         # The run's last step: tmux and Rex keep the run's own session after its last tab closes.
@@ -1310,7 +1358,7 @@ def bb_token():
         cwd = main if main and os.path.isdir(main) else None
         try:
             p = subprocess.run(["git", "credential", "fill"], input="protocol=https\nhost=bitbucket.org\n\n",
-                               capture_output=True, text=True, env=env, cwd=cwd, timeout=60)
+                               capture_output=True, text=True, env=env, cwd=cwd, timeout=call_timeout(60))
             lines = p.stdout.splitlines() if p.returncode == 0 else []
         except (OSError, subprocess.SubprocessError):
             lines = []
@@ -1384,13 +1432,17 @@ def bb_api(method, target, body=None, query=None, memo=False, full=False):
         args.append(url)
         for attempt in range(3 if method == "GET" else 1):
             try:
-                p = subprocess.run(args, input=config, capture_output=True, text=True, timeout=90)
+                p = subprocess.run(args, input=config, capture_output=True, text=True, timeout=call_timeout(90))
                 status, headers, text = parse_curl(p.stdout)
                 err = (p.stderr or "").strip()
+            except subprocess.TimeoutExpired:
+                if _DEADLINE:
+                    raise ReadTimeout(f"Bitbucket didn't answer {method} {short} in time") from None
+                status, err = 0, "TimeoutExpired"
             except (OSError, subprocess.SubprocessError) as e:
                 status, err = 0, type(e).__name__
             if method == "GET" and (status == 0 or status >= 500) and attempt < 2:
-                time.sleep(5 * (attempt + 1))
+                pause(5 * (attempt + 1))
                 continue
             break
     finally:
@@ -2017,6 +2069,7 @@ def bb_pr_changes(p, pr, prev):
             summary.append("a request for changes")
             details.append(f"- A request for changes on {pr.get('url') or f'PR #{p}'}")
     gate = ci_gate(pr["headSha"]) if pr.get("headSha") else None
+    cur["_ci"] = ci_state(gate)
     if gate and gate["real_failure"] and cur.get("ci_failed") != pr["headSha"]:
         cur["ci_failed"] = pr["headSha"]
         if prev:
@@ -3802,13 +3855,26 @@ def ensure_worktree(it):
         if not local and remote:
             run(g + ["fetch", "-q", "origin", f"{branch}:{branch}"])
             local = True
-        if local:
-            run(g + ["worktree", "add", str(wt), branch])
-        else:
-            run(g + ["worktree", "add", "--no-track", "-b", branch, str(wt), f"origin/{main_branch()}"])
+        with checkout_umask():
+            if local:
+                run(g + ["worktree", "add", str(wt), branch])
+            else:
+                run(g + ["worktree", "add", "--no-track", "-b", branch, str(wt), f"origin/{main_branch()}"])
     copy_run_files(wt)
     ensure_hooks(wt, who=f"{ref(it['n'])}")
     return wt
+
+
+@contextlib.contextmanager
+def checkout_umask():
+    """Umask 022 while git checks a worktree out, then the process's own again. Tools that read the checkout as
+    another user, such as an image build, need its tracked files readable; a user umask of 077 would make them
+    the owner's only. Files the run copies in (`copy_run_files`) keep their own, narrower mode."""
+    old = os.umask(0o022)
+    try:
+        yield
+    finally:
+        os.umask(old)
 
 
 def effort_flag(effort):
@@ -4258,17 +4324,10 @@ def return_parked(n, rt, why, message, attention):
                      "ahead of new tickets")
 
 
-def resume_parked(it, rt, items, done):
-    """Restart a returned worker in its kept worktree and session, with what happened to its PR. A parked worker
-    gave its port block and heavy-run slot back; when an active worker took either since, it gets new ones and a
-    rewritten brief."""
+def reclaim_slots(it, rt, items, done):
+    """A worker that gave up its slot (parked, or held) gave its port block and heavy-run slot back too; when an
+    active worker took either since, it gets new ones and a rewritten brief."""
     n = it["n"]
-    check_launch()
-    ret = rt.get("returned") or {}
-    p = rt.get("pr")
-    if DRY:
-        return f"RESUME {ref(n)} (dry run): PR #{p} {ret.get('why')}"
-    ensure_worktree(it)
     others = [_rt for _it, _rt in items if _rt["status"] == "active"]
     if any(o.get("port_base") and o.get("port_base") == rt.get("port_base") for o in others) or any(
             o.get("heavy_lock_file") and o.get("heavy_lock_file") == rt.get("heavy_lock_file") for o in others):
@@ -4278,6 +4337,18 @@ def resume_parked(it, rt, items, done):
         files_for(n)["prompt"].write_text(render_prompt(it))
         if events_on():
             files_for(n)["loop"].write_text(render_loop_prompt(it, rt))
+
+
+def resume_parked(it, rt, items, done):
+    """Restart a returned worker in its kept worktree and session, with what happened to its PR."""
+    n = it["n"]
+    check_launch()
+    ret = rt.get("returned") or {}
+    p = rt.get("pr")
+    if DRY:
+        return f"RESUME {ref(n)} (dry run): PR #{p} {ret.get('why')}"
+    ensure_worktree(it)
+    reclaim_slots(it, rt, items, done)
     f = files_for(n)
     msg = ret.get("message") or (
         f"Orchestrator: your PR #{p} {ret.get('why')}. Check the PR and its builds, fix and push what needs it "
@@ -4291,6 +4362,33 @@ def resume_parked(it, rt, items, done):
     open_workspace(it, rt, first=False, message=msg)
     log(f"resumed {ref(n)} ws={rt['ws_ref']}: PR #{p} {ret.get('why')}")
     return f"RESUMED {ref(n)} in {rt['ws_ref']}: PR #{p} {ret.get('why')}"
+
+
+def resume_released(it, rt, items, done, wss):
+    """Carry on a worker `release` put back in the queue, once the slot pass gives it a slot: in its kept workspace
+    when that is still open, else in a new one, with its kept session and a message. Never a second spawn."""
+    n = it["n"]
+    check_launch()
+    why = worker_text(rt.get("released_from") or "a hold")
+    if DRY:
+        return f"RESUME {ref(n)} (dry run): released from its hold ({why})"
+    ensure_worktree(it)
+    reclaim_slots(it, rt, items, done)
+    msg = (f"Orchestrator: you were held ({why}), and you are released now. Re-read {worker_brief(n, rt)}, then "
+           f"check git log, your PR, and {files_for(n)['s']}, and continue from there.")
+    ws = wsid(rt.pop("resume_workspace", None) or "")
+    rt.pop("released_from", None)
+    rt["status"] = "active"
+    rt["resumed_at"] = stamp()
+    rt["touched_at"] = time.time()
+    if ws and ws in wss and session_alive(rt["session"]):
+        send_message(ws, rt["session"], msg)
+    elif ws and ws in wss:
+        launch(ws, worker_cmd(it, rt, first=False, message=msg), n)
+    else:
+        open_workspace(it, rt, first=False, message=msg)
+    log(f"resumed {ref(n)} ws={rt.get('ws_ref')}: released from its hold")
+    return f"RESUMED {ref(n)} in {rt.get('ws_ref') or ws}: released from its hold ({why})"
 
 
 RETRY_WORKTREE = (
@@ -4359,29 +4457,81 @@ def remove_clean_worktree(wt):
 # ---------- commands ----------
 
 DEFAULT_PHASE_MINUTES = {"starting": 30, "planning": 60, "implementing": 240, "pr-open": 90, "review-loop": 240}
+# A merge-queue record in these states means the worker only waits for the queue (`merge-queue`). Its other waits:
+# `question`, `review`, `ci`, its own `waiting` text, and for an item without a slot its status (`held`, `parked`,
+# `queued` after a release).
+QUEUE_WAIT_STATES = ("posting", "pending", "queued")
+
+
+def wait_reason(it, rt, head=None):
+    """Why an item waits now, or None while it works. `head` is its PR's head this tick, when the tick read it.
+    Anything this can't tell counts as work."""
+    if rt.get("status") != "active":
+        return rt.get("status")
+    n, p = it["n"], rt.get("pr")
+    if p and bitbucket_on() and (merge_queue_records().get(str(p)) or {}).get("state") in QUEUE_WAIT_STATES:
+        return "merge-queue"
+    if question_pending(n):
+        return "question"
+    if p and job_holding(p, head)[2]:
+        return "review"
+    ci = rt.get("ci") or {}
+    if p and head and ci.get("head") == head and ci.get("state") == "running":
+        return "ci"  # the PR pass saw it running at this head on the previous tick
+    said = read_status(n).get("waiting")
+    if said and isinstance(said, str) and worker_text(said):
+        return worker_text(said)
+    return None
+
+
+def observe_waits(it, rt, head=None):
+    """One sample per item and tick, taken before `note_phase`: whether it works or waits, and why. The minutes since
+    the last sample count toward its phase's active time only when that sample was work, so a wait that ends just
+    before a tick counts nothing. The first sample counts nothing either: state from before this starts now."""
+    why = wait_reason(it, rt, head)
+    now = time.time()
+    last = rt.get("sample") or {}
+    if "at" in last and last.get("waiting") is None and isinstance(last["at"], (int, float)):
+        rt["active_minutes"] = rt.get("active_minutes", 0) + max(0.0, now - last["at"]) / 60
+    rt["sample"] = {"at": now, "waiting": why}
+    return why
 
 
 def note_phase(n, rt, phase, attention):
-    """Track how long a worker has been in its phase, and report one that overruns it.
+    """Track a worker's active minutes in its phase, and report one that overruns it.
 
-    Going idle isn't the only way to be slow: on 2026-10-22 a worker reran a fixed test 150
-    times and another filed 17 sub-issues before opening its PR, both busy the whole time."""
+    Going idle isn't the only way to be slow: a worker can rerun a passing test many times, or file sub-issues for
+    what its own PR fixes, busy the whole time. Waiting isn't slow: minutes spent on the merge queue, a review, CI, a
+    question or a hold don't count (`observe_waits`). A worker that has waited past its phase's limit shows
+    `waiting=<why>` in the SUMMARY instead."""
     if rt.get("phase") != phase:
         rt["phase"] = phase
         rt["phase_since"] = stamp()
+        rt["active_minutes"] = 0
         rt.pop("slow_reported_at", None)
+        rt.pop("waited", None)
         return
     limits = {**DEFAULT_PHASE_MINUTES, **CFG.get("phase_minutes", {})}
     limit = limits.get(phase)
-    if not limit or not rt.get("phase_since"):
+    waiting = (rt.get("sample") or {}).get("waiting")
+    spent = rt.get("active_minutes", 0)
+    if not limit:
+        rt.pop("waited", None)
         return
-    spent = minutes_since(rt["phase_since"])
+    if waiting:
+        wall = minutes_since(rt["phase_since"]) if rt.get("phase_since") else spent
+        if wall > limit:
+            rt["waited"] = waiting
+        else:
+            rt.pop("waited", None)
+        return
+    rt.pop("waited", None)
     last = rt.get("slow_reported_at")
     if spent > limit and (not last or minutes_since(last) > 60):
         rt["slow_reported_at"] = stamp()
         attention.append(
-            f"SLOW {ref(n)}: {worker_text(phase)} for {spent:.0f} min (expected under {limit}); read its screen and cut what "
-            "the work doesn't need"
+            f"SLOW {ref(n)}: {worker_text(phase)} for {spent:.0f} active min (expected under {limit}); read its screen "
+            "and cut what the work doesn't need"
         )
 
 
@@ -4460,7 +4610,6 @@ def check_worker(it, rt, wss, procs, out, attention):
     extra_prs = sorted({int(p) for p in listed if str(p).isdigit()} - {rt.get("pr")})
     if extra_prs != rt.get("prs", []):
         rt["prs"] = extra_prs
-    note_phase(n, rt, phase, attention)
     waiting = question_pending(n)
     if waiting:
         handled = None
@@ -4471,6 +4620,9 @@ def check_worker(it, rt, wss, procs, out, attention):
                 attention.append(f"ATTENTION {ref(n)}: couldn't add its HUMAN item: {str(e)[:120]}")
         out.append(handled or f"QUESTION {ref(n)}: {files_for(n)['q']}")
         waiting = question_pending(n)
+    # After the question pass: a HUMAN: question it answered at once leaves nothing to wait on.
+    observe_waits(it, rt, pr.get("headSha") if pr and pr.get("number") == rt.get("pr") else None)
+    note_phase(n, rt, phase, attention)
 
     ws_alive = rt.get("ws_uuid") in wss
     proc_alive = rt.get("session", "?") in procs
@@ -4624,7 +4776,11 @@ def tick(roles=True):
                     continue
             else:
                 finished = (it["_state"] or issue_view(it["n"])["state"]) == "CLOSED"
-            if finished:
+            if finished and "resume_workspace" in rt:
+                rt.pop("resume_workspace")
+                rt.pop("released_from", None)
+                out.append(close_worker(it["n"], rt, "ticket closed"))
+            elif finished:
                 rt["status"] = "skipped"
                 out.append(f"SKIPPED {ref(it['n'])}: closed before a worker started")
         elif rt["status"] == "active":
@@ -4632,6 +4788,12 @@ def tick(roles=True):
                 check_worker(it, rt, wss, procs, out, attention)
             except Exception as e:  # noqa: BLE001 - one worker's bad status or a 404 mustn't stop the tick
                 attention.append(f"ATTENTION {ref(it['n'])}: check failed: {type(e).__name__}: {str(e)[:160]}")
+            if rt["status"] == "active" and rt.get("switch_pending"):
+                try:
+                    pending_switch(it, rt, out, attention)
+                except Exception as e:  # noqa: BLE001 - the switch mustn't stop the tick
+                    attention.append(f"ATTENTION {ref(it['n'])}: deferred switch failed: {type(e).__name__}: "
+                                     f"{str(e)[:160]}")
             if events_on() and rt["status"] == "active":
                 if not files_for(it["n"])["loop"].exists() and not DRY:
                     files_for(it["n"])["loop"].write_text(render_loop_prompt(it, rt))
@@ -4644,6 +4806,8 @@ def tick(roles=True):
                 check_parked(it, rt, out, attention)
             except Exception as e:  # noqa: BLE001 - one parked item's bad read mustn't stop the tick
                 attention.append(f"ATTENTION {ref(it['n'])}: parked check failed: {type(e).__name__}: {str(e)[:160]}")
+        if rt["status"] in ("held", "parked", "queued") and rt.get("phase"):
+            observe_waits(it, rt)  # a worker without a slot waits: none of that time counts toward its phase
 
     active = [it for it, rt in items if rt["status"] == "active"]
     lane_count = {}
@@ -4668,13 +4832,25 @@ def tick(roles=True):
             if rt.get("status") != "active":
                 continue
         slots -= 1
-    for it, rt in items:
+    # Workers `release` put back in the queue first: each kept its worktree and session. A held worker holds no slot,
+    # so each comes back through the caps like a new one.
+    for it, rt in sorted(items, key=lambda x: "resume_workspace" not in x[1]):
         if slots <= 0:
             break
         if rt["status"] != "queued" or it["n"] in unknown:
             continue
         n, lane = it["n"], it["lane"]
         if lane_count.get(lane, 0) >= CFG.get("lane_caps", {}).get(lane, 99):
+            continue
+        if "resume_workspace" in rt:
+            try:
+                out.append(resume_released(it, rt, items, done, wss))
+            except RuntimeError as e:
+                attention.append(f"ATTENTION {ref(n)}: resume after its release failed: {e}")
+                if rt.get("status") != "active":
+                    continue
+            slots -= 1
+            lane_count[lane] = lane_count.get(lane, 0) + 1
             continue
         open_after = [d for d in it["after"] if d not in done]
         if open_after and not it.get("early_start"):
@@ -4730,8 +4906,9 @@ def tick(roles=True):
             age = events_age_minutes(rt.get("session", ""))
             idle = f"{age:.0f}m" if age is not None else "-"
             phase = worker_text(read_status(it["n"]).get("phase", "starting"))
+            waited = f" waiting={worker_text(rt['waited'])}" if rt.get("waited") else ""
             lines.append(f"  {ref(it['n'])} [{it['lane']}] {rt.get('ws_ref')} phase={phase} pr={rt.get('pr')} idle={idle}"
-                         f"{queue_place(places, rt.get('pr'))}")
+                         f"{queue_place(places, rt.get('pr'))}{waited}")
         elif rt["status"] == "parked":
             since = (rt.get("parked") or {}).get("at")
             back = " returned" if rt.get("returned") else ""
@@ -4744,10 +4921,79 @@ def tick(roles=True):
     elif not pending:
         lines.append("ALL_DONE")
     elif all(v["status"] == "held" for v in pending):
-        lines.append("ONLY_HELD: every remaining item needs a person")
+        lines.append(ONLY_HELD_LINE)
+    try:
+        quiet = quiet_line(st, lines)
+    except Exception as e:  # noqa: BLE001 - a failed read mustn't stop the tick; this tick just isn't quiet
+        st["quiet"] = {}
+        quiet = None
+        attention.append(f"ATTENTION tick: the quiet check failed: {type(e).__name__}: {str(e)[:160]}")
+        lines.append(attention[-1])
+    if quiet:
+        lines.append(quiet)
+    save_state(st)
     for line in lines:
         print(line)
     return lines
+
+
+ONLY_HELD_LINE = "ONLY_HELD: every remaining item needs a person"
+QUIET_LINE = "QUIET: nothing changed for 3 ticks; only held items remain"
+# The lines that report a state every tick rather than something that happened: the SUMMARY and its worker lines, and
+# the machine and budget readings.
+STATUS_LINES = ("  ", "SUMMARY", "MACHINE", "BUDGET")
+# Times and minute counts, which change every tick without anything happening.
+QUIET_NOISE = re.compile(r"\d{4}-\d\d-\d\d[T ][0-9:.]+Z?|\b\d+(?:\.\d+)?\s?(?:min|minutes|m|h|hours|s)\b")
+
+
+def quiet_eligible(st):
+    """Past ONLY_HELD, what QUIET also needs: no PR on its way through the merge queue (or unsure), no review job
+    running, no Jira move owed, and no held item with an open PR, which the run still reviews and merges."""
+    if bitbucket_on() and any(r.get("state") in (*QUEUE_WAIT_STATES, "unsure") for r in merge_queue_records().values()):
+        return False
+    if any((rec or {}).get("job") for slot, rec in load_roles().items() if slot in REVIEW_SLOTS):
+        return False
+    if jira_on() and jira_pending():
+        return False
+    for rt in st["items"].values():
+        if rt.get("status") != "held":
+            continue
+        for p in [rt.get("pr"), *rt.get("prs", [])]:
+            if p and (known_finished(p) or pr_view(p)["state"]) == "OPEN":
+                return False
+    return True
+
+
+def quiet_line(st, lines):
+    """`QUIET`, once, when a tick that ends in ONLY_HELD, with nothing in flight, prints the same lines as the two
+    before it, the status lines and the times aside: a run that can't finish yet, because a held item isn't the
+    user's or a goal fails, and has nothing to do until a person acts. Any other tick ends the quiet."""
+    if ONLY_HELD_LINE not in lines or not quiet_eligible(st):
+        st["quiet"] = {}
+        return None
+    words = sorted({QUIET_NOISE.sub("", x).strip() for x in lines if not x.startswith(STATUS_LINES)})
+    sig = hashlib.sha256("\n".join(words).encode()).hexdigest()
+    q = st.get("quiet") or {}
+    q = {**q, "count": q.get("count", 0) + 1} if q.get("sig") == sig else {"sig": sig, "count": 1}
+    st["quiet"] = q
+    if q["count"] >= 3 and not q.get("said"):
+        q["said"] = stamp()
+        return QUIET_LINE
+    return None
+
+
+def quiet_wakes(due, dry):
+    """The wake lines a loop round sends while the run is quiet: ONLY_HELD wakes nobody then. Any other wake line ends
+    the quiet and wakes as usual, ONLY_HELD with it. Called under the run lock."""
+    st = load(DIR / "state.json", {})
+    if not (st.get("quiet") or {}).get("said"):
+        return due
+    if all(x.strip().split(" ", 1)[0].rstrip(":") == "ONLY_HELD" for x in due):
+        return []
+    if not dry:
+        st["quiet"] = {}
+        save_state(st)
+    return due
 
 
 def assign_slots(it, rt, items):
@@ -5287,6 +5533,17 @@ def ci_gate(sha, fresh=False, name=None):
     return gate
 
 
+def ci_state(gate):
+    """`running`, `failed`, `passed`, or `none` (no CI on the head yet), from a `ci_gate` answer."""
+    if not gate:
+        return "none"
+    if gate.get("status") != "completed":
+        return "running"
+    if gate.get("real_failure"):
+        return "failed"
+    return "passed" if gate.get("conclusion") in ("success", "neutral") else "none"
+
+
 def pr_activity(p):
     """A PR's reviews, root inline comments, and conversation comments, read in full and uncached."""
     if bitbucket_on():
@@ -5382,6 +5639,7 @@ def pr_changes(p, pr, prev):
                 summary.append(f"{len(new_talk)} new conversation comment{'s' * (len(new_talk) > 1)}")
                 details += [f"- New conversation comment {c.get('html_url')}" for c in new_talk]
     gate = ci_gate(pr["headSha"])
+    cur["_ci"] = ci_state(gate)
     if gate and gate["real_failure"] and cur.get("ci_failed") != pr["headSha"]:
         cur["ci_failed"] = pr["headSha"]
         if prev:
@@ -5411,6 +5669,9 @@ def pr_wakes(st, items, out, attention):
             except RuntimeError as e:
                 attention.append(f"ATTENTION {ref(n)}: couldn't read PR #{p} for its wake: {str(e)[:120]}")
                 continue
+            ci = cur.pop("_ci", None)
+            if p == rt.get("pr") and not DRY:
+                rt["ci"] = {"head": pr.get("headSha"), "state": ci}  # the next tick's `observe_waits` reads it
             outside = cur.pop("_outside", [])
             if outside:
                 who = ("review(s) or comment(s) from accounts without write access" if not bitbucket_on() else
@@ -5504,6 +5765,71 @@ RISKY_SCREEN = re.compile(r"git push|gh (pr (merge|edit|create)|api -X|issue (ed
                           r"az (deployment|keyvault secret set|role)|curl[^\n]*-X (POST|PUT|PATCH|DELETE)")
 
 
+SWITCH_WAIT_MINUTES = 60
+
+
+def heavy_slot_busy(rt):
+    """Whether a process inside the worker's worktree has its heavy-run lock file open: it holds the slot or waits
+    for it, and a session switch now would leave that run without its session. False when the item has no lock
+    file, or when this machine offers no scan (platform_probe.lock_users)."""
+    lock, wt = rt.get("heavy_lock_file"), rt.get("worktree")
+    if not lock or not wt:
+        return False
+    checked, pids = platform_probe.lock_users(lock, wt)
+    return checked and bool(pids)
+
+
+def defer_switch(n, rt, fresh, loop=False):
+    """Record a switch that waits for the heavy-run slot, and the WAIT line that says so. Nothing waits for it: each
+    later round checks again (`pending_switch`)."""
+    since = (rt.get("switch_pending") or {}).get("since") or stamp()
+    rt["switch_pending"] = {"fresh": fresh, "loop": loop, "since": since, "session": rt.get("session"),
+                            "worktree": rt.get("worktree")}
+    return f"WAIT {ref(n)}: holds or waits for the heavy-run slot; switch deferred"
+
+
+def switch_line(n, rt, fresh, old):
+    if fresh:
+        return f"FRESH {ref(n)}: session {rt['session']} (was {old})"
+    return (f"SWITCHED {ref(n)} to {CFG.get('worker_model', default_model())} "
+            f"{CFG.get('worker_reasoning_effort', 'xhigh') or ''}").rstrip()
+
+
+def pending_switch(it, rt, out, attention):
+    """A switch deferred for the heavy-run slot, checked again on each round without waiting. Once the slot is free,
+    it runs when the session and the worktree are still the ones it was asked for. Past SWITCH_WAIT_MINUTES it says
+    so once and keeps waiting; `fresh-session --force` switches at once. A deferred review-loop switch goes back to
+    `fresh_loop_switch`, which decides again."""
+    want = rt.get("switch_pending")
+    if not want or rt.get("status") != "active":
+        return
+    n = it["n"]
+    if heavy_slot_busy(rt):
+        if minutes_since(want["since"]) >= SWITCH_WAIT_MINUTES and not want.get("warned"):
+            want["warned"] = stamp()
+            attention.append(f"ATTENTION {ref(n)}: switch deferred {SWITCH_WAIT_MINUTES} min; the heavy-run slot is "
+                             "still in use")
+        return
+    if want.get("loop"):
+        rt.pop("switch_pending")
+        return
+    if (rt.get("session"), rt.get("worktree")) != (want.get("session"), want.get("worktree")):
+        rt.pop("switch_pending")
+        attention.append(f"ATTENTION {ref(n)}: dropped its deferred switch: its session or worktree changed since")
+        return
+    if DRY:
+        out.append(f"SWITCH {ref(n)} (dry run): the heavy-run slot is free")
+        return
+    old = rt.get("session")
+    try:
+        restart_session(it, rt, fresh=bool(want.get("fresh")))
+    except RuntimeError as e:
+        attention.append(f"ATTENTION {ref(n)}: its deferred switch failed, and is tried again: {e}")
+        return
+    rt.pop("switch_pending", None)
+    out.append(switch_line(n, rt, want.get("fresh"), old))
+
+
 def restart_session(it, rt, fresh, first=False, force=False):
     """Stop a worker's session and start it again in its workspace: the same session, or with `fresh` a new one,
     whose old id stays in `previous_sessions` so its spend still counts. Raises RuntimeError and changes
@@ -5548,6 +5874,11 @@ def fresh_loop_switch(it, rt, out, attention):
         return
     idle = idle_minutes(str(n), rt["session"], rt["ws_uuid"])
     if idle is None or idle < 2:
+        return
+    if rt.get("switch_pending"):
+        return  # a switch already waits for the heavy-run slot
+    if heavy_slot_busy(rt):
+        out.append(defer_switch(n, rt, fresh=True, loop=True))
         return
     f = files_for(n)
     if DRY:
@@ -6701,13 +7032,18 @@ def verify_outcome(v):
 
 def copy_run_files(wt):
     """`copy_files` from the main checkout into worktree `wt`. Nothing by default: a worktree gets a secrets file
-    only when the run's config lists it."""
+    only when the run's config lists it. A copy keeps the source's mode for its owner and none for anyone else, from
+    the moment it exists: a `0600` file stays `0600`, and a `0644` one becomes `0600`."""
     main = pathlib.Path(CFG["main_checkout"])
     for name in CFG.get("copy_files", []):
         src, dst = main / name, pathlib.Path(wt) / name
         if src.exists() and not dst.exists():
             dst.parent.mkdir(parents=True, exist_ok=True)
-            dst.write_bytes(src.read_bytes())
+            mode = stat.S_IMODE(src.stat().st_mode) & 0o700
+            fd = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+            with os.fdopen(fd, "wb") as fh:
+                os.fchmod(fh.fileno(), mode)  # os.open's mode passes through the umask; this sets it exactly
+                fh.write(src.read_bytes())
 
 
 def hold_lock(paths, deadline):
@@ -6783,10 +7119,11 @@ def cmd_verify_run(p, head, job):
         post_status(head, "pending", f"running {len(conf['verify_commands'])} command(s) in a fresh worktree", conf)
         run(git + ["fetch", "-q", "--no-tags", "--no-write-fetch-head", "origin", "main:refs/remotes/origin/main", head])
         res["base"] = run(git + ["rev-parse", "refs/remotes/origin/main"]).stdout.strip()
-        run(git + ["worktree", "add", "-q", "--detach", str(wt), res["base"]])
-        merged = run(["git", "-C", str(wt), "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false",
-                      "-c", "user.name=cng-orchestrate", "-c", "user.email=cng-orchestrate@localhost",
-                      "merge", "-q", "--no-ff", "--no-edit", head], check=False)
+        with checkout_umask():
+            run(git + ["worktree", "add", "-q", "--detach", str(wt), res["base"]])
+            merged = run(["git", "-C", str(wt), "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false",
+                          "-c", "user.name=cng-orchestrate", "-c", "user.email=cng-orchestrate@localhost",
+                          "merge", "-q", "--no-ff", "--no-edit", head], check=False)
         if merged.returncode:
             raise VerifyError(f"the head doesn't merge cleanly into main at {res['base'][:9]}",
                               f"the head doesn't merge cleanly into main at {res['base'][:9]}")
@@ -6947,6 +7284,8 @@ def quick_tick(reads=True):
                     attention.append(f"ATTENTION {ref(n)}: couldn't add its HUMAN item: {str(e)[:120]}")
                 out.append(handled or f"QUESTION {ref(n)}: {files_for(n)['q']}")
             before = rt.get("session")
+            if rt.get("switch_pending"):
+                pending_switch(it, rt, out, attention)
             fresh_loop_switch(it, rt, out, attention)
             if rt.get("session") != before:
                 save_state(st)  # the new session is running now; a later failure mustn't lose its id
@@ -7011,6 +7350,8 @@ def loop_round(full, dry):
         full = False
         note.append(f"RATE_LOW core={left}: the GitHub sweep waits for the next round")
     buf = io.StringIO()
+    logs = DIR / "logs"
+    state_file = DIR / "wake-state.json"
     with open(DIR / ".orch.lock", "w") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -7018,12 +7359,11 @@ def loop_round(full, dry):
             return None
         with contextlib.redirect_stdout(buf):
             lines = note + (tick() if full else quick_tick(reads=not low))
-    logs = DIR / "logs"
-    state_file = DIR / "wake-state.json"
-    ws_state = load(state_file, {"sent": {}})
-    now = time.time()
-    due = [line for line in lines if classify(line) == "wake"
-           and now - ws_state["sent"].get(wake_key(line), 0) > conf["repeat_minutes"] * 60]
+        ws_state = load(state_file, {"sent": {}})
+        now = time.time()
+        due = [line for line in lines if classify(line) == "wake"
+               and now - ws_state["sent"].get(wake_key(line), 0) > conf["repeat_minutes"] * 60]
+        due = quiet_wakes(due, dry)  # under the lock: it may end the quiet in state.json
     if dry:
         for line in lines:
             print(f"{'WAKE' if line in due else ('wake' if classify(line) == 'wake' else 'info')}  {line}")
@@ -7035,7 +7375,7 @@ def loop_round(full, dry):
         fh.write(f"# {stamp()} {'tick' if full else 'local round'}\n" + "".join(f"{x}\n" for x in lines))
     since = logs / "since-wake.txt"
     kept = since.read_text().splitlines() if since.exists() else []
-    kept += [f"{stamp()} {x}" for x in lines if classify(x) == "info" and not x.startswith(("  ", "SUMMARY", "MACHINE", "BUDGET"))]
+    kept += [f"{stamp()} {x}" for x in lines if classify(x) == "info" and not x.startswith(STATUS_LINES)]
     # While the orchestrator can't be reached the file would grow every round: the same line once, the last 200.
     seen, unique = set(), []
     for line in reversed(kept):
@@ -8533,30 +8873,39 @@ def stop_session(ws, sid):
 
 def restart_worker(n, force, fresh):
     """Stop worker `n`'s session and start it again with the configured model and environment. With
-    `fresh`, in a new session: the old one's credits still count, through `previous_sessions`."""
+    `fresh`, in a new session: the old one's credits still count, through `previous_sessions`. While a process in its
+    worktree holds or waits for its heavy-run slot, the switch is deferred instead (None): the command never waits
+    under the run lock, and the rounds after it switch once the slot is free. `force` switches at once."""
     st, _ = load_all()
     rt = st["items"].get(str(n))
     if not rt or rt.get("status") != "active":
         sys.exit(f"{ref(n)} is not active")
+    if not force and heavy_slot_busy(rt):
+        line = defer_switch(n, rt, fresh)
+        save_state(st)
+        print(line)
+        return None
     try:
         restart_session({"n": n, "worktree": rt["worktree"]}, rt, fresh, force=force)
     except RuntimeError as e:
         sys.exit(f"{ref(n)}: {e}")
+    rt.pop("switch_pending", None)
     save_state(st)
     return rt
 
 
 def cmd_switch_model(n, force):
     """Restart one active worker into the configured model, keeping its session."""
-    restart_worker(n, force, fresh=False)
-    print(f"SWITCHED {ref(n)} to {CFG.get('worker_model', default_model())} {CFG.get('worker_reasoning_effort', 'xhigh') or ''}".rstrip())
+    if restart_worker(n, force, fresh=False):
+        print(switch_line(n, None, False, None))
 
 
 def cmd_fresh_session(n, force):
     """Restart one active worker in a new session. For a session whose history has grown until Copilot
     runs out of memory on resume (a V8 out-of-memory abort in ~/Library/Logs/DiagnosticReports)."""
     rt = restart_worker(n, force, fresh=True)
-    print(f"FRESH {ref(n)}: session {rt['session']} (was {rt['previous_sessions'][-1]})")
+    if rt:
+        print(switch_line(n, rt, True, rt["previous_sessions"][-1]))
 
 
 def cmd_rerender():
@@ -8682,24 +9031,68 @@ def cmd_unblock(n, after, early):
 # ---------- the finish report ----------
 
 
+def unknown_worktrees(st):
+    """[{path, branch}] for each worktree under `worktree_root` that no item in state.json names, from `git worktree
+    list --porcelain` of the main checkout, or None when that can't be read. A spawn that failed halfway, a
+    verification that died, or a checkout made by hand leaves one."""
+    root = os.path.realpath(os.path.expanduser(CFG["worktree_root"]))
+    known = {os.path.realpath(os.path.expanduser(str(rt["worktree"]))) for rt in st["items"].values()
+             if rt.get("worktree")}
+    known.add(os.path.realpath(os.path.expanduser(CFG["main_checkout"])))
+    r = git_main("worktree", "list", "--porcelain", check=False)
+    if r.returncode:
+        return None
+    found, path, branch = [], None, None
+    for line in [*r.stdout.splitlines(), ""]:
+        if line.startswith("worktree "):
+            path, branch = line[len("worktree "):], "(detached)"
+        elif line.startswith("branch ") and path:
+            branch = line[len("branch "):].removeprefix("refs/heads/")
+        elif not line and path:
+            real = os.path.realpath(path)
+            if (real != root and os.path.commonpath([real, root]) == root and real not in known
+                    and os.path.isdir(real)):
+                found.append({"path": path, "branch": branch})
+            path = None
+    return found
+
+
 def run_report(st):
+    """The finish report's numbers. Each read that runs past `report`'s deadline is named in `timed_out`, and the
+    report goes on without it."""
+    timed_out = []
+
+    def bounded(what, read, fallback):
+        try:
+            return read()
+        except ReadTimeout as e:
+            timed_out.append(f"{what}: {e}")
+            return fallback
+
     started = st.get("started_at") or stamp()
     items = st["items"]
     by_status = {}
     for rt in items.values():
         by_status[rt["status"]] = by_status.get(rt["status"], 0) + 1
-    if bitbucket_on():
-        prs = bb_merged_prs(started)
-    else:
+
+    def merged_prs():
+        if bitbucket_on():
+            return bb_merged_prs(started)
         prefix = f"{CFG['branch_prefix']}/issue-"
-        prs = gh_json("pr", "list", "--repo", CFG["repo"], "--state", "merged", "--search", f"merged:>={started[:10]}",
-                      "--limit", "500", "--json", "number,headRefName,additions,deletions,changedFiles") or []
-        prs = [p for p in prs if p["headRefName"].startswith(prefix)]
-    decisions = len(re.findall(r"^## D-\d+", decision_log().read_text(), flags=re.M)) if (
-        decision_log() and decision_log().exists()) else 0
-    for idx in [] if bitbucket_on() else decision_state().get("indexes", []):
-        decisions += len(gh_api(f"repos/{CFG['repo']}/issues/{idx}/sub_issues?per_page=100", paginate=True) or [])
-    used = usage_by_model(run_session_ids(st))
+        found = gh_json("pr", "list", "--repo", CFG["repo"], "--state", "merged", "--search", f"merged:>={started[:10]}",
+                        "--limit", "500", "--json", "number,headRefName,additions,deletions,changedFiles") or []
+        return [p for p in found if p["headRefName"].startswith(prefix)]
+
+    def decision_count():
+        count = len(re.findall(r"^## D-\d+", decision_log().read_text(), flags=re.M)) if (
+            decision_log() and decision_log().exists()) else 0
+        for idx in [] if bitbucket_on() else decision_state().get("indexes", []):
+            count += len(gh_api(f"repos/{CFG['repo']}/issues/{idx}/sub_issues?per_page=100", paginate=True) or [])
+        return count
+
+    prs = bounded("merged PRs", merged_prs, [])
+    decisions = bounded("decisions", decision_count, 0)
+    used = bounded("AI credits", lambda: usage_by_model(run_session_ids(st)), {})
     credits = sum(v["credits"] for v in used.values())
     usd = CFG.get("credits", {}).get("usd_per_credit", 0.01)
     return {
@@ -8721,14 +9114,23 @@ def run_report(st):
         "tokens": sum(v.get("tokens", 0) for v in used.values()),
         "tokens_by_model": {m: v.get("tokens", 0) for m, v in sorted(used.items(), key=lambda x: -x[1].get("tokens", 0))},
         "merge_queue": queue_times() if bitbucket_on() else None,
+        "unknown_worktrees": bounded("worktrees", lambda: unknown_worktrees(st), None),
+        "timed_out": timed_out,
     }
 
 
 def cmd_report(as_json):
+    """The finish report, within REPORT_SECONDS: a read that runs past its time is named, and the command exits 1."""
     st, _ = load_all()
-    r = run_report(st)
+    _DEADLINE["at"] = time.time() + REPORT_SECONDS
+    try:
+        r = run_report(st)
+    finally:
+        _DEADLINE.clear()
     if as_json:
         print(json.dumps(r, indent=2))
+        if r["timed_out"]:
+            sys.exit(1)
         return
     models = ", ".join(f"{m} {c:,}" for m, c in r["credits_by_model"].items())
     print(f"Run since {r['started_at']} ({r['hours']} h)")
@@ -8750,6 +9152,14 @@ def cmd_report(as_json):
               f"{said('wait', queue['queue_wait_minutes'])}; {said('build', queue['build_minutes'])}")
     for k, why in r["held"].items():
         print(f"Held {ref(k)}: {why}")
+    if r["unknown_worktrees"] is None and not any(t.startswith("worktrees:") for t in r["timed_out"]):
+        print("Worktrees: couldn't list the main checkout's worktrees")
+    for w in r["unknown_worktrees"] or []:
+        print(f"Worktree no item names: {w['path']} on {w['branch']}; back it up, then remove it")
+    for t in r["timed_out"]:
+        print(f"REPORT_TIMEOUT {t}; the numbers above leave it out")
+    if r["timed_out"]:
+        sys.exit(1)
 
 
 def cmd_review(pr):
@@ -8826,14 +9236,27 @@ def cmd_hold(n, reason):
 
 
 def cmd_release(n):
+    """Put a held item back in the queue. A held worker holds no slot, so one whose session was kept waits for a
+    free slot like any other item, and the slot pass carries it on in its workspace, with its session (no second
+    spawn)."""
     st, _ = load_all()
     rt = st["items"].get(str(n))
     if not rt or rt["status"] != "held":
         sys.exit(f"{ref(n)} is not held")
-    rt["status"] = "active" if rt.get("ws_uuid") else "queued"
-    rt.pop("held_why", None)
+    rt["status"] = "queued"
+    why = rt.pop("held_why", None)
+    kept = bool(rt.get("session") and rt.get("worktree") and not rt.get("closed_at"))
+    if kept:
+        rt["resume_workspace"] = rt.get("ws_uuid") or ""
+        rt["released_from"] = why or "a hold"
     save_state(st)
-    print(f"RELEASED {ref(n)} -> {rt['status']}")
+    try:
+        alive = kept and wsid(rt.get("ws_uuid")) in workspaces()
+    except RuntimeError:
+        alive = False
+    how = (f"its worker carries on in {rt.get('ws_ref') or 'its workspace'}" if alive else
+           "its worker carries on in a new workspace, with its session" if kept else "a new worker starts")
+    print(f"RELEASED {ref(n)} -> queued; {how} when a slot is free")
 
 
 def cmd_nudge(n, text):
