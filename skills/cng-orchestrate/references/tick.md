@@ -108,7 +108,10 @@ keep going. Only a conflict with a hard limit waits, and the risk question in
 - **`MERGE_HOLD #pr: re-review requested`:** your `rereview` waits for its review
   job's review; nothing to do. When that job can't review the PR, an `ATTENTION
   reviewers: the re-review of #<pr>` line says so: ask again with `rereview`, or
-  drop the request with `orch.py rereview <pr> --cancel`.
+  drop the request with `orch.py rereview <pr> --cancel`. With `; the review its
+  job reported doesn't check out ... yet`, the job finished, but its review doesn't
+  show on the forge as posted; the hold ends once it does. When it stays, read the
+  PR, then `--cancel` and ask again.
 - **New evidence on a reviewed PR** (a failure, a worker's or a person's note that a
   finding is wrong): run `orch.py rereview <pr> --reason "<one line>"`. A review job
   reviews the head again, checks each earlier blocking finding against the
@@ -266,7 +269,9 @@ instructions.
   --delta --subtree <keys>` it names, search that, and import the pages with
   `jira-import --delta --window-minutes <N> --subtree <keys> <pages>...`. When it
   names the compact view, search again with view `full` and the fields above.
-  Otherwise fetch the missing pages, or run a full import.
+  When it says the subtree search didn't return an issue, that issue was deleted
+  or moved: run a full import. Otherwise fetch the missing pages, or run a full
+  import.
 - **`JIRA_STALE`:** no new worker starts until a fresh import. Everything else
   carries on.
 - **`JIRA_TRANSITION: <key>`:** every PR the run knows of the ticket merged, its
@@ -309,7 +314,8 @@ instructions.
   it out; it says `waits on H-<n>` alone once it is out. When the user tells you, in
   this session, that the item is done, run `orch.py human --done H-<n>`, and the PR
   goes through the gates again. Hold a PR on a checklist item only when the user
-  asked for it.
+  asked for it. `human --gate-pr` and `human --done` wait for a running tick, as
+  `set` does.
 - **`MERGE_QUEUED`, `MERGE_WAIT`, `MERGED`:** information; the `SUMMARY` shows a
   queued PR's place in the whole queue and how long it has been there, and `report`
   the observed wait and build times. `MERGE_HOLD` on Bitbucket means a participant
@@ -332,7 +338,8 @@ instructions.
   waits for `merge-classify`, or joins the queue again, keeps its worker parked.
 - **`MERGE_UNSURE #<pr>`:** the merge call may not have reached Bitbucket. Look at
   the PR and the queue. If the PR isn't queued and nothing changed, `merge-retry
-  <pr>` lets the step post again.
+  <pr>` lets the step post again. The step never posts again on its own, but it
+  follows the PR once Bitbucket shows it queued, merged or closed.
 - **`MERGE_UI #<pr>`:** Bitbucket's merge API refused to queue a PR that passed
   every gate, as it does for some credentials while a merge queue is on. In the
   signed-in browser, open the PR's link, check that its latest commit is the named

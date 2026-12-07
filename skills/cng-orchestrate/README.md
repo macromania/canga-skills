@@ -160,7 +160,7 @@ covers preflight only. It checks that the orchestrator asks for missing parents
 and an epic, and that it stops instead of starting workers when no multiplexer
 answers or the companion skills are missing.
 
-The orchestration loop and the adapters are covered by 515 unit tests in
+The orchestration loop and the adapters are covered by 524 unit tests in
 [`tests/orchestrator/`](../../tests/orchestrator/):
 
 - one contract suite runs against every adapter;

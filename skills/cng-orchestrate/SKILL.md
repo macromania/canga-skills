@@ -146,9 +146,11 @@ folder's files, every config key, what each tick does, and every command. Run
 
 For work in Jira Cloud and code in Bitbucket Cloud, set `tracker: jira` and
 `forge: bitbucket`. Read `references/mechanics.md`, "Jira and Bitbucket", to set
-it up. Before each tick, refresh the Jira snapshot as `references/tick.md`,
-"With Jira and Bitbucket", says. `references/mechanics.md`, "Jira and Bitbucket
-facts", lists what those services do that a run plans around.
+it up, and run the checks in `references/preflight.md`, "With Jira and
+Bitbucket", in place of its `gh` reads. Before each tick, refresh the Jira
+snapshot as `references/tick.md`, "With Jira and Bitbucket", says.
+`references/mechanics.md`, "Jira and Bitbucket facts", lists what those services
+do that a run plans around.
 
 Change the run with a command, never by editing `state.json` or `config.json`:
 `queue`, `edit`, `fold`, `rereview`, `human --amend`, `human --gate-pr`,

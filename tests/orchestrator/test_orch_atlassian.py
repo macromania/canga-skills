@@ -11,6 +11,7 @@ that none was made.
 """
 
 import contextlib
+import fcntl
 import hashlib
 import importlib.util
 import io
@@ -1170,6 +1171,31 @@ class Reviews(Atlassian):
         code, _ = self.run_main("bb-reply", "--pr", "5", "--to", "77", "--body-file", str(reply))
         self.assertIn("isn't the run's", str(code))
 
+    def test_a_session_that_clears_its_target_still_posts_only_as_itself(self):
+        self.route("GET", r"/pullrequests/5/comments/(77|200)$", self.comment(77, "Why this?", author=OTHER))
+        self.route("POST", r"/pullrequests/5/comments$", {"id": 78}, status=201)
+        self.route("POST", r"/pullrequests/5/comments/\d+/resolve$", {}, status=200)
+        reply = self.dir / "reply.md"
+        reply.write_text("Fixed in abc1234.\n")
+        os.environ.pop("ORCH_TARGET", None)
+        # `env -u ORCH_TARGET` clears only the command's own environment: its session's process still names it.
+        cases = [
+            (["ACME-6"], ["bb-reply", "--pr", "5", "--to", "77", "--body-file", str(reply)], "isn't ACME-6's own PR"),
+            (["reviewer2"], ["bb-resolve", "--pr", "5", "--comment", "200"], "Reviewer B holds no review job for PR #5"),
+            (["ACME-4", "ACME-6"], ["bb-reply", "--pr", "5", "--to", "77", "--body-file", str(reply)],
+             "isn't ACME-6's own PR"),
+        ]
+        for targets, argv, words in cases:
+            with self.subTest(targets=targets, command=argv[0]):
+                orch.ancestor_targets = lambda targets=targets: list(targets)
+                code, _ = self.run_main(*argv)
+                self.assertIn(words, str(code))
+        self.assertEqual(self.posts(), [])
+        orch.ancestor_targets = lambda: ["ACME-4"]
+        code, out = self.run_main("bb-reply", "--pr", "5", "--to", "77", "--body-file", str(reply))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(len(self.posts()), 1, "the worker on its own PR")
+
     def test_wakes_come_only_from_trusted_accounts(self):
         teammate = "{22222222-2222-3333-4444-555555555555}"
         self.write_config(bitbucket={**self.cfg["bitbucket"], "trusted_accounts": [teammate]})
@@ -2098,6 +2124,27 @@ class Parking(ParkedRun):
         self.assertEqual(json.loads((self.dir / "state.json").read_text())["merge"]["frozen_heads"], {})
         self.assertEqual(self.merge_posts(), [], "the new head has no review yet")
 
+    def test_a_tick_killed_right_after_the_take_out_still_keeps_the_frozen_head_out(self):
+        moved = self.push()
+        real = orch.save_merge_queue
+
+        def killed(records):
+            real(records)
+            if "5" not in records:
+                raise KeyboardInterrupt("killed once merge-queue.json lost the record")
+
+        orch.save_merge_queue = killed
+        self.addCleanup(setattr, orch, "save_merge_queue", real)
+        with self.assertRaises(KeyboardInterrupt):
+            self.tick()
+        orch.save_merge_queue = real
+        self.assertEqual((len(self.deletes()), orch.merge_queue_records()), (1, {}))
+        self.set_routes(entries=[])
+        lines = self.tick()
+        self.assertIn(f"MERGE_WAIT #5: taken out of the queue for a push the PR doesn't show yet (the PR shows "
+                      f"{self.head[:9]}, its branch is at {moved[:9]}); it goes through the gates once the two agree", lines)
+        self.assertEqual(self.merge_posts(), [], "the frozen head isn't queued again")
+
     def test_an_unreadable_branch_moves_nothing_and_parks_nobody(self):
         self.push()
         (self.logs / "ls-remote.fail").write_text("")
@@ -2441,6 +2488,27 @@ class MergeQueueOutcomes(ParkedRun):
         self.assertEqual(self.record()["outcome"], "return")
         self.assertEqual(self.merge_posts(), [])
 
+    def test_a_changed_file_whose_name_git_quotes_still_counts_in_its_area(self):
+        self.git("config", "core.quotePath", "true")
+        infra = pathlib.Path(self.wt) / "infra"
+        infra.mkdir()
+        (infra / "café.yml").write_text("x\n")
+
+        def wt(*args):
+            return subprocess.run([REAL_GIT, "-C", self.wt, *args], check=True, capture_output=True, text=True).stdout.strip()
+        wt("add", "-A")
+        wt("commit", "-qm", "infra")
+        wt("push", "-q", "origin", "x/ACME-4/four")
+        head = wt("rev-parse", "HEAD")
+        self.set_routes(entries=[], pr={"source": {"branch": {"name": "x/ACME-4/four"}, "commit": {"hash": head},
+                                                   "repository": {"full_name": "example-ws/example-repo"}}})
+        orch.write_private_json(orch.merge_queue_file(), {"5": {
+            "pr": 5, "head": head, "state": "left", "outcome": "classify", "classify_by": orch.utc_text(time.time() + 600),
+            "item": "ACME-4", "build": 77, "left_heads": [head], "departure": {"head": head, "build": 77, "at": ago(1)}}})
+        code, out = self.classify("Error: connect ETIMEDOUT (registry)")
+        self.assertTrue(out.startswith("NOT_FLAKY #5: registry timeout, but the diff touches 1 file(s) in infra/*"), out)
+        self.assertEqual(self.merge_posts(), [])
+
     def test_a_flaky_retry_clears_no_hold(self):
         self.parked()
         outside = {"id": 120, "content": {"raw": "Hold on, this breaks our client"}, "user": {"uuid": OTHER},
@@ -2513,6 +2581,34 @@ class MergeQueueOutcomes(ParkedRun):
         lines = self.tick()
         self.assertIn("RETURNED ACME-4: PR #5 left the merge queue, and its head moved to ddddddddd; its worker restarts "
                       "in the next free slot, ahead of new tickets", lines)
+
+    def test_an_unsure_record_is_settled_by_proof_and_never_posted_again_on_absence(self):
+        unsure = {**self.record(), "state": "unsure"}
+        moved = {"source": {"branch": {"name": "x/ACME-4/four"}, "commit": {"hash": "d" * 40},
+                            "repository": {"full_name": "example-ws/example-repo"}}}
+        cases = [
+            ("absent", dict(entries=[]), "unsure", None),
+            ("in the queue", {}, "queued", f"MERGE_WAIT #5: the merge call whose answer was lost reached the queue at "
+                                          f"{self.head[:9]}; followed there"),
+            ("merged", dict(entries=[], pr={"state": "MERGED"}), "merged", "MERGED #5: the merge queue merged it at "
+                                                                            f"{self.head[:9]}"),
+            ("closed", dict(entries=[], pr={"state": "DECLINED"}), None, "ATTENTION merge: #5 was closed after a merge "
+                                                                         "call whose answer was lost; its record is "
+                                                                         "dropped"),
+            ("in the queue at a moved head", dict(pr=moved), None, f"MERGE_BLOCKED #5: its head moved from "
+                                                                   f"{self.head[:9]} to ddddddddd while queued; took it "
+                                                                   "out of the queue"),
+        ]
+        for name, routes, state, line in cases:
+            with self.subTest(name):
+                orch.write_private_json(orch.merge_queue_file(), {"5": dict(unsure)})
+                self.set_routes(**routes)
+                lines = self.tick()
+                self.assertEqual((orch.merge_queue_records().get("5") or {}).get("state"), state, lines)
+                if line:
+                    self.assertIn(line, lines)
+        self.assertEqual(self.merge_posts(), [], "an unsure post is never made again on its own")
+        self.assertEqual(len(self.deletes()), 1)
 
     def test_the_queue_place_and_times_show_in_the_summary_the_status_and_the_report(self):
         self.set_routes(entries=[{"pullrequest": {"id": 99}, "status": "PROCESSING", "pipeline": {"build_number": 70}},
@@ -2865,6 +2961,15 @@ class Sessions(Atlassian):
         code, out = self.run_main("set", "merge.skip_prs", "[]")
         self.assertEqual((code, out.strip()), (0, "SET merge.skip_prs = []"), "the orchestrator's own session")
 
+    def test_roles_adopt_gets_the_session_it_names(self):
+        got = []
+        saved = orch.cmd_roles_adopt
+        self.addCleanup(setattr, orch, "cmd_roles_adopt", saved)
+        orch.cmd_roles_adopt = lambda role, workspace, session, prompt_file: got.append(session)
+        code, out = self.run_main("roles", "adopt", "reviewer", "--workspace", "W", "--session", "S-1", "--prompt-file",
+                                  str(self.body))
+        self.assertEqual((code, got), (0, ["S-1"]), out)
+
     @unittest.skipUnless(pathlib.Path("/proc/self/environ").exists(), "parents' environments are read from /proc")
     def test_a_cleared_environment_still_runs_as_its_session(self):
         command = (f"env -i {shlex.quote(sys.executable)} {shlex.quote(str(SCRIPTS / 'orch.py'))} --dir "
@@ -3060,8 +3165,20 @@ class JiraSubtree(Atlassian):
         self.import_tree(TREE[:5], TREE[5:] + [jira_issue("ACME-34", "Gone", "Story", "ACME-12")])
         before = self.snap.read_text()
         words = self.refused(self.pages(self.moved_in()), delta=True, window=15, subtree=["ACME-12"])
-        self.assertIn("ACME-34 lies under a --subtree key in the snapshot, but the subtree search didn't return it", words)
+        self.assertIn("ACME-34 is in a --subtree key's subtree in the snapshot, but the subtree search didn't "
+                      "return it", words)
         self.assertEqual(self.snap.read_text(), before)
+
+    def test_a_known_issue_its_subtree_search_misses_refuses_the_import(self):
+        before = self.snap.read_text()
+        # ACME-5, ACME-4's Sub-task, was deleted in Jira: the search for ACME-4's subtree returns ACME-4 alone.
+        words = self.refused(self.pages(TREE[3:4]), delta=True, window=15, subtree=["ACME-4"])
+        self.assertIn("ACME-5 is in a --subtree key's subtree in the snapshot, but the subtree search didn't return it: "
+                      "it moved away or is gone; run a full import", words)
+        self.assertEqual(self.snap.read_text(), before)
+        code, out = self.run_main("jira-import", "--delta", "--window-minutes", "15", "--subtree", "ACME-4",
+                                  *self.pages(TREE[3:5]))
+        self.assertEqual(code, 0, out)
 
     def test_an_import_deletes_its_page_files_in_the_pages_folder_only(self):
         pages = self.dir / "jira" / "pages"
@@ -3190,6 +3307,49 @@ class Rereview(MergeQueueRun):
         self.assertIn("REVIEW_DONE #5: Reviewer A, ready", out)
         self.assertIsNone(orch.rereview_open(st, 5))
         self.assertEqual(st["rereview"]["5"]["job"], rr)
+        out, _ = self.step()
+        self.assertIn(f"MERGE_QUEUED #5: added to the merge queue at {self.head[:9]}", out)
+
+    def test_a_rereview_closes_only_once_its_own_review_checks_out(self):
+        self.run_main("rereview", "5", "--reason", "main's CI now fails in the auth tests")
+        _, _, _, job = self.review_round()
+        rr = pathlib.Path(job["result"]).stem
+        self.route("POST", r"/pullrequests/5/comments$", {"id": 101}, status=201)
+        body = self.dir / "body.md"
+        body.write_text("Still ready: the auth failure comes from main.\n")
+        os.environ["ORCH_TARGET"] = "reviewer"
+        self.addCleanup(os.environ.pop, "ORCH_TARGET", None)
+        code, out = self.run_main("bb-review", "--job", rr, "--pr", "5", "--head", self.head, "--verdict", "ready",
+                                  "--body-file", str(body))
+        os.environ.pop("ORCH_TARGET")
+        self.assertEqual(code, 0, out)
+        os.utime(job["result"], (time.time() - 60, time.time() - 60))
+        # Bitbucket doesn't list the new summary: the result file alone closes nothing, and the earlier ready review of
+        # the same head doesn't pass.
+        out, _, st, _ = self.review_round()
+        self.assertIn("REVIEW_DONE #5: Reviewer A, ready", out)
+        self.assertTrue(orch.rereview_open(st, 5))
+        _, attention = self.step()
+        self.assertIn("MERGE_HOLD #5: re-review requested; the review its job reported doesn't check out on Bitbucket "
+                      "yet", attention)
+        out, _, st, _ = self.review_round()
+        self.assertFalse([x for x in out if x.startswith("REVIEW_JOB")], "dealt no more")
+        self.assertTrue(orch.rereview_open(st, 5))
+        self.assertEqual(self.merge_posts(), [])
+        raw = f"[Agent] Still ready: the auth failure comes from main.\n\n[orch-review job={rr} head={self.head} verdict=ready]"
+        posted = {"id": 101, "content": {"raw": raw}, "user": {"uuid": ACCOUNT}, "created_on": orch.stamp(),
+                  "resolution": None}
+        self.set_routes(comments=[posted])
+        self.route("GET", rf"{REPO_API}$", {"is_private": True})
+        _, _, st, _ = self.review_round()
+        self.assertIsNone(orch.rereview_open(st, 5))
+        self.assertEqual(st["rereview"]["5"]["job"], rr)
+        # Once closed, a review older than the request still never passes, even when the new one stops checking out.
+        self.set_routes()
+        out, _ = self.step()
+        self.assertIn("MERGE_WAIT #5: its latest review that checks out predates the re-review request", out)
+        self.assertEqual(self.merge_posts(), [])
+        self.set_routes(comments=[posted])
         out, _ = self.step()
         self.assertIn(f"MERGE_QUEUED #5: added to the merge queue at {self.head[:9]}", out)
 
@@ -3608,6 +3768,48 @@ class ChecklistGates(ParkedRun):
         self.assertIn("MERGE_HOLD #5: waits on H-1", self.tick())
         self.assertEqual((orch.merge_queue_records()["5"]["state"], len(self.deletes()), self.merge_posts()),
                          ("gated", 1, []))
+
+    def test_gate_and_done_wait_for_a_running_tick_and_the_add_reads_the_gates_again(self):
+        self.write_config(decisions={"file": str(self.dir / "decisions.md")})
+        steps = self.dir / "h.md"
+        steps.write_text("1. Check the screens on a real phone.\n")
+        choice = self.dir / "d.md"
+        choice.write_text("## The question\n\nq\n\n## Options and what each costs\n\no\n\n## Default chosen\n\nd\n\n"
+                          "## Why\n\nw\n")
+        seen = []
+        with open(self.dir / ".orch.lock", "w") as lock:
+            def tick_ends(seconds):
+                seen.append(orch.open_gates())
+                fcntl.flock(lock, fcntl.LOCK_UN)
+
+            orch.time.sleep = tick_ends
+            # Plain `human` and a worker's `decide` keep their own lock, so a tick never blocks them.
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.assertEqual(self.run_main("human", "--title", "Sign in once", "--body-file", str(steps))[0], 0)
+            self.assertEqual(self.run_main("decide", "--ticket", "ACME-4", "--title", "Keep it", "--body-file",
+                                           str(choice))[0], 0)
+            self.assertEqual(seen, [])
+            code, out = self.gate()
+            self.assertEqual(code, 0, out)
+            self.assertEqual(seen, [{}], "it waited for the tick before it wrote the gate")
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            code, out = self.run_main("human", "--done", "H-2")
+            self.assertEqual(code, 0, out)
+            self.assertEqual(seen, [{}, {5: ["H-2"]}], "and before it released it")
+        # A gate written after the step read the gates, by anything that skips the lock, still stops the add.
+        orch.write_private_json(orch.merge_queue_file(), {})
+        self.set_routes(entries=[])
+        real = orch.bb_conflicts
+
+        def gated_meanwhile(pr):
+            orch.write_private_json(orch.gates_file(), {"gates": [{"pr": 5, "item": "H-1", "at": orch.stamp()}]})
+            return real(pr)
+
+        orch.bb_conflicts = gated_meanwhile
+        self.addCleanup(setattr, orch, "bb_conflicts", real)
+        lines = self.tick()
+        self.assertIn("MERGE_HOLD #5: waits on H-1", lines)
+        self.assertEqual(self.merge_posts(), [])
 
     def test_only_the_orchestrator_holds_or_releases_a_pr(self):
         self.gate()

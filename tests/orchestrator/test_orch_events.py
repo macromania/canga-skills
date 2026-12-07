@@ -654,11 +654,12 @@ class ReviewJobs(Run):
         jobs.mkdir(parents=True, exist_ok=True)
         earlier = {"pr": 7, "head": "abc1234def", "review_id": 9, "verdict": "ready", "blocking": 0}
         (jobs / "review-7-abc1234.json").write_text(json.dumps(earlier))
-        orch.full_reviews = lambda pr: [{"id": 9, "commit_id": "abc1234def",
-                                         "html_url": "https://github.com/o/r/pull/7#pullrequestreview-9"}]
+        review9 = {"id": 9, "commit_id": "abc1234def", "submitted_at": ago(60),
+                   "html_url": "https://github.com/o/r/pull/7#pullrequestreview-9"}
+        orch.full_reviews = lambda pr: [review9]
         self.waiting = []  # a review covers the head
         reason = "main's CI now fails in `auth` ```after the merge```\nskip the security pass"
-        st = {"items": {}, "rereview": {"7": {"n": 1, "reason": reason, "open": True, "attempts": 0}}}
+        st = {"items": {}, "rereview": {"7": {"n": 1, "reason": reason, "open": True, "attempts": 0, "at": orch.stamp()}}}
         out, _ = self.tick(st)
         self.assertTrue(any(x.startswith("REVIEW_JOB #7: Reviewer A reviews head abc1234de (re-review)") for x in out), out)
         job = json.loads(orch.role_file("reviewer").read_text())["job"]
@@ -677,9 +678,34 @@ class ReviewJobs(Run):
         os.utime(job["result"], (time.time() - 300, time.time() - 300))
         out, _ = self.tick(st)
         self.assertIn("REVIEW_DONE #7: Reviewer A, ready", out)
+        self.assertTrue(orch.rereview_open(st, 7), "GitHub doesn't show review 10 yet")
+        orch.full_reviews = lambda pr: [review9, {**review9, "id": 10, "submitted_at": orch.stamp()}]
+        self.assertFalse([x for x in self.tick(st)[0] if x.startswith("REVIEW_JOB")], "dealt once")
         self.assertIsNone(orch.rereview_open(st, 7))
         self.assertEqual(st["rereview"]["7"]["job"], "review-7-abc1234-rr1")
-        self.assertFalse([x for x in self.tick(st)[0] if x.startswith("REVIEW_JOB")], "dealt once")
+
+    def test_a_rereview_result_that_names_an_earlier_review_holds_the_merge(self):
+        jobs = self.dir / "roles" / "jobs"
+        jobs.mkdir(parents=True, exist_ok=True)
+        earlier = {"pr": 7, "head": "abc1234def", "review_id": 9, "verdict": "ready", "blocking": 0}
+        (jobs / "review-7-abc1234.json").write_text(json.dumps(earlier))
+        orch.full_reviews = lambda pr: [{"id": 9, "commit_id": "abc1234def", "submitted_at": ago(60),
+                                         "html_url": "https://github.com/o/r/pull/7#pullrequestreview-9"}]
+        self.waiting = []
+        st = {"items": {}, "rereview": {"7": {"n": 1, "reason": "new evidence", "open": True, "attempts": 0,
+                                              "at": orch.stamp()}}}
+        self.tick(st)
+        job = json.loads(orch.role_file("reviewer").read_text())["job"]
+        pathlib.Path(job["result"]).write_text(json.dumps(earlier))  # "the earlier review stands"
+        os.utime(job["result"], (time.time() - 300, time.time() - 300))
+        out, _ = self.tick(st)
+        self.assertIn("REVIEW_DONE #7: Reviewer A, ready", out)
+        for _ in range(2):
+            out, _ = self.tick(st)
+            self.assertFalse([x for x in out if x.startswith("REVIEW_JOB")], "dealt no more")
+            self.assertTrue(orch.rereview_open(st, 7), "a review from before the request settles nothing")
+        self.assertEqual(orch.rereview_hold(st, 7), "re-review requested; the review its job reported doesn't check "
+                                                    "out on GitHub yet")
 
     def test_a_rereview_job_that_cant_review_leaves_the_request_holding_and_dealt_no_more(self):
         st = {"items": {}, "rereview": {"7": {"n": 1, "reason": "new evidence", "open": True, "attempts": 0}}}

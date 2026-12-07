@@ -1304,10 +1304,13 @@ def delta_merge(old, issues, subtree=()):
     `jira.record_parents`), since only Sub-tasks, never work, can lie under it. With `subtree`, the search also
     returned the whole subtree of each listed key, so an issue in the pages whose parent chain reaches a listed key in
     the pages may enter too; such an issue the snapshot knew as an outside blocker moves into the tree first. Any
-    other issue entering the tree refuses the whole delta, and the refusal names the subtrees to search. An outside
-    blocker the search returned otherwise only updates its status."""
+    other issue entering the tree refuses the whole delta, and the refusal names the subtrees to search. So does an
+    issue the snapshot holds in a listed key's subtree that the pages lack: the search lists the whole subtree, so it
+    was deleted or moved, and only a full import tells which. An outside blocker the search returned otherwise only
+    updates its status."""
     records = record_parent_keys()
     listed = {k for k in subtree if k in issues}
+    requested = set(subtree)
 
     def may_enter(v):
         level = v.get("level")
@@ -1321,6 +1324,21 @@ def delta_merge(old, issues, subtree=()):
             seen.add(k)
             k = (pool.get(k) or {}).get("parent")
         return False
+
+    def known_under_requested(k):
+        seen = set()
+        while k and k not in seen:
+            if k in requested:
+                return True
+            seen.add(k)
+            k = (old["issues"].get(k) or {}).get("parent")
+        return False
+
+    missing = sorted((k for k in old["issues"] if k not in issues and known_under_requested(k)), key=item_order)
+    if missing:
+        raise ValueError(f"{', '.join(missing[:5])}{' ...' if len(missing) > 5 else ''} is in a --subtree key's "
+                         "subtree in the snapshot, but the subtree search didn't return it: it moved away or is gone; "
+                         "run a full import (`jira-jql` with no flag)")
 
     outside = outside_blocker_keys(old["issues"])
     pool = {**old["issues"], **issues}
@@ -1348,8 +1366,8 @@ def delta_merge(old, issues, subtree=()):
     names = f"{', '.join(entering[:5])}{' ...' if len(entering) > 5 else ''}"
     gone = [k for k in entering if k not in issues and chain_reaches_listed(k, merged)]
     if gone:
-        raise ValueError(f"{', '.join(gone[:5])} lies under a --subtree key in the snapshot, but the subtree search "
-                         "didn't return it: it moved away or is gone; run a full import (`jira-jql` with no flag)")
+        raise ValueError(f"{', '.join(gone[:5])} is in a --subtree key's subtree in the snapshot, but the subtree "
+                         "search didn't return it: it moved away or is gone; run a full import (`jira-jql` with no flag)")
     pool = {**merged, **issues}
     roots = []
     for k in entering:
@@ -2387,26 +2405,33 @@ def job_holding(p, head=None):
     return None, None, None
 
 
-def caller_may_post(p, pr):
-    """Why the calling session may not post on PR `p`, or None. A worker posts only on its own PRs, a review job
-    only on its job's PR; the orchestrator, which runs no hook, may post on any PR the run owns."""
+def caller_may_post(p, pr, targets):
+    """Why the calling session may not post on PR `p`, or None. `targets` are the sessions the command runs in, as
+    `main` resolved them from its own environment and its parents': `env -u ORCH_TARGET` clears only the first. Each
+    must be allowed: a worker posts only on its own PRs, a review job only on its job's PR; the orchestrator, which
+    runs no hook and has no target, may post on any PR the run owns."""
     if not bb_run_owns(pr):
         return f"PR #{p} isn't the run's: it must come from a branch of the run's shape in the run's repository, go to " \
                f"`{main_branch()}`, and be opened by the run account"
-    target = os.environ.get("ORCH_TARGET", "")
-    if not target:
-        return None
-    if target in REVIEW_SLOTS:
-        slot, _, _ = job_holding(p)
-        return None if slot == target else f"{ROLE_LABELS[target]} holds no review job for PR #{p}"
-    if ITEM_KEY_RE.match(target) or DIGITS_RE.match(target):
-        st, _ = load_all()
-        rt = st["items"].get(target) or {}
-        mine = {rt.get("pr"), *rt.get("prs", [])}
-        if key_from_branch(pr.get("headRefName")) == target or p in mine:
-            return None
-        return f"PR #{p} isn't {ref(target)}'s own PR"
-    return f"{target!r} may not post on PRs"
+    for target in dict.fromkeys(targets or []):
+        if target in REVIEW_SLOTS:
+            slot, _, _ = job_holding(p)
+            if slot != target:
+                return f"{ROLE_LABELS[target]} holds no review job for PR #{p}"
+        elif ITEM_KEY_RE.match(target) or DIGITS_RE.match(target):
+            st, _ = load_all()
+            rt = st["items"].get(target) or {}
+            mine = {rt.get("pr"), *rt.get("prs", [])}
+            if key_from_branch(pr.get("headRefName")) != target and p not in mine:
+                return f"PR #{p} isn't {ref(target)}'s own PR"
+        else:
+            return f"{target!r} may not post on PRs"
+    return None
+
+
+def runs_as_slot(targets, slot):
+    """Whether every session the command runs in is review slot `slot`: the orchestrator's own session is none."""
+    return bool(slot) and bool(targets) and set(targets) == {slot}
 
 
 def read_body(body_file):
@@ -2440,7 +2465,7 @@ def read_findings(path):
     return found
 
 
-def cmd_bb_review(job_id, p, head, verdict, body_file, findings_file, dry):
+def cmd_bb_review(job_id, p, head, verdict, body_file, findings_file, dry, targets=()):
     """Post a review job's review on Bitbucket and record it: one summary comment that ends with the review marker,
     one inline comment per finding, the review record `<run>/reviews/<pr>.json`, and the job's result file, which
     frees its Reviewer slot. Only the session of that running job, for that PR and head, may post it."""
@@ -2451,7 +2476,7 @@ def cmd_bb_review(job_id, p, head, verdict, body_file, findings_file, dry):
     slot, _, job = job_holding(p, head)
     if not job or pathlib.Path(job["result"]).stem != job_id:
         sys.exit(f"bb-review: no review job {job_id} runs for PR #{p} at {head[:9]}; nothing posted")
-    if os.environ.get("ORCH_TARGET") != slot:
+    if not runs_as_slot(targets, slot):
         sys.exit(f"bb-review runs only inside {ROLE_LABELS[slot]}'s own review job session; nothing posted")
     body, findings = read_body(body_file), read_findings(findings_file)
     blocking = sum(1 for f in findings if f["blocking"])
@@ -2461,7 +2486,7 @@ def cmd_bb_review(job_id, p, head, verdict, body_file, findings_file, dry):
         pr = pr_view(p)
     except RuntimeError as e:
         sys.exit(f"bb-review: couldn't read PR #{p}: {e}")
-    why = caller_may_post(p, pr)
+    why = caller_may_post(p, pr, targets)
     if why:
         sys.exit(f"bb-review: {why}; nothing posted")
     if verdict == "blocking" and not blocking:
@@ -2595,14 +2620,14 @@ def post_review(p, job_id, slot, job, head, verdict, blocking, summary_text, inl
     return rec, failed
 
 
-def cmd_bb_reply(p, to, body_file, dry):
+def cmd_bb_reply(p, to, body_file, dry, targets=()):
     """Reply to comment `to` on PR `p`, starting with the run's comment marker."""
     if not bitbucket_on():
         sys.exit("bb-reply needs `forge: bitbucket` in config.json")
     text = comment_body(read_body(body_file))
     try:
         pr = pr_view(p)
-        why = caller_may_post(p, pr)
+        why = caller_may_post(p, pr, targets)
         if why:
             sys.exit(f"bb-reply: {why}; nothing posted")
         parent = bb_api("GET", f"pullrequests/{int(p)}/comments/{int(to)}")
@@ -2617,19 +2642,19 @@ def cmd_bb_reply(p, to, body_file, dry):
     print(f"REPLIED PR #{p}: comment {posted.get('id')} answers {to}")
 
 
-def cmd_bb_resolve(p, comment, dry):
+def cmd_bb_resolve(p, comment, dry, targets=()):
     """Resolve comment `comment` on PR `p`. A review finding or summary is resolved only from inside that PR's
     running review job: a worker that resolved a finding without fixing it must not clear the merge gate."""
     if not bitbucket_on():
         sys.exit("bb-resolve needs `forge: bitbucket` in config.json")
     try:
         pr = pr_view(p)
-        why = caller_may_post(p, pr)
+        why = caller_may_post(p, pr, targets)
         if why:
             sys.exit(f"bb-resolve: {why}; nothing resolved")
         listed = {r.get("summary_id") for r in review_records(p)} | set(recorded_findings(p))
         slot, _, _ = job_holding(p)
-        if int(comment) in listed and (not slot or os.environ.get("ORCH_TARGET") != slot):
+        if int(comment) in listed and not runs_as_slot(targets, slot):
             sys.exit(f"bb-resolve: comment {comment} is a review finding of PR #{p}; only its next review job resolves "
                      "it, once it confirms the fix")
         c = bb_api("GET", f"pullrequests/{int(p)}/comments/{int(comment)}")
@@ -3488,8 +3513,10 @@ def pr_changed_files(pr):
     base = git_main("merge-base", f"refs/remotes/origin/{main_branch()}", head, check=False)
     if base.returncode != 0:
         return None
-    r = git_main("diff", "--name-only", base.stdout.strip(), head, check=False)
-    return [x for x in r.stdout.splitlines() if x] if r.returncode == 0 else None
+    # `-z` gives each path as it is: without it git quotes a name with special characters, and no glob matches the
+    # quoted form. Without rename detection a file moved out of an area counts for that area too.
+    r = git_main("diff", "--name-only", "-z", "--no-renames", base.stdout.strip(), head, check=False)
+    return [x for x in r.stdout.split("\0") if x] if r.returncode == 0 else None
 
 
 def spread(values):
@@ -3576,7 +3603,8 @@ def written_after(x, since):
 def bb_review_blocker(st, p, pr):
     """Why PR `p` can't join the queue at its head, as (code, reason), or None. The review record is the authority,
     trusted only while its summary comment stands as posted (`bb_full_reviews`): the latest must be `ready` with no
-    blocking finding, at the head or at the same patch. Beside it nothing may hold the PR: an unresolved comment
+    blocking finding, at the head or at the same patch, and its job no older than a re-review request that closed on
+    its own review. Beside it nothing may hold the PR: an unresolved comment
     (`bb_open_blocking_threads`), an open task, a participant who requested changes, or text from an account outside
     the trusted list since the last `merge-retry`."""
     comments = bb_comments(p)
@@ -3586,6 +3614,14 @@ def bb_review_blocker(st, p, pr):
     latest = reviews[-1]["record"]
     if latest.get("verdict") != "ready" or int(latest.get("blocking") or 0):
         return "wait", f"its latest review says {latest.get('verdict')!r} with {latest.get('blocking')} blocking"
+    since = rereview_since(st, p)
+    if since:
+        try:
+            older = parse_ts(latest.get("job_started_at") or "") < parse_ts(since)
+        except ValueError:
+            older = True
+        if older:
+            return "wait", "its latest review that checks out predates the re-review request"
     head = pr["headSha"]
     if latest["head"] != head and not same_patch(latest["head"], head, fetch=not DRY):
         return "wait", "the latest review doesn't cover the head"
@@ -3788,10 +3824,12 @@ def bb_merge_step(st, items, out, attention):
     gated = checklist_gates(records, prs, queue, entries, out, attention)
 
     # Follow what is in flight. A `ui` record is a head that passed the gates and waits for a person to press "Add to
-    # merge queue": followed once it is in the queue at that head, taken out at any other.
+    # merge queue": followed once it is in the queue at that head, taken out at any other. An `unsure` record, a merge
+    # call whose answer was lost, is never posted again on its own (`merge-retry` does that); it is read only for proof
+    # that the call landed: the PR in the queue, merged, or closed.
     queued = []
     for key, rec in sorted(records.items()):
-        if rec.get("state") not in ("posting", "pending", "queued", "ui") or int(key) in gated:
+        if rec.get("state") not in ("posting", "pending", "queued", "ui", "unsure") or int(key) in gated:
             continue
         p = int(key)
         try:
@@ -3814,11 +3852,18 @@ def bb_merge_step(st, items, out, attention):
                 continue
             if pr["state"] != "OPEN":
                 was = rec["state"]
+                if was == "unsure":
+                    records.pop(key)
+                    attention.append(f"ATTENTION merge: #{p} was closed after a merge call whose answer was lost; its "
+                                     "record is dropped")
+                    continue
                 rec.update(state="closed")
                 attention.append(f"ATTENTION merge: #{p} was closed " + ("before anyone added it in the web UI"
                                                                          if was == "ui" else "while in the merge queue"))
                 continue
             entry = entries().get(p)
+            if rec["state"] == "unsure" and entry is None:
+                continue  # no proof either way: it waits for `merge-retry`
             # The head first: a queue entry at a head nobody reviewed is no success, whatever the record says.
             if pr["headSha"] != rec["head"]:
                 if entry is not None:
@@ -3849,13 +3894,19 @@ def bb_merge_step(st, items, out, attention):
             if entry is not None:
                 branch_head = (bb_branch_heads(cache) or {}).get(pr.get("headRefName") or "")
                 if branch_head and branch_head != rec["head"]:
-                    if take_out(key, rec, branch_head, "on its branch while queued (the PR still showed the old head)"):
-                        frozen[key] = branch_head
+                    # Saved before the take-out call: once the record is gone, only this guard keeps the frozen head
+                    # out of the queue, so a tick killed between the two must still find it.
+                    frozen[key] = branch_head
+                    save_state(st)
+                    take_out(key, rec, branch_head, "on its branch while queued (the PR still showed the old head)")
                     continue
                 branch_seen = branch_head == rec["head"]
             rec.pop("head_moved", None)
             rec["head_checked"] = branch_seen
             if entry is not None:
+                if rec["state"] == "unsure":
+                    out.append(f"MERGE_WAIT #{p}: the merge call whose answer was lost reached the queue at "
+                               f"{rec['head'][:9]}; followed there")
                 # Its place in the whole queue, other teams' PRs included, and when this tick first saw it there.
                 order = list(entries())
                 build = (entry.get("pipeline") or {}).get("build_number")
@@ -3978,11 +4029,11 @@ def bb_merge_step(st, items, out, attention):
             # A gate that stops a retry at the head the PR left the queue at sends it back to its worker.
             why, hold = None, False
             deps = waits_on(run_items[n], done) if n in run_items else []
-            asked = rereview_open(st, p)
+            asked = rereview_hold(st, p)
             gate = None if deps or asked else bb_ci_gate(head)
             blocker = None if deps or asked or gate["conclusion"] != "success" else bb_review_blocker(st, p, pr)
             if asked:
-                hold, why = True, "re-review requested"
+                hold, why = True, asked
             elif deps:
                 why = f"merges after {', '.join(ref(d) for d in deps)}"
             elif gate["conclusion"] != "success":
@@ -4043,6 +4094,12 @@ def bb_merge_step(st, items, out, attention):
                 rec["head_checked"] = True
                 out.append(f"MERGE_WAIT #{p}: already in the merge queue at {head[:9]}; followed there")
             save_merge_queue(records)
+            continue
+        # The gates were read at the start of the step. `human --gate-pr` waits for the run lock, but gates.json is a
+        # file: read it once more before anything asks for an add.
+        late = open_gates().get(p)
+        if late:
+            attention.append(f"MERGE_HOLD #{p}: waits on {', '.join(late)}")
             continue
         if rec.get("state") == "ui" and rec.get("head") == head:
             passed.add(p)
@@ -7384,6 +7441,13 @@ def review_jobs(st, out, attention, deep=True, deal=True):
             if not DRY:
                 req.update(open=False, closed_why=f"the PR is {pr['state'].lower()}")
             continue
+        if req.get("posted"):
+            # Its job reported a review: it closes once that review checks out, and is dealt no more.
+            try:
+                rereview_hold(st, p)
+            except RuntimeError as e:
+                attention.append(f"ATTENTION reviewers: couldn't check the re-review of #{p}: {str(e)[:120]}")
+            continue
         rereviews[p] = (pr["headSha"], req)
     needs = [0, *conf["thresholds"]]
     count = len(set(waiting) | set(rereviews))
@@ -7422,14 +7486,19 @@ def review_jobs(st, out, attention, deep=True, deal=True):
 
 
 def rereview_ended(st, p, job, res, closed, attention):
-    """A re-review job ended. A posted review closes its request; so does a PR that closed. A job that couldn't review
-    the PR, or a second job without a result, leaves the request open but dealt no more: the merge still holds the
-    PR, and the orchestrator asks again or drops it."""
+    """A re-review job ended. A result with a verdict marks the request `posted`: it is dealt no more, and closes once
+    the review the job reported checks out on the forge (`rereview_hold`), since a result file is a file any session
+    can write. A PR that closed closes it too. A job that couldn't review the PR, or a second job without a result,
+    leaves the request open but dealt no more: the merge still holds the PR, and the orchestrator asks again or drops
+    it."""
     req = rereview_open(st, p)
     if not req or req.get("n") != job.get("rereview"):
         return
     if res is not None and res.get("verdict") in VERDICTS:
-        req.update(open=False, done_at=stamp(), job=pathlib.Path(job["result"]).stem, verdict=res["verdict"])
+        req.update(posted=pathlib.Path(job["result"]).stem, review_id=res.get("review_id"), verdict=res["verdict"],
+                   posted_at=stamp())
+        with contextlib.suppress(RuntimeError):
+            rereview_hold(st, p)  # a read that fails leaves it for the next round or the merge step
     elif closed and res is None:
         req.update(open=False, closed_why="the PR closed")
     elif res is not None or int(req.get("attempts") or 0) >= 2:
@@ -7696,8 +7765,9 @@ def merge_step(st, items, out, attention):
             return False
         if overlap(p, n, head, rec):
             return False
-        if rereview_open(st, p):
-            attention.append(f"MERGE_HOLD #{p}: re-review requested")
+        held = rereview_hold(st, p)
+        if held:
+            attention.append(f"MERGE_HOLD #{p}: {held}")
             return False
         blocker = merge_blocker(st, p, pr)
         if blocker:
@@ -10911,6 +10981,41 @@ def rereview_open(st, p):
     return req if req and req.get("open") else None
 
 
+def rereview_checks_out(p, req):
+    """Whether the review a re-review job reported stands on the forge: on Bitbucket, the job's own review record,
+    whose summary comment checks out; on GitHub, the full review its result names, submitted after the request."""
+    if bitbucket_on():
+        return any(r["record"].get("job") == req.get("posted") for r in bb_full_reviews(p))
+    try:
+        since = parse_ts(req["at"])
+        return any(str(r.get("id")) == str(req.get("review_id")) and parse_ts(r["submitted_at"]) >= since
+                   for r in full_reviews(p))
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return False
+
+
+def rereview_hold(st, p):
+    """Why PR `p`'s re-review request still holds its merge, or None. A request whose job reported a review closes
+    here, once that review checks out; a read that fails raises RuntimeError, which holds the merge too."""
+    req = rereview_open(st, p)
+    if not req:
+        return None
+    if not req.get("posted"):
+        return "re-review requested"
+    if not rereview_checks_out(p, req):
+        return (f"re-review requested; the review its job reported doesn't check out on "
+                f"{'Bitbucket' if bitbucket_on() else 'GitHub'} yet")
+    req.update(open=False, done_at=stamp(), job=req["posted"])
+    return None
+
+
+def rereview_since(st, p):
+    """When PR `p`'s last re-review request was made, if it closed on its own review: no review older than that may
+    pass the merge gate, even when the newer one stops checking out."""
+    req = (st.get("rereview") or {}).get(str(p)) or {}
+    return req.get("at") if req.get("done_at") else None
+
+
 def cmd_rereview(p, reason, cancel=False):
     """Ask for a new review of PR `p` at its head, with the orchestrator's reason; the merge holds the PR until it
     posts. One open request per PR. With `cancel`, drop the open request."""
@@ -10942,7 +11047,7 @@ def cmd_rereview(p, reason, cancel=False):
     reqs[str(p)] = {"n": int(req.get("n") or 0) + 1, "reason": text, "at": stamp(), "open": True, "attempts": 0}
     save_state(st)
     print(f"REREVIEW #{p}: requested as rr{reqs[str(p)]['n']}; the next round starts a review job at its head, and the "
-          "merge holds it until that review posts")
+          "merge holds it until that job's review checks out")
 
 
 class Parser(argparse.ArgumentParser):
@@ -11140,10 +11245,16 @@ def build_parser():
 
 
 # The tick skips a run when another holds the lock. Commands that change state or config wait
-# for it. `decide`, `human` and `notify` take their own lock, so a worker's decision never waits for a tick.
+# for it. `decide`, `human` and `notify` take their own lock, so a worker's decision never waits for a tick;
+# `human --gate-pr` and `human --done`, the orchestrator's, wait too, so a gate never lands between the merge step's
+# read of the gates and its queue add.
 SKIP_IF_BUSY = {"tick", "health", "reviewers"}
 WAIT_FOR_LOCK = {"answer", "queue", "hold", "release", "unblock", "set", "rule", "rerender", "switch-model", "fresh-session", "review",
                  "merge-retry", "jira-synced", "merge-classify", "release-pr", "edit", "fold", "rereview"}
+
+
+def waits_for_lock(args):
+    return args.cmd in WAIT_FOR_LOCK or (args.cmd == "human" and (args.gate_pr is not None or bool(args.done)))
 
 
 def ancestor_targets():
@@ -11227,13 +11338,15 @@ def main():
     refused = session_refusal(args, targets, configured=True)
     if refused:
         sys.exit(refused)
-    args.session = targets[0] if targets else None
+    # Kept apart from the parser's names: `roles adopt` has a `--session` of its own.
+    args.caller_targets = targets
     check_item_args(args)
-    if args.cmd not in SKIP_IF_BUSY | WAIT_FOR_LOCK:
+    wait = waits_for_lock(args)
+    if args.cmd not in SKIP_IF_BUSY and not wait:
         dispatch(args)
         return
     with open(DIR / ".orch.lock", "w") as lock:
-        deadline = time.time() + (300 if args.cmd in WAIT_FOR_LOCK else 0)
+        deadline = time.time() + (300 if wait else 0)
         while True:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -11241,7 +11354,7 @@ def main():
             except BlockingIOError:
                 if time.time() >= deadline:
                     print("BUSY: another orch.py command is running")
-                    if args.cmd in WAIT_FOR_LOCK:
+                    if wait:
                         sys.exit(1)
                     return
                 time.sleep(1)
@@ -11285,7 +11398,7 @@ def dispatch(args):
         cmd_say(args.target, text_arg(args))
     elif args.cmd == "decide":
         cmd_decide(args.ticket, args.title, args.body_file, args.label, args.decided_by, args.source, args.dry_run,
-                   session=args.session, minor=args.minor, theme=args.theme)
+                   session=(args.caller_targets or [None])[0], minor=args.minor, theme=args.theme)
     elif args.cmd == "decisions":
         cmd_decisions_digest()
     elif args.cmd == "human":
@@ -11375,13 +11488,14 @@ def dispatch(args):
         cmd_bb_ci(args.pr)
     elif args.cmd == "bb-review":
         DRY = args.dry_run
-        cmd_bb_review(args.job, args.pr, args.head, args.verdict, args.body_file, args.findings_file, args.dry_run)
+        cmd_bb_review(args.job, args.pr, args.head, args.verdict, args.body_file, args.findings_file, args.dry_run,
+                      args.caller_targets)
     elif args.cmd == "bb-reply":
         DRY = args.dry_run
-        cmd_bb_reply(args.pr, args.to, args.body_file, args.dry_run)
+        cmd_bb_reply(args.pr, args.to, args.body_file, args.dry_run, args.caller_targets)
     elif args.cmd == "bb-resolve":
         DRY = args.dry_run
-        cmd_bb_resolve(args.pr, args.comment, args.dry_run)
+        cmd_bb_resolve(args.pr, args.comment, args.dry_run, args.caller_targets)
 
 
 if __name__ == "__main__":

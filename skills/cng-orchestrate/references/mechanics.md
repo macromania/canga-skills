@@ -264,7 +264,9 @@ Each `tick`:
 A tick that finds another orch.py command running prints `BUSY` and stops.
 Commands that change state or config wait up to five minutes for the lock, then
 print `BUSY` and exit 1. `decide`, `human` and `notify` take their own lock, so a
-worker records a decision during a tick. The tick saves its state right after starting
+worker records a decision during a tick; `human --gate-pr` and `human --done` wait
+for the run lock as well, so a gate never lands between the merge step's read of
+the gates and its queue add. The tick saves its state right after starting
 workers and again at the end, so a tick killed during its slower checks never
 starts the same item twice.
 
@@ -282,7 +284,9 @@ Sessions the run starts with its hooks on (`events`, or `hooks`) carry
 `ORCH_TARGET`: an item, or a Reviewer or Merger slot. Such a session may run only
 the commands its brief names; `orch.py` exits with `REFUSED: <command> is the
 orchestrator's` for any other. On Linux it also reads `ORCH_TARGET` from the start
-environment of every parent process, so `env -i` doesn't hide a session. The hook
+environment of every parent process, so `env -i` or `env -u ORCH_TARGET` doesn't
+hide a session: `bb-reply`, `bb-resolve` and `bb-review` check what each of those
+sessions may post on, not only the command's own environment. The hook
 refuses the same commands by subcommand, and `env -i`, `env -` and
 `env --ignore-environment`. Neither the orchestrator's own session nor the loop
 carries `ORCH_TARGET`. Options are never abbreviated: `--decided` is no
@@ -310,7 +314,7 @@ The other commands:
 | `queue <n> --lane <l> [--parent <p>] [--decision <text>] [--after <n>...] [--early] [--light-plan] [--note <text>] [--kind test --brief-file <f>]` | adds an item. With `tracker: jira` the parent defaults to the issue's parent in the snapshot. A held item stays held (`QUEUED <n> ... (still held: <why>)`) until `release`. `--light-plan` asks for a few lines of plan and one rubber-duck pass, `--note` puts one line in the brief, and `--kind test` makes a test-only item whose task is the file |
 | `edit <n> [--light-plan/--no-light-plan] [--after <n>...] [--add-after <n>...] [--note <text>] [--lane <l>] [--early/--no-early]` | changes a tracked item: `--after` replaces what it waits on, `--add-after` adds to it, and an empty `--note` removes the note. It prints the item as it now loads, and rewrites an active worker's brief when the change moves it; tell the worker with `say`. With `tracker: jira`, a `Blocks` link still counts as a wait |
 | `fold <n> --into <m>` | holds `n` as `folded into <m>`: `m` does its work. Once `m` is complete, `n` is too, and the tick asks for `n`'s close. Refused while `n` has a worker or an open PR, for `n` itself, and for a fold that makes a cycle. `hold` or `release` undoes a fold |
-| `rereview <pr> --reason <text>`, `rereview <pr> --cancel` | asks for a new review of a run PR at its head, on new evidence: a new review job with its own job id (`<job>-rr<n>`), result file and marker, whose brief holds the reason (one line, at most 300 characters) as data, the earlier review of that head, and the order to check each earlier blocking finding again. The merge holds the PR (`MERGE_HOLD #<pr>: re-review requested`) until that job's review posts. One open request per PR; refused for a PR that isn't the run's, and with `forge: bitbucket` for one on its way through the merge queue. A job that can't review the PR leaves the request open, dealt no more, until you ask again or `--cancel` it |
+| `rereview <pr> --reason <text>`, `rereview <pr> --cancel` | asks for a new review of a run PR at its head, on new evidence: a new review job with its own job id (`<job>-rr<n>`), result file and marker, whose brief holds the reason (one line, at most 300 characters) as data, the earlier review of that head, and the order to check each earlier blocking finding again. The merge holds the PR (`MERGE_HOLD #<pr>: re-review requested`) until that job's own review checks out: on Bitbucket its record's summary comment stands as posted, on GitHub the review its result names is a full review submitted after the request. A result file alone closes nothing, and the line says so while the review doesn't check out. Once the request closes, no review older than it passes the Bitbucket merge gate. One open request per PR; refused for a PR that isn't the run's, and with `forge: bitbucket` for one on its way through the merge queue. A job that can't review the PR leaves the request open, dealt no more, until you ask again or `--cancel` it |
 | `hold <n> <reason>`, `release <n>` | keeps an item out of the queue, and frees its slot; or puts it back in the queue, where a worker that was held carries on in its workspace once the caps give it a slot |
 | `unblock <n> [--after <n>...] [--early]` | changes what an item waits on, in `config.json` or `state.json`, over any `edit` of the same field |
 | `nudge <n> <text>`, `say <target> <text>` | types a message to worker `n`, a role, `workers`, `roles`, or `all` |
@@ -413,14 +417,14 @@ The commands:
 |---|---|
 | `jira-jql [--delta [--window-minutes N] [--subtree <key>,...]]` | prints the search: the epic's whole tree, or with `--delta` the tree, every snapshot key, and every blocker they name, updated in the last N minutes (by default since the snapshot was complete, plus a margin). `--subtree` adds each key's whole subtree, whatever changed in it: `issue in portfolioChildIssuesOf("<key>") OR parent = <key> OR key = <key>`. It checks each key first, creates `jira/pages/`, and says to save the pages there |
 | `jira-import <page>...` | publishes every page of one full search as the snapshot, or nothing: it refuses a set whose last page names a next page, whose pages overlap, whose count differs, or with a malformed key or field, and an issue without its `parent` field unless it's the epic. When no issue has `parent`, or none has `issuelinks`, it says the search used the compact view. Once the snapshot is written, it deletes the page files that are regular files directly in `jira/pages/`, judged by their resolved paths; a page anywhere else stays |
-| `jira-import --delta --window-minutes N [--subtree <key>,...] <page>...` | merges one delta search into the snapshot by key, and takes the status of blockers outside the tree from it; refused without a complete snapshot, when the snapshot is older than N minutes less a minute, or when an issue enters the epic's tree that the search can't vouch for, because a delta doesn't bring what lies under it. A Sub-task may enter, and so may a level-0 issue (a Story, Task or Bug) directly under a `jira.record_parents` key. With `--subtree`, so may an issue in the pages that is a listed key, or whose parent chain reaches one; a listed key the snapshot knew as an outside blocker, and the issues under it, move into the tree first. Any other entering issue refuses the whole import, and the refusal names the `jira-jql --delta --subtree` search to run |
+| `jira-import --delta --window-minutes N [--subtree <key>,...] <page>...` | merges one delta search into the snapshot by key, and takes the status of blockers outside the tree from it; refused without a complete snapshot, when the snapshot is older than N minutes less a minute, or when an issue enters the epic's tree that the search can't vouch for, because a delta doesn't bring what lies under it. A Sub-task may enter, and so may a level-0 issue (a Story, Task or Bug) directly under a `jira.record_parents` key. With `--subtree`, so may an issue in the pages that is a listed key, or whose parent chain reaches one; a listed key the snapshot knew as an outside blocker, and the issues under it, move into the tree first. Any other entering issue refuses the whole import, and the refusal names the `jira-jql --delta --subtree` search to run. So does an issue the snapshot holds in a listed key's subtree that the pages lack: the subtree search lists all of it, so that issue was deleted or moved, and only a full import tells which |
 | `jira-synced [--decisions D-<n>] [--human H-<n>] [--map <id>=<key>]... [--updated <id>]...` | records what you mirrored into Jira, each entry at its revision now. Description mode: `--decisions` and `--human`, the last entries appended to `jira.records_issue`. Per-entry mode: `--map D-12=ACME-345`, the issue you created for an entry; it refuses an id that isn't written, a minor decision, a malformed key, and a key or an id mapped already. Both: `--updated H-2`, an entry whose Jira copy you brought up to date. Nothing is written unless every part checks out |
 | `bb-smoke` | read-only: the account, the open PRs, the statuses on main's head, and the merge queue's state |
 | `bb-ci --pr <pr>` | CI on the PR's head; exits 0 passed, 1 failed, 2 waiting |
 | `bb-review --job <id> --pr <pr> --head <sha> --verdict <v> --body-file <f> [--findings-file <f>] [--dry-run]` | a review job posts its review: a summary ending in its marker, one inline comment per finding, the record, and its result file. Only that job's own session may. Run again after a failure, it posts only what is missing. It refuses `--verdict blocking` when the findings file has no blocking finding and no blocking finding of an earlier review that checks out is still open on the PR |
 | `bb-reply --pr <pr> --to <comment> --body-file <f> [--dry-run]` | a worker's reply on its own PR |
 | `bb-resolve --pr <pr> --comment <id> [--dry-run]` | resolves a comment: you any comment but a review finding, a review job a finding of its own PR too |
-| `merge-classify <pr> --log-file <f>` | with `merge.flaky_signatures`: classifies the queue build a PR left the queue with, from the failed step's log you saved. A signature's pattern matches the log, the PR's changes (from its merge base with main) touch none of that signature's `paths`, and the head had no flaky retry yet: the PR joins the queue again at the same head (`RERUN_SUGGESTED`), with every hold still in place. Otherwise its worker gets the build (`NOT_FLAKY`). It refuses a PR whose head or recorded build moved since it left. It reads at most 5 MB of the log, runs only the patterns on it, and prints only a signature's name |
+| `merge-classify <pr> --log-file <f>` | with `merge.flaky_signatures`: classifies the queue build a PR left the queue with, from the failed step's log you saved. A signature's pattern matches the log, the PR's changes (from its merge base with main, each path as git stores it, and a rename as both its paths) touch none of that signature's `paths`, and the head had no flaky retry yet: the PR joins the queue again at the same head (`RERUN_SUGGESTED`), with every hold still in place. Otherwise its worker gets the build (`NOT_FLAKY`). It refuses a PR whose head or recorded build moved since it left. It reads at most 5 MB of the log, runs only the patterns on it, and prints only a signature's name |
 | `release-pr <pr>` | takes a PR off `merge.skip_prs`, as `set` would, and drops its `held`, `left` or `cleared` record at a head the PR no longer shows; a record of an add that may still land stays for the merge step. Prints `RELEASED` |
 
 A review counts only while its summary comment stands as posted: by the run
@@ -487,7 +491,9 @@ While a PR is in the queue, Bitbucket freezes its head: a later push to its
 branch doesn't show on the PR, and the queue merges the frozen head without the
 push. Each tick reads the run's branch heads with `git ls-remote`. When a queued
 PR's branch has moved, it takes the PR out of the queue, and queues it again
-only after the PR shows its branch head and that head passes the gates. When the
+only after a branch read in a later tick agrees with the PR's head and that head
+passes the gates. It saves that guard in `state.json` before the take-out call,
+so a tick killed right after it still keeps the old head out. When the
 branch heads can't be read, nothing is taken out, and no worker is parked.
 
 Each tick stores a queued PR's place in the whole queue, other teams' PRs
@@ -513,11 +519,16 @@ record's `outcome`, which only the merge step and `merge-classify` set:
   retry is `NOT_FLAKY` at once.
 
 A parked worker also comes back when its PR's head moved, the PR closed, or the
-merge call's answer was lost (`unsure`).
+merge call's answer was lost (`unsure`). An `unsure` record is never posted again
+on its own: only `merge-retry` does that. Each tick still looks for proof that
+the call landed: a PR in the queue at the recorded head is followed there as
+`queued` (and taken out when its head or branch moved), a merged one counts as
+merged, and a closed one drops the record.
 
 A PR that waits on a checklist item (`human --gate-pr`) joins no queue: the merge
-step checks the gates before any add. When the PR is in the queue, or an add may
-still reach it, the step takes it out with the same call as for a moved head and
+step checks the gates before any add, and reads them again right before it. When
+the PR is in the queue, or an add may still reach it, the step takes it out with
+the same call as for a moved head and
 prints `MERGE_HOLD #<pr>: waits on H-<n>; taking it out of the queue`; only once a
 later read shows it out of the queue, with no add on its way, does it print
 `MERGE_HOLD #<pr>: waits on H-<n>`. Its record is then `gated`, which keeps a

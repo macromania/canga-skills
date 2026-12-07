@@ -78,8 +78,8 @@ message into the session that needs it. Every session still runs in its multiple
   passes were half of a review job's cost. `reviewers.followup_effort` (such as `high`) lowers the effort of
   follow-up jobs only. `orch.py rereview <pr> --reason <text>` deals a new job at the PR's head even when a
   review covers it, with its own job id, result file and review, and the reason in its brief as data; the
-  merge holds the PR until that review posts. A job result that says `blocking` with no blocking finding
-  prints `ATTENTION review` and counts as `not-ready`.
+  merge holds the PR until GitHub shows the review its result names, submitted after the request. A job
+  result that says `blocking` with no blocking finding prints `ATTENTION review` and counts as `not-ready`.
 - **The scripted merge** (`merge.enabled`). The tick gives the oldest ready run PR the `check` label,
   `merge.ci_slots` (1) at a time, counts only a `CI gate` that started after it, and squash-merges with
   `--match-head-commit` when the review job reported `ready` with no blocking finding, that review is the
