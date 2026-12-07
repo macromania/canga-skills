@@ -784,6 +784,14 @@ class RunLessons(RunDir):
         cmd = orch.copilot_cmd({"n": 5, "worktree": "/w"}, {"session": "sid"}, first=True)
         self.assertIn("COPILOT_TASK_WAIT_TIMEOUT_SECONDS=3600 NODE_OPTIONS=--max-old-space-size=6144 copilot", cmd)
 
+    def test_copilot_command_starts_workers_and_roles(self):
+        orch.CFG["copilot_command"] = "/run dir/sign-in.sh"
+        worker = orch.copilot_cmd({"n": 5, "worktree": "/w"}, {"session": "sid"}, first=False)
+        role = orch.role_cmd("reviewer", {"session": "rsid"}, False, "'go'")
+        for cmd in (worker, role):
+            self.assertIn("'/run dir/sign-in.sh' --model ", cmd)
+            self.assertNotIn(" copilot --model", cmd)
+
     def test_credits_count_previous_and_retired_sessions(self):
         (self.dir / "roles" / "reviewer2.retired-1.json").write_text(json.dumps({"session": "old-reviewer"}))
         st = {"items": {"5": {"session": "new", "previous_sessions": ["old"]}}}

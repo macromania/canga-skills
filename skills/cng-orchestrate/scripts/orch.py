@@ -3531,7 +3531,7 @@ def copilot_cmd(it, rt, first, message=None):
             *compact_env(),
             # Extra environment for the worker's process, such as a larger Node heap.
             *[shlex.quote(e) for e in CFG.get("worker_env", [])],
-            "copilot",
+            copilot_program(),
             # Explicit, because without them the organization's managed settings pick the model.
             "--model",
             shlex.quote(CFG.get("worker_model", "claude-opus-5.5")),
@@ -3551,6 +3551,12 @@ def copilot_cmd(it, rt, first, message=None):
             shlex.quote(msg),
         ]
     )
+
+
+def copilot_program():
+    """The program that starts a Copilot CLI worker or role: `copilot_command`, such as a wrapper that signs the
+    session in as the run's account, or `copilot`. The launch flags follow it unchanged."""
+    return shlex.quote(str(CFG.get("copilot_command") or "copilot"))
 
 
 def removal_env(permission_mode):
@@ -6483,7 +6489,7 @@ def role_cmd(role, rec, first, prompt_text, brief=None, effort=None):
             f"COPILOT_TASK_WAIT_TIMEOUT_SECONDS={int(CFG.get('worker_task_wait_seconds', 3600))}",
             # Extra environment for the worker's process, such as a larger Node heap.
             *[shlex.quote(e) for e in CFG.get("worker_env", [])],
-            "copilot",
+            copilot_program(),
             "--model",
             shlex.quote(model),
             "--reasoning-effort",

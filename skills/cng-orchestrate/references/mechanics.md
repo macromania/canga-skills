@@ -85,6 +85,7 @@ optional keys:
 | `role_model`, `role_reasoning_effort` | the same for the Reviewers and Merger; default to the worker's |
 | `worker_task_wait_seconds` | Copilot only: how long autopilot waits on a background task (3600) |
 | `worker_env` | extra environment on every worker's and role's command, for example `["NODE_OPTIONS=--max-old-space-size=6144"]` for Copilot |
+| `copilot_command` | Copilot only: the program each worker and role starts with, in place of `copilot`, for example a script in the run folder that signs the session in as the run's account and runs `copilot` with the same arguments. Liveness still finds the session by its `--session-id` |
 | `worker_permission_mode`, `role_permission_mode` | Claude Code only: `--permission-mode` for the workers and the roles (`bypassPermissions`, as Copilot's `--allow-all`; or `auto`) |
 | `claude_disallowed_tools` | Claude Code only: tools no worker or role may call, because each waits for a person (`AskUserQuestion`, `EnterPlanMode`, `ExitPlanMode`) |
 | `claude_projects_dir` | Claude Code only: where the session logs are (`~/.claude/projects`, or `$CLAUDE_CONFIG_DIR/projects`) |
