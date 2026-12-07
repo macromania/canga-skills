@@ -160,7 +160,7 @@ covers preflight only. It checks that the orchestrator asks for missing parents
 and an epic, and that it stops instead of starting workers when no multiplexer
 answers or the companion skills are missing.
 
-The orchestration loop and the adapters are covered by 330 unit tests in
+The orchestration loop and the adapters are covered by 515 unit tests in
 [`tests/orchestrator/`](../../tests/orchestrator/):
 
 - one contract suite runs against every adapter;
@@ -193,3 +193,7 @@ A full run needs a disposable repository and remains a manual pilot.
   queue an unreviewed head; the queue's own build still runs CI on it.
 - **Jira blockers can't be removed by hand.** `unblock --after` can't drop a
   `Blocks` link, because the snapshot adds it back. Use `unblock --early`.
+- **Jira and Bitbucket have their own limits.** Some credentials can't add a PR
+  to the merge queue through the API, so a person presses the button; the queue
+  builds one PR at a time; and the Atlassian MCP server can't delete an issue.
+  `references/mechanics.md`, "Jira and Bitbucket facts", lists them all.

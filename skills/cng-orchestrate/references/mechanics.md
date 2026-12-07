@@ -263,8 +263,8 @@ Each `tick`:
 
 A tick that finds another orch.py command running prints `BUSY` and stops.
 Commands that change state or config wait up to five minutes for the lock, then
-print `BUSY` and exit 1. `decide` and `human` take their own lock, so a worker
-records a decision during a tick. The tick saves its state right after starting
+print `BUSY` and exit 1. `decide`, `human` and `notify` take their own lock, so a
+worker records a decision during a tick. The tick saves its state right after starting
 workers and again at the end, so a tick killed during its slower checks never
 starts the same item twice.
 
@@ -530,3 +530,50 @@ entries past the watermarks, as runs such as `D-1..D-3, D-5`, for
 of its own. Each checklist item has a revision, 1 when written and one more for
 each `human --amend` or `human --done` that changed it; an entry Jira holds at an
 older revision is listed to update, in either mode.
+
+### Jira and Bitbucket facts
+
+What Jira Cloud, Bitbucket Cloud and the Atlassian MCP server do that a run
+plans around.
+
+Jira:
+
+- A description holds at most 32,767 characters. A long run's decisions and
+  checklist outgrow one issue, so use `jira.records_mode: per-entry`.
+- In some issue hierarchies a Task can't sit directly under an Epic, while a
+  Feature can. Put `jira.decisions_parent` and `jira.human_parent` where the
+  hierarchy allows their children.
+- The search's compact view leaves out `parent`. Ask for the fields `jira-jql`
+  names; `jira-import` says when a page set came from the compact view.
+- The MCP server's transition call takes a transition id, not a status name.
+  List the issue's transitions first.
+- Backlog and To Do share the `new` status category, so the category alone
+  can't tell a ready issue from a backlog one. `jira.todo.ready_statuses` names
+  the ready status.
+- Some transitions refuse until a field is set. Set it with an edit first, then
+  move the issue.
+- Site automation may create a child on its own, such as a test Sub-task when a
+  Story moves. List an issue's children before you create one.
+- An epic's progress counts only its direct children, so a Feature stays open in
+  that count until you move it, whatever its Stories show.
+- The MCP server has no delete call. Close a mistaken issue instead.
+- A long bulk edit can outlast the OAuth sign-in. Edit in small batches, and
+  read each result back.
+
+Bitbucket:
+
+- `POST pullrequests/<id>/merge` merges at once unless the branch's merge queue
+  is `ACTIVE`, so the merge step reads the queue's state right before each call.
+- Some credentials can't add a PR to the queue through the API. The merge step
+  then asks for the web page's "Add to merge queue" button (`MERGE_UI`).
+- A queued PR's head is frozen: a push to its branch doesn't reach it.
+- The queue builds one PR at a time, other teams' PRs included, so a PR's wait
+  in the queue can be longer than its build. `report` shows the two apart.
+- A merge task URL that answers 400 has ended. Read the PR for the outcome.
+- `pullrequests?state=` is ignored when `q` is present, so put the state in `q`.
+- A resolved comment can come back as `"resolution": {}`, so any value other
+  than null counts as resolved.
+- The MCP server's step-log read names its input `stepUuid`, while the step list
+  calls the same value `uuid`, and its page argument is a string.
+- `bb_api` has no rerun call. A queue build runs again when the PR joins the
+  queue again (`merge-retry`, `merge-classify`), or from the build's web page.
