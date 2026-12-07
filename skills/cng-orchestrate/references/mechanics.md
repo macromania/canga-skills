@@ -48,6 +48,7 @@ Under Claude Code, which gives a session no folder, make one such as
 ├── http-cache/         # stored GitHub replies and their ETags
 ├── finished-prs.json   # PRs that merged or closed, which the passes over every run PR skip
 ├── loop.json, wake-state.json  # the loop's process, the orchestrator's workspace, what woke it
+├── rex-session.json   # under Rex: the run's session, by id, whatever an agent renamed it to
 ├── health-state.json, denials-state.json  # nudges and restarts; how far each Claude Code log was read for denials
 ├── verify/             # with allow_merge_without_ci: each local verification's log and result
 └── logs/               # orch.log; with the loop, tick-latest.txt, wake-latest.txt, ticks.log

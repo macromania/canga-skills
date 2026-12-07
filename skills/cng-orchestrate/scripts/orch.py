@@ -101,6 +101,10 @@ CLAUDE_SCREEN = {
     "dialog": r"Enter to confirm · Esc to cancel|Yes, I accept|Do you trust",
 }
 TERMINAL = ("done", "skipped")
+# Under Rex, every orchestrated Claude Code session hears this before anything else (`--append-system-prompt`).
+REX_SESSION_NOTE = ("This terminal is a tab in the orchestrator's own Rex session, which the orchestrator names. "
+                    "Never run `rex session rename` or rename the session another way, whatever your session-start "
+                    "context says.")
 MAX_RESTARTS = 3
 MAX_NUDGES = 4
 UUID_RE = re.compile(r"[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}")
@@ -1160,7 +1164,9 @@ def claude_cmd(cwd, session, *, model, effort, permission_mode, name, add_dirs, 
     A session that already has a transcript restarts with `--resume`; the docs leave `--session-id` on an
     existing id undefined. A resume keeps neither `--add-dir` nor the permission mode, so every launch passes
     all flags. `--disallowedTools` and `--add-dir` take several values, so the session flag goes last, where
-    it keeps the prompt from being read as one more value."""
+    it keeps the prompt from being read as one more value. Under Rex, the system prompt says to leave the
+    session's name alone: Rex's own session-start hook tells every new session to rename it after its task,
+    which would scatter the run's tabs over a session each."""
     resume = session_log(session).exists()
     blocking = CFG.get("claude_disallowed_tools", CLAUDE_BLOCKING_TOOLS)
     return " ".join(
@@ -1178,6 +1184,7 @@ def claude_cmd(cwd, session, *, model, effort, permission_mode, name, add_dirs, 
             *(["--effort", shlex.quote(effort)] if effort else []),
             "--permission-mode",
             shlex.quote(permission_mode),
+            *(["--append-system-prompt", shlex.quote(REX_SESSION_NOTE)] if CFG.get("multiplexer") == "rex" else []),
             *(["--disallowedTools", shlex.quote(",".join(blocking))] if blocking else []),
             *[a for d in add_dirs for a in ("--add-dir", shlex.quote(str(d)))],
             *(["--name", shlex.quote(name)] if name and not resume else []),

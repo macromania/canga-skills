@@ -1067,6 +1067,11 @@ class ClaudeHarness(RunDir):
         self.assertIn(f"--add-dir {orch.DIR} --name issue-5 --session-id sid 'Read ", cmd)
         self.assertNotIn("COPILOT", cmd)
         self.assertNotIn("--autopilot", cmd)
+        self.assertNotIn("--append-system-prompt", cmd)
+        orch.CFG["multiplexer"] = "rex"
+        cmd = orch.worker_cmd({"n": 5, "worktree": "/w"}, {"session": "sid"}, first=True)
+        self.assertIn(f"--append-system-prompt {orch.shlex.quote(orch.REX_SESSION_NOTE)} ", cmd,
+                      "Rex's own hook would have the worker rename the run's session")
 
     def test_a_restart_resumes_a_session_that_has_a_transcript(self):
         self.transcript("sid", [{"type": "user", "timestamp": ago(1)}])

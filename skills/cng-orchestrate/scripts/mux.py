@@ -48,6 +48,7 @@ class Mux:
     binary = ""
     id_re = re.compile(r"(?!)")  # what a target id looks like; nothing is valid until an adapter says
     enter_delay = 0.3
+    run_dir = None  # the run folder, for an adapter that keeps state there; None outside a run (`mux check`)
 
     def __init__(self, run=default_run, cfg=None):
         self.run = run
@@ -472,6 +473,7 @@ class Rex(Mux):
     id_re = re.compile(r"block:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
     SESSION_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
     NESTED = ("TMUX", "STY", "ZELLIJ")  # tmux, GNU screen, zellij
+    STATE = "rex-session.json"  # in the run folder: the run's session, by id
     TAIL_BYTES = 64 * 1024
     BLOB_MAX = 960 * 1024  # the most one blob_read returns
 
@@ -504,11 +506,31 @@ class Rex(Mux):
     def sessions(self):
         return [s for s in self.ask("ls", "--json").get("sessions") or [] if s.get("session_id")]
 
+    def remembered(self):
+        """The run's session id as the run folder last saw it, or None."""
+        try:
+            return json.loads((self.run_dir / self.STATE).read_text()).get("session_id") if self.run_dir else None
+        except (OSError, ValueError, AttributeError):
+            return None
+
+    def remember(self, sid):
+        if self.run_dir and sid:
+            (self.run_dir / self.STATE).write_text(json.dumps({"session_id": sid, "label": self.session_label()}) + "\n")
+
     def run_session(self):
-        """The run's session id, or None. When several carry its label, the oldest: Rex ids sort by creation time."""
+        """The run's session id, or None. An agent can rename the session its pane is in, and Rex's own Claude Code
+        hook tells every new session to, so the run folder remembers the session by id; without that, the oldest
+        session with the run's label (Rex ids sort by creation time). A renamed session gets its label back."""
         label = self.session_label()
-        ids = sorted(s["session_id"] for s in self.sessions() if s.get("label") == label)
-        return ids[0] if ids else None
+        labels = {s["session_id"]: s.get("label") for s in self.sessions()}
+        sid = self.remembered()
+        if sid not in labels:
+            named = sorted(i for i, lb in labels.items() if lb == label)
+            sid = named[0] if named else None
+            self.remember(sid)
+        if sid and labels[sid] != label:
+            self.cli("session", "rename", sid, label, check=False)
+        return sid
 
     def self_id(self):
         """The orchestrator's pane, from $REX_BLOCK, which Rex sets in each terminal it opens. Never typed into or
@@ -585,8 +607,9 @@ class Rex(Mux):
         if sid:
             out = self.ask("window", "new", f"--session={sid}", f"--cwd={cwd}", "--focus=false", "--json", label)
         else:
-            out = (self.ask("new", f"--cwd={cwd}", f"--window={label}", "--json", self.session_label())
-                   .get("initial_windows") or [{}])[0]
+            made = self.ask("new", f"--cwd={cwd}", f"--window={label}", "--json", self.session_label())
+            self.remember(made.get("session_id"))
+            out = (made.get("initial_windows") or [{}])[0]
         blocks = out.get("block_ids") or []
         if not blocks or not self.id_re.fullmatch(blocks[0]):
             raise MuxError(f"could not read the new tab from: {out!r}")
@@ -636,7 +659,10 @@ class Rex(Mux):
         return last_lines(text, lines)
 
     def label(self, target, text):
+        """The phase on the tab's pane, on every tick; and the run's session gets its label back, if a session
+        started since renamed it."""
         self.cli("block", "rename", f"--session={target}", target, self.plain(text), check=False)
+        self.run_session()
 
 
 ADAPTERS = {"cmux": Cmux, "tmux": Tmux, "herdr": Herdr, "rex": Rex}
@@ -669,6 +695,11 @@ def sha256(path):
     return hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
 
 
+def in_run(m, run_dir):
+    m.run_dir = pathlib.Path(run_dir).resolve() if run_dir else None
+    return m
+
+
 def load(spec, run=default_run, cfg=None, run_dir=None, approved_only=True):
     """The adapter `spec` names: a bundled name, or a file in the run folder that defines `Adapter(Mux)`.
 
@@ -677,7 +708,7 @@ def load(spec, run=default_run, cfg=None, run_dir=None, approved_only=True):
     approved it doesn't load."""
     cfg = cfg or {}
     if spec in ADAPTERS:
-        return ADAPTERS[spec](run=run, cfg=cfg)
+        return in_run(ADAPTERS[spec](run=run, cfg=cfg), run_dir)
     if not run_dir:
         raise MuxError(f"unknown multiplexer {spec!r}: name one of {', '.join(ADAPTERS)}, or an adapter file in the run folder")
     root = pathlib.Path(run_dir).resolve()
@@ -696,7 +727,7 @@ def load(spec, run=default_run, cfg=None, run_dir=None, approved_only=True):
     cls = getattr(mod, "Adapter", None)
     if not (isinstance(cls, type) and issubclass(cls, Mux)):
         raise MuxError(f"{path.name} defines no `class Adapter(Mux)`")
-    return cls(run=run, cfg=cfg)
+    return in_run(cls(run=run, cfg=cfg), run_dir)
 
 
 def probe(m, cwd, timeout=20):

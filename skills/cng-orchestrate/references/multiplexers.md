@@ -35,7 +35,12 @@ choice.
 - **Rex** needs its server running, which Rex for Mac starts; the adapter
   never starts one. Every worker, role, review job and the loop opens as a tab
   of one session, `cng-<epic>` (`rex_session` names another: letters, digits,
-  `.`, `-` and `_`), which the first of them creates. Nothing takes focus. The
+  `.`, `-` and `_`), which the first of them creates. Nothing takes focus.
+  Rex's own Claude Code hook tells every new session to rename the session
+  its pane is in after its task, which would scatter the run over a session
+  per worker. So orchestrated Claude Code sessions are told to leave the name
+  alone, the run folder remembers the session by id (`rex-session.json`), and
+  each tab opened and each status shown gives the session its name back. The
   adapter lists every session, because a tab keeps its id when you move it to
   another one. With `events: true`, start the orchestrator directly in a Rex
   pane: inside a tmux, screen, zellij or herdr running in Rex, `$REX_BLOCK`
@@ -99,6 +104,10 @@ methods:
 | `press(id, key)` | presses `Enter` or `Escape` |
 | `capture(id, lines)` | the last lines of the screen as plain text, or `None` when unreadable |
 | `label(id, text)` | a short status on the target; may do nothing |
+
+An adapter that must keep state between calls keeps it in `self.run_dir`, the
+run folder (`None` for a probe outside a run), as the Rex adapter keeps the
+run's session id.
 
 The guards live in `Mux` itself, so an adapter can't skip them:
 

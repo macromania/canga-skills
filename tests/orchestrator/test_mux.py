@@ -49,6 +49,7 @@ class FakeCLI:
                 break
         else:
             res = subprocess.CompletedProcess(cmd, 0, "", "")
+        res = res() if callable(res) else res  # an answer that changes during a test
         if check and res.returncode != 0:
             raise mux.MuxError(f"{cmd} -> {res.returncode}")
         return res
@@ -391,6 +392,21 @@ class RexContract(Contract, unittest.TestCase):
         m.cleanup()
         self.assertFalse(any("kill" in c for c in self.cli.argv()), "a session that already ended")
 
+    def test_a_session_an_agent_renamed_stays_the_runs_and_gets_its_label_back(self):
+        with tempfile.TemporaryDirectory() as d:
+            tab = {"window_id": "window:w1", "block_ids": [REX_ID]}
+            sessions = []
+            m = self.make([(lambda c: c[2] == "ls", lambda: rex_json({"sessions": sessions})),
+                           (lambda c: c[2] == "new", rex_json({"session_id": "session:5", "initial_windows": [tab]})),
+                           (lambda c: c[2:4] == ["window", "new"], rex_json(tab))])
+            m.run_dir = pathlib.Path(d)
+            m.create("#28 Fix", "d", "/w")
+            self.assertEqual(json.loads((m.run_dir / mux.Rex.STATE).read_text())["session_id"], "session:5")
+            sessions[:] = [{"session_id": "session:4", "label": "cng-3"}, {"session_id": "session:5", "label": "app-issue-28"}]
+            m.create("#29 Next", "d", "/w")
+            self.assertIn(["rex", "--autostart=false", "session", "rename", "session:5", "cng-3"], self.cli.argv())
+            self.assertIn("--session=session:5", self.cli.argv()[-1], "the remembered session, not another with the label")
+
     def test_inside_another_multiplexer_its_pane_is_guarded_but_never_woken(self):
         self.set_self()
         os.environ["TMUX"] = "/tmp/x,1,0"
@@ -588,6 +604,7 @@ class OrchUsesTheConfiguredMultiplexer(unittest.TestCase):
     def test_nothing_is_typed_into_a_dialog_in_tmux(self):
         for harness, screen in (("claude", " Yes, I accept\n Enter to confirm · Esc to cancel\n"),
                                 ("claude", " ◉ xHigh effort ←/→ to adjust\n ↑/↓ to navigate · s to use this session only · Enter to save · Esc to cancel\n"),
+                                ("claude", " you trust?\n ❯ No, exit\n   Yes, add it\n Enter to confirm · Esc to exit\n"),
                                 ("copilot", "│ 3. No (Esc) │\n│ ↑/↓ to navigate · enter to select · esc to cancel │\n")):
             orch.CFG = {"epic": 3, "multiplexer": "tmux", "harness": harness}
             self.calls, self.screen = [], screen
@@ -604,7 +621,6 @@ class OrchUsesTheConfiguredMultiplexer(unittest.TestCase):
         script = orch.DIR / "launch" / "review-34-x.sh"
         self.assertEqual(typed, [("%4@99", f"sh {script}")])
         self.assertLess(len(typed[0][1]), 300)
-                                ("claude", " you trust?\n ❯ No, exit\n   Yes, add it\n Enter to confirm · Esc to exit\n"),
         self.assertEqual(script.read_text(), f"#!/bin/sh\n{command}\n")
         self.assertEqual(script.stat().st_mode & 0o777, 0o700)
 
