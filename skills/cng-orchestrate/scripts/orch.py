@@ -1061,8 +1061,15 @@ def outside_blocker_keys(issues):
 def delta_merge(old, issues):
     """(issues, outside blockers) after a delta. A delta search returns what changed, not what lies under it: an
     issue that enters the tree, new or moved in, may bring children the search never returned, so that refuses the
-    delta and asks for a full import. A Sub-task (hierarchy level -1) has no children, so it may enter. An outside
-    blocker the search returned only updates its status."""
+    delta and asks for a full import. A Sub-task (hierarchy level -1) has no children, so it may enter, and so may a
+    level-0 record (a direct child of `jira.record_parents`), since only Sub-tasks, never work, can lie under it. An
+    outside blocker the search returned only updates its status."""
+    records = set(jira_conf()["record_parents"])
+
+    def may_enter(v):
+        level = v.get("level")
+        return level == -1 or (level == 0 and v.get("parent") in records)
+
     outside = outside_blocker_keys(old["issues"])
     blockers = dict(old.get("blockers") or {})
     tree_members = {k: v for k, v in issues.items() if k in old["issues"] or k not in outside}
@@ -1071,7 +1078,7 @@ def delta_merge(old, issues):
             blockers[k] = v["category"]
     merged = {**old["issues"], **tree_members}
     before, after = set(jira_walk(old["issues"])), jira_walk(merged)
-    entering = sorted((k for k in set(after) - before if merged[k].get("level") != -1), key=item_order)
+    entering = sorted((k for k in set(after) - before if not may_enter(merged[k])), key=item_order)
     # An outside blocker that moved into the tree is a tree member too.
     entering += sorted((k for k in set(issues) - set(tree_members) if k in jira_walk({**merged, k: issues[k]})),
                        key=item_order)

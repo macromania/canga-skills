@@ -1634,17 +1634,20 @@ class ReviewFixes(Atlassian):
         before = (self.dir / "jira" / "snapshot.json").read_text()
         for issues in ([jira_issue("ACME-30", "A new story", "Story", "ACME-2")],
                        [jira_issue("ACME-40", "A feature moved in", "Feature", "ACME-1", level=1)],
-                       [jira_issue("ACME-12", "An outside blocker moved in", "Story", "ACME-2")]):
+                       [jira_issue("ACME-12", "An outside blocker moved in", "Story", "ACME-2")],
+                       [jira_issue("ACME-41", "A feature under the records", "Feature", "ACME-3", level=1)]):
             with self.subTest(key=issues[0]["key"]):
                 self.assertIn("run a full import", self.refused(self.pages(issues), delta=True, window=15))
                 self.assertEqual((self.dir / "jira" / "snapshot.json").read_text(), before)
         sub = jira_issue("ACME-31", "Unit tests", "Sub-task", "ACME-6", level=-1)
+        record = jira_issue("ACME-32", "H-1: A checklist item", "Task", "ACME-3")
         moved_out = jira_issue("ACME-10", "Ten", "Story", "ACME-77")
         moved_within = jira_issue("ACME-11", "Eleven", "Bug", "ACME-3", blocks=[("ACME-12", "indeterminate")])
         with contextlib.redirect_stdout(io.StringIO()):
-            orch.cmd_jira_import(self.pages([sub, moved_out, moved_within]), delta=True, window=15)
+            orch.cmd_jira_import(self.pages([sub, record, moved_out, moved_within]), delta=True, window=15)
         tree = orch.fetch_tree()
         self.assertEqual((tree["ACME-31"]["parent"], tree["ACME-11"]["parent"]), ("ACME-6", "ACME-3"))
+        self.assertTrue(tree["ACME-32"]["record"], "a new record may enter in a delta, and is never queued")
         self.assertNotIn("ACME-10", tree)
 
     def test_a_delta_asks_for_outside_blockers_and_takes_their_status(self):
