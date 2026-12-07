@@ -964,6 +964,23 @@ class TickSafety(RunDir):
         orch.tick()
         self.assertTrue((orch.DIR / "state.json").exists())
 
+    def test_a_spawn_that_fails_after_its_item_started_keeps_its_slot(self):
+        self.cfg.update(max_active=1, items=[{"n": n, "lane": "code", "parent": 1, "slug": f"s{n}"} for n in (5, 6, 7)])
+        (self.dir / "config.json").write_text(json.dumps(self.cfg))
+        orch.configure(str(self.dir))
+        self.stub_tick()
+        tried = []
+
+        def spawn(it, rt):
+            tried.append(it["n"])
+            rt.update({"status": "active", "session": f"sid{it['n']}"})
+            raise RuntimeError("refusing to send without a valid target")
+
+        orch.spawn = spawn
+        orch.end_of_tick_checks = lambda *a: None
+        orch.tick()
+        self.assertEqual(tried, [5], "the next tick restarts #5, so it still counts against max_active")
+
 
 class BudgetIsolation(RunDir):
     def test_a_billing_refusal_keeps_credits_and_disk_and_reports_once(self):

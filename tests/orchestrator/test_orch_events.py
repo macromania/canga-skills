@@ -715,6 +715,22 @@ class ReviewJobs(Run):
         self.assertFalse(any(x.startswith(("RESTARTED", "REVIEW_JOB")) for x in out), out)
         self.assertIsNotNone(json.loads(orch.role_file("reviewer").read_text())["job"])
 
+    def test_a_job_whose_workspace_went_too_restarts_in_a_new_one(self):
+        orch.workspaces = lambda: {WS: {"ref": "workspace:1", "name": "Reviewer A jobs"}}
+        self.tick()
+        rec = json.loads(orch.role_file("reviewer").read_text())
+        rec["job"]["started_at"] = ago(10)
+        orch.role_file("reviewer").write_text(json.dumps(rec))
+        orch.session_alive = lambda sid: False
+        orch.workspaces = lambda: {}  # the multiplexer closed, and its workspaces with it
+        orch.new_workspace = lambda name, desc, cwd: ("workspace:2", WS2)
+        self.sent.clear()
+        out, attention = self.tick()
+        self.assertIn("RESTARTED Reviewer A: its review job for #7", out)
+        self.assertEqual(attention, [])
+        self.assertEqual([ws for ws, _ in self.sent], [WS2])
+        self.assertEqual(json.loads(orch.role_file("reviewer").read_text())["workspace"], WS2)
+
 
 def pull(number, head, state="open", merged=False):
     return {"number": number, "state": state, "draft": False, "html_url": f"https://github.com/o/r/pull/{number}",

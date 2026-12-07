@@ -385,13 +385,13 @@ class Tmux(Mux):
 
 class Herdr(Mux):
     """herdr, the multiplexer for coding agents, on macOS or Linux. Each target is a herdr workspace, addressed
-    by its root pane (`w3:p1`); herdr never reuses those ids. `herdr_session` names a session other than the
-    default, for an orchestrator that runs outside herdr. Its server must be running: start herdr, or
-    `herdr server` for a headless one."""
+    by its root pane (`w3:p1`, or `wA:p1` after `w9`); herdr never reuses those ids. `herdr_session` names a
+    session other than the default, for an orchestrator that runs outside herdr. Its server must be running:
+    start herdr, or `herdr server` for a headless one."""
 
     name = "herdr"
     binary = "herdr"
-    id_re = re.compile(r"w\d+:p\d+")
+    id_re = re.compile(r"w[0-9A-Za-z]+:p[0-9A-Za-z]+")  # past w9 herdr counts on in letters: wA, wB, ...
     enter_delay = 0
 
     def cli(self, *args, check=True):

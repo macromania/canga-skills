@@ -4113,7 +4113,9 @@ def tick(roles=True):
             out.append(spawn(it, rt))
         except RuntimeError as e:
             attention.append(f"ATTENTION {ref(n)}: spawn failed: {e}")
-            continue
+            if rt.get("status") != "active":
+                continue
+            # It failed after it became active, so the next tick restarts it: it keeps its slot.
         slots -= 1
         lane_count[lane] = lane_count.get(lane, 0) + 1
 
@@ -5055,6 +5057,15 @@ def stop_and_wait(ws, sid, seconds=20):
     return not session_alive(sid)
 
 
+def open_review_workspace(slot, rec):
+    """A new workspace for a Reviewer slot's jobs, recorded in `rec`. Named after the run folder: two runs on
+    one epic would otherwise show two "Reviewer A #<epic>"."""
+    name = f"{ROLE_LABELS[slot]} jobs · {DIR.name}"
+    ws_ref, ws = new_workspace(name, f"{ROLE_LABELS[slot]}: one review job at a time for epic {ref(CFG['epic'])}", CFG["main_checkout"])
+    rec.update(ref=ws_ref, workspace=ws, name=name)
+    return ws
+
+
 def start_review_job(st, slot, p, head, rec):
     """Start a fresh Reviewer session in the slot's workspace for PR `p` at `head`: the head the decision to
     review was made at. It reads no head of its own: a second read could find another one, and the job would
@@ -5105,10 +5116,7 @@ def start_review_job(st, slot, p, head, rec):
     ws = wsid(rec.get("workspace"))
     new_ws = not ws or ws not in workspaces()
     if new_ws:
-        # Named after the run folder: two runs on one epic would otherwise show two "Reviewer A #<epic>".
-        name = f"{ROLE_LABELS[slot]} jobs · {DIR.name}"
-        ws_ref, ws = new_workspace(name, f"{ROLE_LABELS[slot]}: one review job at a time for epic {ref(CFG['epic'])}", CFG["main_checkout"])
-        rec.update(ref=ws_ref, workspace=ws, name=name)
+        ws = open_review_workspace(slot, rec)
     else:
         prev = rec.get("last_session")
         if prev and session_alive(prev) and not stop_and_wait(ws, prev):
@@ -5238,6 +5246,11 @@ def review_jobs(st, out, attention, deep=True, deal=True):
                 continue
             if not DRY:
                 try:
+                    if not ws or ws not in workspaces():
+                        # Its workspace went with the process, as when the multiplexer closes or changes.
+                        ws = open_review_workspace(slot, rec)
+                        save_json(role_file(slot), rec)
+                        time.sleep(2)
                     launch(ws, role_cmd(slot, {"session": job["session"]}, False,
                                       shlex.quote(f"You were restarted. Continue the job in {job['brief']}."), brief=job["brief"]),
                            f"review-{pr_n}")

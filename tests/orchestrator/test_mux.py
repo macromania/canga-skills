@@ -268,6 +268,12 @@ class TmuxContract(Contract, unittest.TestCase):
 class HerdrContract(Contract, unittest.TestCase):
     cls, good, self_env = mux.Herdr, "w3:p1", "HERDR_PANE_ID"
 
+    def test_ids_past_w9_carry_letters(self):
+        m = self.make()
+        self.assertTrue(all(m.valid(x) for x in ("wA:p1", "wK:p1", "w1Z:pB")))
+        m.send_line("wA:p1", "x")
+        self.assertEqual(self.cli.argv(), [["herdr", "pane", "run", "wA:p1", "x"]])
+
     def test_one_call_pastes_and_enters(self):
         m = self.make()
         m.send_line("w3:p1", "-leading dash\nand more")
