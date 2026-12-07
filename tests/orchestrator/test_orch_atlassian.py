@@ -1307,7 +1307,7 @@ class MergeQueue(Atlassian):
         self.set_routes()
 
     def set_routes(self, pr=None, comments=None, tasks=None, statuses=None, queue_state="ACTIVE", entries=None,
-                   pr_seq=None, task=None):
+                   pr_seq=None, task=None, task_code=200):
         self.routes = []
         self.route("GET", r"/2\.0/user$", {"uuid": ACCOUNT})
         body = {**self.pr_body(5, sha=self.head), "participants": [], **(pr or {})}
@@ -1319,7 +1319,7 @@ class MergeQueue(Atlassian):
         self.route("GET", QPATH, {"values": entries or []})
         self.route("GET", r"/merge-queues\?|/merge-queues$", {"values": [
             {"uuid": QUEUE, "state": queue_state, "target_branch": {"name": "main"}}]})
-        self.route("GET", r"/merge/task-status/", task or {"task_status": "SUCCESS"})
+        self.route("GET", r"/merge/task-status/", task or {"task_status": "SUCCESS"}, status=task_code)
         self.route("POST", r"/pullrequests/5/merge\?async=true$", {}, status=202,
                    headers={"Location": f"https://api.bitbucket.org{REPO_API}/pullrequests/5/merge/task-status/t-1"})
         self.route("DELETE", QPATH + r"/5$", {}, status=204)
@@ -1470,6 +1470,22 @@ class MergeQueue(Atlassian):
             **orch.merge_queue_records()["5"], "state": "left"}})
         self.step()
         self.assertEqual(len(self.merge_posts()), 2, "once per command")
+
+    def test_a_task_that_ended_in_an_error_is_followed_as_ended(self):
+        # Bitbucket answers 400 with the reason once a queue task failed: its queue build failed, or a PR ahead of it
+        # conflicts with it.
+        ended = {"type": "error", "error": {"message": "The merge queue pipeline failed"}}
+        self.step()
+        self.set_routes(task=ended, task_code=400)
+        out, _ = self.step()
+        self.assertIn("MERGE_WAIT #5: not in the queue; checking again next tick", out)
+        _, attention = self.step()
+        self.assertTrue([x for x in attention if x.startswith(f"MERGE_LEFT: #5 left the queue at {self.head[:9]}")])
+        orch.write_private_json(orch.merge_queue_file(), {"5": {
+            "pr": 5, "head": "d" * 40, "state": "queued", "item": "ACME-4",
+            "task_url": f"https://api.bitbucket.org{REPO_API}/pullrequests/5/merge/task-status/t-1"}})
+        out, _ = self.step()
+        self.assertIn(f"MERGE_WAIT #5: a push took it out of the queue; {self.head[:9]} goes through the gates again", out)
 
     def test_a_push_as_it_is_queued_takes_it_out_again(self):
         moved = {**self.pr_body(5, sha="d" * 40), "participants": []}

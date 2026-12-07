@@ -2454,6 +2454,19 @@ def bb_queue_entries(q):
             if isinstance(e, dict)}
 
 
+def queue_task(rec):
+    """The merge task's status, or {} when there is no task or it ended with an error: Bitbucket answers 400 once a
+    queue build failed or a PR ahead in the queue conflicts with it."""
+    if not rec.get("task_url"):
+        return {}
+    try:
+        return bb_api("GET", rec["task_url"]) or {}
+    except BitbucketError as e:
+        if e.status == 400:
+            return {}
+        raise
+
+
 def written_after(x, since):
     """Whether a comment or task was written after `since`; anything counts when there is no `since`, or a time
     doesn't parse."""
@@ -2622,8 +2635,8 @@ def bb_merge_step(st, items, out, attention):
                                      f"Bitbucket, the PR is in no queue, and its head is now {pr['headSha'][:9]}; check "
                                      f"it, then `orch.py merge-retry {p}`")
                     continue
-                task = bb_api("GET", rec["task_url"]) if rec.get("task_url") else {}
-                if str((task or {}).get("task_status") or "").upper() == "PENDING":
+                task = queue_task(rec)
+                if str(task.get("task_status") or "").upper() == "PENDING":
                     out.append(f"MERGE_WAIT #{p}: its head moved, and Bitbucket may still add it to the queue; checking "
                                "again next tick")
                     continue
@@ -2643,8 +2656,8 @@ def bb_merge_step(st, items, out, attention):
                 attention.append(f"MERGE_UNSURE #{p}: the merge call at {rec['head'][:9]} may not have reached Bitbucket, "
                                  f"and the PR is in no queue; check it, then `orch.py merge-retry {p}`")
                 continue
-            task = bb_api("GET", rec["task_url"]) if rec.get("task_url") else {}
-            if str((task or {}).get("task_status") or "").upper() == "PENDING":
+            task = queue_task(rec)
+            if str(task.get("task_status") or "").upper() == "PENDING":
                 out.append(f"MERGE_WAIT #{p}: Bitbucket hasn't added it to the queue yet")
                 continue
             rec["absent"] = int(rec.get("absent") or 0) + 1
