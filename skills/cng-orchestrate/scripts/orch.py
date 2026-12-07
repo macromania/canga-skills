@@ -1917,7 +1917,8 @@ def bb_open_blocking_threads(p, comments=None):
     findings = authentic_findings(comments, verified)
     count = 0
     for c in comments:
-        if c.get("parent") or c.get("resolution") or c["id"] in summaries or not bb_trusted(bb_author(c)):
+        # The comment list gives a resolved comment `"resolution": {}`, which is falsy; unresolved is null.
+        if c.get("parent") or c.get("resolution") is not None or c["id"] in summaries or not bb_trusted(bb_author(c)):
             continue
         if c["id"] in findings and not findings[c["id"]]:
             continue

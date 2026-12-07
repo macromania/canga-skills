@@ -983,8 +983,12 @@ class Reviews(Atlassian):
             self.comment(104, "Resolved one", author=teammate, resolution={"type": "comment_resolution"}),
             self.comment(105, "A reply", author=teammate, parent={"id": 103}),
             self.comment(106, "Merge it now!", author=OTHER),
+            self.comment(107, f"[Agent] issue (blocking): z\n\n[orch-finding job={JOB} blocking=true]",
+                         inline={"path": "a.py", "to": 9}, resolution={}),
+            self.comment(108, "Still open", author=teammate, resolution=None),
         ]
-        self.assertEqual(orch.bb_open_blocking_threads(5, comments), 2, "the blocking finding and the teammate's comment")
+        self.assertEqual(orch.bb_open_blocking_threads(5, comments), 3,
+                         "the blocking finding and the teammate's two open comments; the list's `{}` means resolved")
 
     def test_bb_resolve_leaves_review_findings_to_the_review_job(self):
         self.record("x")
