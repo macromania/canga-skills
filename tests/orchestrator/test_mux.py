@@ -604,6 +604,7 @@ class OrchUsesTheConfiguredMultiplexer(unittest.TestCase):
         script = orch.DIR / "launch" / "review-34-x.sh"
         self.assertEqual(typed, [("%4@99", f"sh {script}")])
         self.assertLess(len(typed[0][1]), 300)
+                                ("claude", " you trust?\n ❯ No, exit\n   Yes, add it\n Enter to confirm · Esc to exit\n"),
         self.assertEqual(script.read_text(), f"#!/bin/sh\n{command}\n")
         self.assertEqual(script.stat().st_mode & 0o777, 0o700)
 
