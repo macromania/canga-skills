@@ -1673,9 +1673,11 @@ class ReviewFixes(Atlassian):
         git("push", "-q", "origin", "main")
         sha = git("rev-parse", "HEAD")
         merged = {**self.pr_body(9, sha="a" * 40, state="MERGED"), "merge_commit": {"hash": sha[:12]}}
-        self.route("GET", r"/pullrequests\?state=MERGED", {"values": [
+        # Bitbucket ignores the `state` parameter when `q` is set, so the state goes in `q`.
+        self.route("GET", r"/pullrequests\?q=state%20%3D%20%22MERGED%22%20AND%20updated_on", {"values": [
             merged, self.pr_body(10, branch="someone/fix", sha="a" * 40, state="MERGED"),
-            {**self.pr_body(11, sha="a" * 40, state="MERGED", repo="someone/example-repo")}]})
+            {**self.pr_body(11, sha="a" * 40, state="MERGED", repo="someone/example-repo")},
+            self.pr_body(12, branch="x/ACME-6/six", sha="a" * 40)]})
         orch.credits_by_model = lambda ids, store=None: {}
         r = orch.run_report({"items": {}, "started_at": ago(60)})
         self.assertEqual((r["prs_merged"], r["lines_added"], r["lines_removed"], r["files_changed"]), (1, 4, 1, 2))

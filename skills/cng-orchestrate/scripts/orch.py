@@ -1704,11 +1704,12 @@ def merge_numstat(short):
 
 def bb_merged_prs(since):
     """The run's merged PRs updated since `since`, with their line counts from local git, for the finish report.
-    Bitbucket's diffstat answers with a redirect, which `bb_api` never follows."""
+    Bitbucket's diffstat answers with a redirect, which `bb_api` never follows. Bitbucket ignores the `state`
+    parameter when `q` is set, so the state goes in `q`, and each PR's own state is checked again."""
     found, fetched = [], False
-    for d in bb_pages("pullrequests", [("state", "MERGED"), ("q", f"updated_on >= {since[:10]}"), ("pagelen", "50")]):
+    for d in bb_pages("pullrequests", [("q", f'state = "MERGED" AND updated_on >= {since[:10]}'), ("pagelen", "50")]):
         branch = ((d.get("source") or {}).get("branch") or {}).get("name") or ""
-        if not bb_same_repo(d) or not key_from_branch(branch) or not isinstance(d.get("id"), int):
+        if d.get("state") != "MERGED" or not bb_same_repo(d) or not key_from_branch(branch) or not isinstance(d.get("id"), int):
             continue
         if not fetched:
             with contextlib.suppress(RuntimeError):
