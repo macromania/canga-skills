@@ -207,7 +207,7 @@ class SlowPhase(RunDir):
 class KeptWorktrees(RunDir):
     def test_retried_until_the_process_leaves(self):
         results = iter([orch.RETRY_WORKTREE[0], " (worktree removed)"])
-        orch.remove_clean_worktree = lambda wt: next(results)
+        orch.remove_clean_worktree = lambda wt, base=None: next(results)
         st = {"items": {"5": {"status": "done", "worktree": "/w", "worktree_pending": 0}}}
         out, attention = [], []
         orch.retry_kept_worktrees(st, out, attention)
@@ -217,7 +217,7 @@ class KeptWorktrees(RunDir):
         self.assertNotIn("worktree_pending", st["items"]["5"])
 
     def test_gives_up_after_the_limit_and_says_so(self):
-        orch.remove_clean_worktree = lambda wt: orch.RETRY_WORKTREE[0]
+        orch.remove_clean_worktree = lambda wt, base=None: orch.RETRY_WORKTREE[0]
         st = {"items": {"5": {"status": "done", "worktree": "/w", "worktree_pending": orch.MAX_WORKTREE_RETRIES - 1}}}
         out, attention = [], []
         orch.retry_kept_worktrees(st, out, attention)
@@ -225,7 +225,7 @@ class KeptWorktrees(RunDir):
         self.assertNotIn("worktree_pending", st["items"]["5"])
 
     def test_changes_found_later_are_reported_not_retried(self):
-        orch.remove_clean_worktree = lambda wt: " (worktree kept: changes or untracked files)"
+        orch.remove_clean_worktree = lambda wt, base=None: " (worktree kept: changes or untracked files)"
         st = {"items": {"5": {"status": "done", "worktree": "/w", "worktree_pending": 2}}}
         out, attention = [], []
         orch.retry_kept_worktrees(st, out, attention)
@@ -1044,6 +1044,41 @@ class ConfigEdits(RunDir):
         item = json.loads((self.dir / "config.json").read_text())["items"][0]
         self.assertEqual((item["after"], item["early_start"]), ([], True))
 
+    def test_unblock_takes_over_from_an_edit(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            orch.cmd_edit(5, after=[6], early=False)
+            orch.cmd_unblock(5, [7], True)
+        orch.configure(str(self.dir))
+        _, items = orch.load_all()
+        self.assertEqual((items[0]["after"], items[0]["early_start"]), ([7], True))
+
+
+class Fold(RunDir):
+    def test_a_folded_github_issue_asks_for_its_close_once_the_one_it_went_into_closed(self):
+        st = {"items": {"5": {"status": "active"}, "6": {"status": "held", "held_why": "folded into #5",
+                                                        "folded": {"into": 5, "at": ago(5)}}}}
+        attention = []
+        self.assertFalse(orch.fold_pass(st, {5: {"state": "OPEN"}, 6: {"state": "OPEN"}}, attention))
+        self.assertEqual((attention, st["items"]["6"]["status"]), ([], "held"))
+        self.assertTrue(orch.fold_pass(st, {5: {"state": "CLOSED"}, 6: {"state": "OPEN"}}, attention))
+        self.assertEqual(attention, ["ATTENTION #6: folded into #5, which closed; close it"])
+        self.assertEqual((st["items"]["6"]["status"], st["items"]["6"]["closed_why"]), ("done", "folded into #5"))
+        attention = []
+        self.assertFalse(orch.fold_pass(st, {5: {"state": "CLOSED"}, 6: {"state": "CLOSED"}}, attention))
+        self.assertEqual(attention, [])
+
+    def test_release_or_a_new_hold_undoes_a_fold(self):
+        (self.dir / "state.json").write_text(json.dumps({"items": {"6": {"status": "triage", "title": "Six"}}, "extra": []}))
+        with contextlib.redirect_stdout(io.StringIO()):
+            orch.cmd_fold(6, 5)
+            self.assertIn("folded", orch.load_all()[0]["items"]["6"])
+            orch.cmd_release(6)
+            self.assertNotIn("folded", orch.load_all()[0]["items"]["6"])
+            orch.cmd_fold(6, 5)
+            orch.cmd_hold(6, "a person decides")
+        rt = orch.load_all()[0]["items"]["6"]
+        self.assertEqual((rt["held_why"], "folded" in rt), ("a person decides", False))
+
 
 class OwnerReviewIssues(RunDir):
     def test_indexes_and_the_checklist_are_held_not_triaged(self):
@@ -1546,7 +1581,7 @@ class DryRun(RunDir):
     def test_a_dry_tick_leaves_kept_worktrees_alone(self):
         orch.DRY = True
         called = []
-        orch.remove_clean_worktree = lambda wt: called.append(wt) or " (worktree removed)"
+        orch.remove_clean_worktree = lambda wt, base=None: called.append(wt) or " (worktree removed)"
         st = {"items": {"5": {"status": "done", "worktree": "/w", "worktree_pending": 0}}}
         orch.retry_kept_worktrees(st, [], [])
         self.assertEqual(called, [])

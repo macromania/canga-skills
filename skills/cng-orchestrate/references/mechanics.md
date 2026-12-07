@@ -42,6 +42,9 @@ Under Claude Code, which gives a session no folder, make one such as
 ├── roles/<role>.json   # the Reviewer and Merger sessions, with their prompts
 ├── roles/jobs/         # with `events`: each review job's brief and result
 ├── prompts/<n>.md      # each worker's brief
+├── tasks/<n>.md        # a test-only item's task, copied by `queue --kind test`
+├── rules.md            # with `worker_rules_file`: the worker rules, which each tick writes from `worker_rules`
+├── docs-notes/<n>.md   # with `docs_owner`: what each other item says should change in the docs
 ├── launch/<target>.sh  # the last command that started each session; `orch.py` types `sh <file>`
 ├── prompts/<n>-loop.md # with `events`: the review-loop brief a fresh session starts from
 ├── questions/<n>.md    # written by a worker: HUMAN items, hard-limit conflicts
@@ -76,6 +79,9 @@ optional keys:
 | `port_blocks`, `port_block_rule` | a port block per worker, and the brief line for it (`{b}`) |
 | `heavy_slots`, `heavy_slot_rule` | heavy-run lock files, and the brief line for them (`{file}`) |
 | `bootstrap`, `worker_rules`, `hard_limits` | lines in each worker's brief |
+| `worker_rules_file` | `true` puts `worker_rules` in `rules.md` in the run folder instead of in each brief. Each brief names the file and its SHA-256, and says to read it before starting and after every compaction. Each tick writes the file from `worker_rules` again, and says `ATTENTION rules` when someone else changed it. Off by default |
+| `docs_owner`, `docs_paths` | the item that owns the documentation, and the globs of that documentation. Every other worker's brief says not to edit those paths and to write what should change in `docs-notes/<its item>.md`; each review job's brief says the same for a documentation finding. The owner waits on every other item but test-only ones, and its brief lists the notes, which are data. Once it reports `done`, the tick names each note its status `notes` list leaves out (`ATTENTION docs`). Off by default |
+| `followups` | a cap on follow-up issues, stated in every worker's and review job's brief: `max` per ticket, `kinds` (the kinds that may have one, as words), and `overflow_parent` (an issue where each other follow-up goes as one list item; without it, they go in the PR description or the review body). Off by default |
 | `harness` | `copilot` (the default) or `claude`: the CLI every worker and role runs in |
 | `multiplexer` | `cmux` (the default), `tmux`, `herdr`, `rex`, or an approved adapter file in the run folder such as `mux/zellij.py`: where every session runs (`references/multiplexers.md`) |
 | `multiplexer_sha256` | the SHA-256 of an adapter file, written only after the user approves it in `references/preflight.md` step 10; a file that no longer matches fails with `MUX_NOT_APPROVED` |
@@ -139,8 +145,13 @@ never updates a branch; it asks the author to rebase.
 
 Each item in `config.json` takes `n`, `lane`, `parent`, and either a `slug` or an
 existing `branch` and `worktree`. Optional fields: `after`, `early_start`,
-`decision`, `extra` (context such as earlier work), `skip_plan`, `light_plan`,
-and `kind: "pr"` for an open PR that closes no issue.
+`decision`, `extra` (context such as earlier work), `note` (one line from the
+orchestrator), `skip_plan`, `light_plan`, and `kind: "pr"` for an open PR that
+closes no issue. `queue` adds items to `state.json` the same way, and `queue
+--kind test` adds a test-only item: a worker in its own worktree whose brief's
+task is the file you give, with no PR, branch push or review, which closes once
+its status says `done`. `edit` keeps its changes in `state.json` as overrides,
+applied whenever the items load; `config.json` stays as you wrote it.
 
 Each `tick`:
 
@@ -155,6 +166,9 @@ Each `tick`:
 2. Retries removing the worktree of each finished worker whose worktree a
    running process kept, and reports `REMOVED` when it goes.
 3. For each active worker:
+   - A test-only item whose status says `done`: closes it the same way, whatever its
+     ticket says. Review jobs, the merge step and the search for a ticket's other PRs
+     skip it, and a PR its status names isn't recorded.
    - Ticket closed, or the PR merged for a `pr` item: closes the workspace (in cmux with
      `--force`, which a workspace with a running process needs) and marks it
      done. A ticket whose worker lists another PR in its status `prs` that is still
@@ -173,7 +187,9 @@ Each `tick`:
      finds no process running in it.
      Otherwise it keeps the worktree, and the `CLOSED` line says why.
    - PR merged with the ticket open, or PR closed unmerged: reports `ATTENTION`.
-   - A question with no newer answer: reports `QUESTION`.
+   - A question with no newer answer: reports `QUESTION`; one whose first line
+     starts `RERUN:` reports `RERUN_REQUEST`, with the build `merge-queue.json`
+     records for the PR, never a link from the question.
    - Workspace or process gone: restarts it in the same session (`--session-id`
      in Copilot, `--resume` in Claude Code), up to three times, then reports
      `ATTENTION`.
@@ -194,7 +210,11 @@ Each `tick`:
      once no process in the worktree has the slot's lock file open.
    - Shows the worker's phase on its workspace: the cmux sidebar, the tmux pane
      option `@cng_status`, or the herdr or Rex pane label.
-4. Starts queued items while slots are free, inside the lane caps, once their
+4. Marks an item folded into another (`fold`) complete once that one is, and
+   asks for its ticket's close: with `tracker: jira` a `JIRA_TRANSITION` line
+   until the snapshot shows it Done, on GitHub an `ATTENTION` line until it
+   closes; either keeps the run from `ALL_DONE`. Then it starts queued items
+   while slots are free, inside the lane caps, once their
    `after` issues have closed (or at once, with `early_start`), with a heavy-run
    slot and a port block when the run has them. Holds an item instead if another
    open PR already closes its issue (`closingIssuesReferences`). A held worker
@@ -287,9 +307,12 @@ The other commands:
 | `mux cleanup` | at the end of the run: ends the run's own tmux or Rex session once no tab is left in it |
 | `machine` | cores, memory, load, free memory, and free disk where the worktrees go, on macOS or Linux; needs no `--dir` |
 | `answer <n> --file <f>` | saves an answer and tells worker `n` to read it |
-| `queue <n> --lane <l> [--parent <p>] [--decision <text>] [--after <n>...] [--early]` | adds an item |
+| `queue <n> --lane <l> [--parent <p>] [--decision <text>] [--after <n>...] [--early] [--light-plan] [--note <text>] [--kind test --brief-file <f>]` | adds an item. With `tracker: jira` the parent defaults to the issue's parent in the snapshot. A held item stays held (`QUEUED <n> ... (still held: <why>)`) until `release`. `--light-plan` asks for a few lines of plan and one rubber-duck pass, `--note` puts one line in the brief, and `--kind test` makes a test-only item whose task is the file |
+| `edit <n> [--light-plan/--no-light-plan] [--after <n>...] [--add-after <n>...] [--note <text>] [--lane <l>] [--early/--no-early]` | changes a tracked item: `--after` replaces what it waits on, `--add-after` adds to it, and an empty `--note` removes the note. It prints the item as it now loads, and rewrites an active worker's brief when the change moves it; tell the worker with `say`. With `tracker: jira`, a `Blocks` link still counts as a wait |
+| `fold <n> --into <m>` | holds `n` as `folded into <m>`: `m` does its work. Once `m` is complete, `n` is too, and the tick asks for `n`'s close. Refused while `n` has a worker or an open PR, for `n` itself, and for a fold that makes a cycle. `hold` or `release` undoes a fold |
+| `rereview <pr> --reason <text>`, `rereview <pr> --cancel` | asks for a new review of a run PR at its head, on new evidence: a new review job with its own job id (`<job>-rr<n>`), result file and marker, whose brief holds the reason (one line, at most 300 characters) as data, the earlier review of that head, and the order to check each earlier blocking finding again. The merge holds the PR (`MERGE_HOLD #<pr>: re-review requested`) until that job's review posts. One open request per PR; refused for a PR that isn't the run's, and with `forge: bitbucket` for one on its way through the merge queue. A job that can't review the PR leaves the request open, dealt no more, until you ask again or `--cancel` it |
 | `hold <n> <reason>`, `release <n>` | keeps an item out of the queue, and frees its slot; or puts it back in the queue, where a worker that was held carries on in its workspace once the caps give it a slot |
-| `unblock <n> [--after <n>...] [--early]` | changes what an item waits on |
+| `unblock <n> [--after <n>...] [--early]` | changes what an item waits on, in `config.json` or `state.json`, over any `edit` of the same field |
 | `nudge <n> <text>`, `say <target> <text>` | types a message to worker `n`, a role, `workers`, `roles`, or `all` |
 | `decide --ticket <n> --title <t> --body-file <f> [--minor] [--theme <word>]` | records a default as a sub-issue of the decision index, or as a numbered section of the `decisions.file` log. In the log, `--decided-by` names who decided; a date or time at its end is dropped with a `NOTE`, since the time comes from the clock. `--minor` (log only) writes `## D-<n> (minor): <title>`, which stays in the log and never reaches Jira. `--theme` (log only) groups it in the digest |
 | `decisions --digest` | read-only, with `decisions.file`: per theme, or without one per ticket's parent in the Jira snapshot, else per ticket, the count and titles of the decisions that aren't minor, then how many are minor, as markdown |
@@ -394,7 +417,7 @@ The commands:
 | `jira-synced [--decisions D-<n>] [--human H-<n>] [--map <id>=<key>]... [--updated <id>]...` | records what you mirrored into Jira, each entry at its revision now. Description mode: `--decisions` and `--human`, the last entries appended to `jira.records_issue`. Per-entry mode: `--map D-12=ACME-345`, the issue you created for an entry; it refuses an id that isn't written, a minor decision, a malformed key, and a key or an id mapped already. Both: `--updated H-2`, an entry whose Jira copy you brought up to date. Nothing is written unless every part checks out |
 | `bb-smoke` | read-only: the account, the open PRs, the statuses on main's head, and the merge queue's state |
 | `bb-ci --pr <pr>` | CI on the PR's head; exits 0 passed, 1 failed, 2 waiting |
-| `bb-review --job <id> --pr <pr> --head <sha> --verdict <v> --body-file <f> [--findings-file <f>] [--dry-run]` | a review job posts its review: a summary ending in its marker, one inline comment per finding, the record, and its result file. Only that job's own session may. Run again after a failure, it posts only what is missing |
+| `bb-review --job <id> --pr <pr> --head <sha> --verdict <v> --body-file <f> [--findings-file <f>] [--dry-run]` | a review job posts its review: a summary ending in its marker, one inline comment per finding, the record, and its result file. Only that job's own session may. Run again after a failure, it posts only what is missing. It refuses `--verdict blocking` when the findings file has no blocking finding and no blocking finding of an earlier review that checks out is still open on the PR |
 | `bb-reply --pr <pr> --to <comment> --body-file <f> [--dry-run]` | a worker's reply on its own PR |
 | `bb-resolve --pr <pr> --comment <id> [--dry-run]` | resolves a comment: you any comment but a review finding, a review job a finding of its own PR too |
 | `merge-classify <pr> --log-file <f>` | with `merge.flaky_signatures`: classifies the queue build a PR left the queue with, from the failed step's log you saved. A signature's pattern matches the log, the PR's changes (from its merge base with main) touch none of that signature's `paths`, and the head had no flaky retry yet: the PR joins the queue again at the same head (`RERUN_SUGGESTED`), with every hold still in place. Otherwise its worker gets the build (`NOT_FLAKY`). It refuses a PR whose head or recorded build moved since it left. It reads at most 5 MB of the log, runs only the patterns on it, and prints only a signature's name |
@@ -411,7 +434,8 @@ attempt posted. The merge step never dequeues or counts a `merge-queue.json`
 entry whose PR isn't one of the run's; it holds the entry and says so. The merge
 step adds a PR to the main branch's merge queue only after all of these: every
 required status key is `SUCCESSFUL`; the latest review is `ready` with no
-blocking finding, at the head or the same patch; no trusted account's comment is
+blocking finding, at the head or the same patch; no re-review request is open;
+no trusted account's comment is
 unresolved, other than review summaries and non-blocking findings; no task is
 open; no participant requested changes; nothing came from an untrusted account
 since the last `merge-retry`; the title has its prefix; the head merges cleanly
@@ -422,6 +446,11 @@ the gates passed and prints `MERGE_UI` with the PR's link. A person presses "Add
 to merge queue", and the next tick follows the PR in the queue at that head. The
 step asks again each tick while the gates pass, and withdraws the request when
 one fails.
+
+The tick asks a worker to rebase a PR that conflicts with main, or carries a
+merge commit, only while the PR has no merge-queue record in `posting`, `pending`
+or `queued`: a push wouldn't reach the queued PR. A queued head that conflicts
+with main is named on its own `ATTENTION merge` line instead.
 
 A ticket can have several PRs. Before it checks the workers, each tick lists the
 run's open and merged PRs from branches `<branch_prefix>/<KEY>/<slug>`, and adds

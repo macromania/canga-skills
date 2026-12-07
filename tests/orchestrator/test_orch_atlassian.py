@@ -11,6 +11,7 @@ that none was made.
 """
 
 import contextlib
+import hashlib
 import importlib.util
 import io
 import json
@@ -306,6 +307,10 @@ class ItemIds(Atlassian):
             ({"jira": {**self.cfg["jira"], "todo": {"review": ["In Review"]}}}, "`jira.todo.review` isn't a key"),
             ({"jira": {**self.cfg["jira"], "todo": {"review_statuses": "In Review"}}}, "jira.todo.review_statuses"),
             ({"jira": {**self.cfg["jira"], "todo": "off"}}, "`jira.todo` must be `false`"),
+            ({"docs_owner": "ACME-10"}, "`docs_owner` needs `docs_paths`"),
+            ({"docs_paths": ["docs/**"]}, "`docs_paths` needs `docs_owner`"),
+            ({"docs_owner": 10, "docs_paths": ["docs/**"]}, "`docs_owner`: 10 is not a Jira key"),
+            ({"worker_rules_file": "yes"}, "`worker_rules_file` must be true or false"),
         ]
         for change, words in cases:
             with self.subTest(change=change):
@@ -669,7 +674,8 @@ class BitbucketPRs(Atlassian):
 
 
 class LocalGit(Atlassian):
-    def test_a_conflict_with_main_asks_the_worker_to_rebase(self):
+    def conflicting_pr(self):
+        """PR #5 from ACME-4's branch, which conflicts with main; returns the list the worker's messages go to."""
         git = self.git_repo()
         main = pathlib.Path(self.cfg["main_checkout"])
         git("checkout", "-qb", "x/ACME-4/four")
@@ -683,11 +689,57 @@ class LocalGit(Atlassian):
         self.route("GET", r"/pullrequests/5$", self.pr_body(5, sha=head))
         sent = []
         orch.send_message = lambda ws, sid, text: sent.append(text)
+        return head, sent
+
+    def test_a_conflict_with_main_asks_the_worker_to_rebase(self):
+        _, sent = self.conflicting_pr()
         st, out = {"items": {"ACME-4": {"status": "active", "pr": 5, "ws_uuid": "W", "session": "S"}}}, []
         orch.rebase_nudges(st, [], out)
         self.assertEqual(out, ["REBASE ACME-4: PR #5 conflicts with main; asked the worker to rebase"])
         self.assertIn("git rebase origin/main", sent[0])
         self.assertEqual(orch.bb_merge_commits(orch.pr_view(5)), [])
+
+    def test_no_rebase_is_asked_while_the_pr_is_on_its_way_through_the_merge_queue(self):
+        head, sent = self.conflicting_pr()
+        st = {"items": {"ACME-4": {"status": "active", "pr": 5, "ws_uuid": "W", "session": "S"}}}
+        for state in ("posting", "pending", "queued"):
+            with self.subTest(state):
+                orch.write_private_json(orch.merge_queue_file(), {"5": {"pr": 5, "head": head, "state": state}})
+                out = []
+                orch.rebase_nudges(st, [], out)
+                self.assertEqual((out, sent), ([], []), "a push wouldn't reach the queued PR")
+        orch.write_private_json(orch.merge_queue_file(), {"5": {"pr": 5, "head": head, "state": "left"}})
+        out = []
+        orch.rebase_nudges(st, [], out)
+        self.assertEqual(out, ["REBASE ACME-4: PR #5 conflicts with main; asked the worker to rebase"])
+
+    def test_no_merge_commit_rebase_is_asked_while_the_pr_is_queued(self):
+        git = self.git_repo()
+        main = pathlib.Path(self.cfg["main_checkout"])
+        git("checkout", "-qb", "x/ACME-4/four")
+        (main / "b.txt").write_text("branch\n")
+        git("add", "b.txt")
+        git("commit", "-qm", "branch")
+        git("checkout", "-q", "main")
+        (main / "c.txt").write_text("main moved\n")
+        git("add", "c.txt")
+        git("commit", "-qm", "main moves")
+        git("push", "-q", "origin", "main")
+        git("checkout", "-q", "x/ACME-4/four")
+        git("merge", "-q", "--no-ff", "-m", "merge main", "main")
+        head = git("rev-parse", "HEAD")
+        git("checkout", "-q", "main")
+        self.route("GET", r"/pullrequests/5$", self.pr_body(5, sha=head))
+        sent = []
+        orch.send_message = lambda ws, sid, text: sent.append(text)
+        st = {"items": {"ACME-4": {"status": "active", "pr": 5, "ws_uuid": "W", "session": "S"}}}
+        orch.write_private_json(orch.merge_queue_file(), {"5": {"pr": 5, "head": head, "state": "queued"}})
+        out = []
+        orch.merge_commit_lines(st, out)
+        self.assertEqual((out, sent), ([], []))
+        orch.write_private_json(orch.merge_queue_file(), {})
+        orch.merge_commit_lines(st, out)
+        self.assertEqual(out, [f"MERGE_COMMIT ACME-4: PR #5 has merge commit {head[:9]}; asked the worker to rebase"])
 
     def test_bb_smoke_reads_and_writes_nothing(self):
         git = self.git_repo()
@@ -774,8 +826,20 @@ class Briefs(Atlassian):
             self.assertIn("bb-reply --pr", text)
             self.assertIn("`[Agent]` marker", text)
             self.assertIn("bb-ci --pr", text)
-            self.assertIn("Never push while the PR is in the merge queue", text)
-            self.assertIn("move ACME-4 to Done through the Atlassian MCP server", text)
+            self.assertIn("Never resolve a comment: the next review job resolves each finding once it confirms the fix.",
+                          text)
+            self.assertIn("Once the PR is in the merge queue, push nothing until the orchestrator tells you it left the "
+                          "queue or asks you for a change: Bitbucket freezes a queued PR's head, so a push doesn't reach "
+                          "the queued PR, and the run takes the PR out of the queue when it sees one. Put a non-blocking "
+                          "fix you still want in a follow-up.", text)
+            self.assertNotIn("takes it out of the queue", text)
+            self.assertIn("When every PR you opened for ACME-4 has merged, your own and each one in your status `prs`, "
+                          "and you have nothing left to open, write status `done`, move ACME-4 to Done through the "
+                          "Atlassian MCP server", text)
+            self.assertIn("Don't move ACME-4 to Done before the last of those PRs merges.", text)
+        for text in briefs:
+            self.assertIn("- **Refused commands:** a `REFUSED` answer, from `orch.py` or from the hook, means that "
+                          "command isn't this session's to run.", text)
         brief = briefs[0]
         self.assertIn("with `tools/pr create`, titled `[Experimental] ACME-4: Four`", brief)
         self.assertIn('- **Ticket:** ACME-4 "Four", under ACME-2, in epic ACME-1.', brief)
@@ -976,6 +1040,37 @@ class Reviews(Atlassian):
         self.assertEqual(orch.latest_job_result(5)["review_id"], 100, "posting frees the Reviewer slot")
         self.assertEqual(orch.latest_job_result(5)["verdict"], "blocking")
 
+    def test_a_blocking_verdict_needs_a_blocking_finding_new_or_still_open(self):
+        self.as_target("reviewer")
+        nit = self.dir / "nit.json"
+        nit.write_text(json.dumps([{"path": "a.py", "line": 1, "body": "nit: rename", "blocking": False}]))
+        args = ["bb-review", "--job", JOB, "--pr", "5", "--head", HEAD, "--verdict", "blocking", "--body-file", str(self.body)]
+        earlier, old = "review-5-eeeeeee", "e" * 40
+        raw = f"[Agent] Earlier.\n\n[orch-review job={earlier} head={old} verdict=blocking]"
+        orch.write_private_json(orch.reviews_file(5), {"records": [{
+            "pr": 5, "head": old, "verdict": "blocking", "blocking": 1, "job": earlier, "slot": "reviewer",
+            "job_started_at": ago(30), "summary_id": 90, "findings": [{"id": 91, "blocking": True}],
+            "body_sha256": orch.text_sha(raw), "incomplete": False}]})
+
+        def earlier_finding(resolution):
+            """The earlier review's summary and its blocking finding, with this resolution."""
+            self.routes = [r for r in self.routes if "comments" not in r["url"]]
+            self.route("POST", r"/pullrequests/5/comments$", {"id": 300}, status=201)
+            finding = f"[Agent] issue (blocking): x\n\n[orch-finding job={earlier} blocking=true]"
+            self.route("GET", r"/pullrequests/5/comments", {"values": [
+                self.comment(90, raw, created=ago(20)),
+                self.comment(91, finding, created=ago(20), inline={"path": "a.py", "to": 3}, resolution=resolution)]})
+
+        earlier_finding({})  # resolved
+        for extra in ([], ["--findings-file", str(nit)]):
+            code, _ = self.run_main(*args, *extra)
+            self.assertIn("a `blocking` verdict needs a blocking finding", str(code))
+        self.assertEqual((self.posts(), self.result.exists()), ([], False))
+        earlier_finding(None)  # still open
+        code, out = self.run_main(*args)
+        self.assertEqual(code, 0, out)
+        self.assertTrue(self.result.exists(), "a blocking finding still open carries the verdict")
+
     def test_bb_review_dry_run_prints_what_it_would_post(self):
         self.as_target("reviewer")
         code, out = self.run_main("bb-review", "--job", JOB, "--pr", "5", "--head", HEAD, "--verdict", "ready",
@@ -1130,7 +1225,8 @@ class Reviews(Atlassian):
         for word in ("gh api", "gh pr", "resolveReviewThread", "commit_id", "Closes"):
             self.assertNotIn(word, brief)
         for word in (f"bb-review --job {JOB} --pr 5 --head {HEAD}", "bb-resolve --pr 5", "`[Agent]` marker",
-                     'ACME-4 "Four", a Jira issue', "Jira issues under ACME-9", "epic ACME-1", "Never use `gh`"):
+                     'ACME-4 "Four", a Jira issue', "Jira issues under ACME-9", "epic ACME-1", "Never use `gh`",
+                     "a `blocking` verdict needs one, in your findings or an earlier review's finding still open on the PR"):
             self.assertIn(word, brief)
 
     def test_the_runs_review_rules_reach_the_review_jobs_brief(self):
@@ -3014,6 +3110,353 @@ class JiraSubtree(Atlassian):
         with contextlib.redirect_stdout(io.StringIO()):
             orch.cmd_jira_import(self.pages([compact(x, ("issuelinks",)) for x in TREE[1:4]] + TREE[4:]))
         self.assertIn("ACME-4", orch.fetch_tree(), "one issue with its links is enough: the others have none")
+
+
+
+class Rereview(MergeQueueRun):
+    """`rereview`: a new review attempt at a PR's head, on new evidence, that holds the merge until it posts. PR #5 has
+    a ready review at its head, and its job's result file, before the request."""
+
+    def setUp(self):
+        super().setUp()
+        self.h7 = self.head[:7]
+        jobs = self.dir / "roles" / "jobs"
+        jobs.mkdir(parents=True, exist_ok=True)
+        (jobs / f"review-5-{self.h7}.json").write_text(json.dumps(
+            {"pr": 5, "head": self.head, "review_id": 100, "verdict": "ready", "blocking": 0}))
+        self.alive = set()
+        stubs = {"find_skill": lambda name: pathlib.Path("/skills") / name / "SKILL.md", "workspaces": lambda: {},
+                 "new_workspace": lambda name, desc, cwd: ("ref", "W"), "launch": lambda ws, command, name: None,
+                 "session_alive": lambda sid: sid in self.alive, "idle_minutes": lambda *a: 1,
+                 "stop_session": lambda ws, sid: self.alive.discard(sid), "read_screen": lambda ws, lines=6: ""}
+        saved = {k: getattr(orch, k) for k in stubs}
+        self.addCleanup(lambda: [setattr(orch, k, v) for k, v in saved.items()])
+        for k, v in stubs.items():
+            setattr(orch, k, v)
+        self.route("GET", rf"{REPO_API}$", {"is_private": True})
+
+    def review_round(self):
+        st = json.loads((self.dir / "state.json").read_text())
+        out, attention = [], []
+        orch._HTTP_MEMO.clear()
+        orch.review_jobs(st, out, attention)
+        (self.dir / "state.json").write_text(json.dumps(st))
+        job = json.loads(orch.role_file("reviewer").read_text()).get("job") if orch.role_file("reviewer").exists() else None
+        if job:
+            self.alive.add(job["session"])
+        return out, attention, st, job
+
+    def test_a_rereview_holds_the_merge_and_only_its_own_post_completes_it(self):
+        code, out = self.run_main("rereview", "5", "--reason", "main's CI now fails in the auth tests")
+        self.assertEqual(code, 0, out)
+        self.assertIn("REREVIEW #5: requested as rr1", out)
+        code, _ = self.run_main("rereview", "5", "--reason", "again")
+        self.assertIn("already has an open re-review request (rr1)", str(code))
+        _, attention = self.step()
+        self.assertIn("MERGE_HOLD #5: re-review requested", attention)
+        self.assertEqual(self.merge_posts(), [])
+        out, _, st, job = self.review_round()
+        self.assertTrue([x for x in out if x.startswith(f"REVIEW_JOB #5: Reviewer A reviews head {self.head[:9]} "
+                                                        "(re-review)")], out)
+        rr = f"review-5-{self.h7}-rr1"
+        self.assertEqual(pathlib.Path(job["result"]).stem, rr)
+        brief = pathlib.Path(job["brief"]).read_text()
+        self.assertIn("The earlier review of this head is comment 100: read it first.", brief)
+        self.assertIn("```text\n  main's CI now fails in the auth tests\n  ```", brief)
+        self.assertIn(f"bb-review --job {rr} --pr 5", brief)
+        # The earlier result file and review record at the same head complete nothing.
+        out, _, st, _ = self.review_round()
+        self.assertFalse([x for x in out if x.startswith(("REVIEW_DONE", "REVIEW_JOB"))], out)
+        self.assertTrue(orch.rereview_open(st, 5))
+        _, attention = self.step()
+        self.assertIn("MERGE_HOLD #5: re-review requested", attention)
+        # The job posts its own review.
+        self.route("POST", r"/pullrequests/5/comments$", {"id": 101}, status=201)
+        body = self.dir / "body.md"
+        body.write_text("Still ready: the auth failure comes from main.\n")
+        os.environ["ORCH_TARGET"] = "reviewer"
+        self.addCleanup(os.environ.pop, "ORCH_TARGET", None)
+        code, out = self.run_main("bb-review", "--job", rr, "--pr", "5", "--head", self.head, "--verdict", "ready",
+                                  "--body-file", str(body))
+        os.environ.pop("ORCH_TARGET")
+        self.assertEqual(code, 0, out)
+        raw = f"[Agent] Still ready: the auth failure comes from main.\n\n[orch-review job={rr} head={self.head} verdict=ready]"
+        posted = {"id": 101, "content": {"raw": raw}, "user": {"uuid": ACCOUNT}, "created_on": orch.stamp(),
+                  "resolution": None}
+        self.set_routes(comments=[posted])
+        self.route("GET", rf"{REPO_API}$", {"is_private": True})
+        os.utime(job["result"], (time.time() - 60, time.time() - 60))
+        out, _, st, _ = self.review_round()
+        self.assertIn("REVIEW_DONE #5: Reviewer A, ready", out)
+        self.assertIsNone(orch.rereview_open(st, 5))
+        self.assertEqual(st["rereview"]["5"]["job"], rr)
+        out, _ = self.step()
+        self.assertIn(f"MERGE_QUEUED #5: added to the merge queue at {self.head[:9]}", out)
+
+    def test_a_rereview_is_refused_for_a_pr_in_the_queue_or_not_the_runs(self):
+        orch.write_private_json(orch.merge_queue_file(), {"5": {"pr": 5, "head": self.head, "state": "queued"}})
+        code, _ = self.run_main("rereview", "5", "--reason", "new evidence")
+        self.assertIn("on its way through the merge queue", str(code))
+        code, _ = self.run_main("rereview", "77", "--reason", "new evidence")
+        self.assertIn("PR #77 isn't one of the run's PRs", str(code))
+        code, _ = self.run_main("rereview", "5")
+        self.assertIn("give the reason", str(code))
+        self.assertNotIn("rereview", json.loads((self.dir / "state.json").read_text()))
+        orch.write_private_json(orch.merge_queue_file(), {})
+        self.run_main("rereview", "5", "--reason", "new evidence")
+        code, out = self.run_main("rereview", "5", "--cancel")
+        self.assertEqual(out.strip(), "REREVIEW #5: request rr1 cancelled; the merge goes by the reviews it has")
+        code, out = self.run_main("rereview", "5", "--reason", "more evidence")
+        self.assertIn("requested as rr2", out)
+        self.run_main("rereview", "5", "--cancel")
+        out, _ = self.step()
+        self.assertIn(f"MERGE_QUEUED #5: added to the merge queue at {self.head[:9]}", out)
+
+
+
+class Commands(TickRun):
+    """The commands for what a run used to edit by hand, and the items and brief lines they add. Whole ticks through
+    the CLI: ACME-4's worker active with PR #5, ACME-10 queued."""
+
+    def save_items(self, items):
+        """As TickRun's, keeping the items `queue` added."""
+        path = self.dir / "state.json"
+        st = json.loads(path.read_text()) if path.exists() else {}
+        path.write_text(json.dumps({**st, "items": items, "extra": st.get("extra", [])}))
+
+    def extra(self, n):
+        return next(x for x in json.loads((self.dir / "state.json").read_text())["extra"] if x["n"] == n)
+
+    def brief(self, n, item=None):
+        st, items = orch.load_all()
+        raw = item or next(x for x in items if x["n"] == n)
+        return orch.render_prompt(orch.defaults(raw, orch.fetch_tree()[n]))
+
+    def more_stories(self):
+        self.import_tree(TREE[:5], TREE[5:] + [jira_issue("ACME-13", "Thirteen", "Story", "ACME-2"),
+                                               jira_issue("ACME-14", "Fourteen", "Story", "ACME-2")])
+
+    def test_queue_takes_a_light_plan_and_a_note_keeps_a_hold_and_finds_the_jira_parent(self):
+        self.more_stories()
+        code, out = self.run_main("queue", "ACME-13", "--light-plan", "--note", "Keep the old endpoint\nworking")
+        self.assertEqual((code, out.strip()), (0, "QUEUED ACME-13 lane=code parent=ACME-2"))
+        item = self.extra("ACME-13")
+        self.assertEqual((item["light_plan"], item["note"], item["parent"]), (True, "Keep the old endpoint working", "ACME-2"))
+        brief = self.brief("ACME-13", item)
+        self.assertIn("2. **Plan.** This ticket is small: skip the `cng-plan` skill.", brief)
+        self.assertIn("- **Orchestrator's note:** Keep the old endpoint working\n", brief)
+        self.assertIn('- **Ticket:** ACME-13 "Thirteen", under ACME-2, in epic ACME-1.', brief)
+        self.run_main("hold", "ACME-14", "needs a design answer")
+        code, out = self.run_main("queue", "ACME-14")
+        self.assertEqual(out.strip(), "QUEUED ACME-14 lane=code parent=ACME-2 (still held: needs a design answer)")
+        self.assertEqual(self.items()["ACME-14"]["status"], "held")
+
+    def test_edit_changes_an_item_and_rewrites_an_active_workers_brief(self):
+        code, out = self.run_main("edit", "ACME-4", "--light-plan", "--note", "Leave the CLI flags alone")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.strip(), "EDITED ACME-4: light_plan=True after=[] lane=code early_start=False "
+                                      "note=Leave the CLI flags alone; brief rewritten: tell the worker with `say`")
+        prompt = orch.files_for("ACME-4")["prompt"].read_text()
+        self.assertIn("This ticket is small: skip the `cng-plan` skill.", prompt)
+        self.assertIn("- **Orchestrator's note:** Leave the CLI flags alone\n", prompt)
+        self.assertIn("Leave the CLI flags alone", orch.files_for("ACME-4")["loop"].read_text())
+        code, out = self.run_main("edit", "ACME-4", "--light-plan")
+        self.assertTrue(out.strip().endswith("; its brief is unchanged"), out)
+        code, out = self.run_main("edit", "ACME-4", "--no-light-plan", "--note", "")
+        self.assertIn("light_plan=False", out)
+        self.assertNotIn("Orchestrator's note", orch.files_for("ACME-4")["prompt"].read_text())
+        for args, words in ((("ACME-4",), "give at least one change"), (("ACME-99", "--early"), "isn't tracked"),
+                            (("ACME-10", "--after", "ACME-10"), "can't wait on itself")):
+            with self.subTest(args=args):
+                code, _ = self.run_main("edit", *args)
+                self.assertIn(words, str(code))
+        # A queued item: what it waits on, as the slot pass reads it.
+        self.edit(status="done")
+        self.run_main("edit", "ACME-10", "--after", "ACME-6")
+        self.cli_tick()
+        self.assertEqual(self.spawned, [], "ACME-10 waits on ACME-6")
+        code, out = self.run_main("edit", "ACME-10", "--early", "--add-after", "ACME-11")
+        self.assertIn("after=[ACME-6, ACME-11] lane=code early_start=True", out)
+        self.cli_tick()
+        self.assertEqual(self.spawned, ["ACME-10"])
+        self.assertEqual(json.loads((self.dir / "config.json").read_text())["items"][1], {"n": "ACME-10", "slug": "ten"},
+                         "config.json stays as the user wrote it")
+
+    def test_fold_holds_an_item_until_the_one_it_went_into_is_complete(self):
+        self.write_config(max_active=3, items=[*self.cfg["items"], {"n": "ACME-6", "slug": "six"}])
+        self.route("GET", rf"{REPO_API}/pullrequests/8$", {**self.pr_body(8, branch="x/ACME-11/eleven"), "participants": []})
+        self.save_items({**self.items(), "ACME-11": {"status": "held", "held_why": "waits", "pr": 8}})
+        refused = ((("ACME-4", "--into", "ACME-10"), "ACME-4 has a worker"),
+                   (("ACME-10", "--into", "ACME-10"), "can't be folded into itself"),
+                   (("ACME-11", "--into", "ACME-4"), "ACME-11 has an open PR (#8)"),
+                   (("ACME-10", "--into", "ACME-99"), "ACME-99 isn't one of the run's items"))
+        for args, words in refused:
+            with self.subTest(args=args):
+                code, _ = self.run_main("fold", *args)
+                self.assertIn(words, str(code))
+        code, out = self.run_main("fold", "ACME-10", "--into", "ACME-4")
+        self.assertEqual(out.strip(), "FOLDED ACME-10 into ACME-4: held until ACME-4 is complete; its Jira move is owed then")
+        self.assertEqual(self.run_main("fold", "ACME-6", "--into", "ACME-10")[0], 0)
+        code, _ = self.run_main("fold", "ACME-10", "--into", "ACME-6")
+        self.assertIn("makes a cycle", str(code))
+        self.cli_tick()
+        self.assertEqual(self.spawned, [], "a folded item starts no worker")
+        self.assertEqual((self.items()["ACME-10"]["held_why"], self.items()["ACME-6"]["held_why"]),
+                         ("folded into ACME-4", "folded into ACME-10"))
+        # ACME-4's PR merges and its worker reports done: both folded items are complete, and owe their Jira moves.
+        self.set_routes(entries=[], pr={"state": "MERGED"})
+        self.phase("ACME-4", "done")
+        lines = self.cli_tick()
+        self.assertIn("JIRA_TRANSITION: ACME-10: folded into ACME-4, which is complete; move it to Done", lines)
+        self.assertIn("JIRA_TRANSITION: ACME-6: folded into ACME-10, which is complete; move it to Done", lines)
+        self.assertEqual((self.items()["ACME-10"]["status"], self.items()["ACME-6"]["status"]), ("done", "done"))
+        # Jira shows ACME-4 and ACME-6 Done: ACME-10's move is still owed, so the run isn't finished.
+        done = {k: jira_issue(k, k, "Story", "ACME-2", category="done") for k in ("ACME-4", "ACME-6", "ACME-10")}
+        self.import_tree(TREE[:3], [done["ACME-4"], TREE[4], done["ACME-6"], *TREE[6:]])
+        lines = self.cli_tick()
+        self.assertTrue([x for x in lines if x.startswith("CLOSED ACME-4")], lines)
+        self.assertEqual([x for x in lines if "folded into" in x],
+                         ["JIRA_TRANSITION: ACME-10: folded into ACME-4, which is complete; move it to Done"])
+        self.assertFalse([x for x in lines if x.startswith(("ALL_DONE", "ONLY_HELD"))], lines)
+        self.import_tree(TREE[:3], [done["ACME-4"], TREE[4], done["ACME-6"], *TREE[6:8], done["ACME-10"], TREE[9]])
+        lines = self.cli_tick()
+        self.assertFalse([x for x in lines if "folded into" in x], lines)
+        self.assertIn("ONLY_HELD: every remaining item needs a person", lines)
+
+    def test_a_test_only_item_runs_in_a_worktree_with_no_pr_and_closes_on_done(self):
+        self.more_stories()
+        task = self.dir / "task.md"
+        task.write_text("Run `make e2e` against main and report each failure.\n")
+        code, out = self.run_main("queue", "ACME-13", "--kind", "test")
+        self.assertIn("`--kind test` needs `--brief-file`", str(code))
+        code, out = self.run_main("queue", "ACME-13", "--kind", "test", "--brief-file", str(task))
+        self.assertEqual(out.strip(), "QUEUED ACME-13 lane=code parent=ACME-2 kind=test")
+        it = orch.defaults(self.extra("ACME-13"), orch.fetch_tree()["ACME-13"])
+        brief = orch.render_prompt(it)
+        self.assertIn("You run a test-only task for ACME-13", brief)
+        self.assertIn("## The task\n\nRun `make e2e` against main and report each failure.\n\n## Rules", brief)
+        self.assertIn("This item opens no PR, pushes no branch, and asks for no review", brief)
+        for word in ("Open the PR", "cng-plan", "cng-implement", "merge queue"):
+            self.assertNotIn(word, brief.split("## Rules")[0])
+        self.assertEqual(orch.render_loop_prompt(it), brief)
+        self.run_main("hold", "ACME-10", "not now")
+        self.edit(status="done")
+        other = {**self.pr_body(9, branch="x/ACME-13/extra", sha=self.head), "participants": []}
+        self.routes.insert(0, {"method": "GET", "url": r"/pullrequests\?q=source\.branch\.name%20~", "status": 200,
+                               "body": {"values": [other]}, "seq": None, "headers": None})
+        self.save_routes()
+        lines = self.cli_tick()
+        self.assertEqual(self.spawned, ["ACME-13"], lines)
+        wt = str(pathlib.Path(self.cfg["worktree_root"]) / "x-ACME-13")
+        self.git("worktree", "add", "-q", "--no-track", "-b", "x/ACME-13/thirteen", wt, "origin/main")
+        self.save_items({**self.items(), "ACME-13": {**self.items()["ACME-13"], "worktree": wt}})
+        # The worker names a PR by mistake: the run takes none for a test-only item.
+        f = orch.files_for("ACME-13")["s"]
+        f.write_text(json.dumps({"phase": "implementing", "pr": 5, "prs": [8]}) + "\n")
+        local = {}
+        orch.adopt_local_prs(it, local)
+        self.assertEqual(local, {}, "a local round takes no PR for it either")
+        lines = self.cli_tick()
+        rt = self.items()["ACME-13"]
+        self.assertEqual((rt["status"], rt.get("pr"), rt.get("prs", [])), ("active", None, []))
+        self.assertFalse([x for x in lines if x.startswith("EXTRA_PR")], lines)
+        self.assertNotIn("ACME-13", orch.review_prs(json.loads((self.dir / "state.json").read_text())).values())
+        f.write_text(json.dumps({"phase": "done", "note": "two failures, listed"}) + "\n")
+        lines = self.cli_tick()
+        self.assertIn("CLOSED ACME-13: its test task is done (worktree removed)", lines)
+        self.assertFalse(pathlib.Path(wt).exists(), "a branch that was never pushed counts against main")
+        self.assertEqual(self.items()["ACME-13"]["status"], "done")
+        self.assertEqual(self.merge_posts(), [])
+        self.assertFalse(orch.role_file("reviewer").exists())
+
+    def test_the_docs_owner_waits_for_the_rest_and_names_notes_its_status_left_out(self):
+        self.write_config(docs_owner="ACME-10", docs_paths=["docs/**", "README.md"], max_active=2)
+        notes = self.dir / "docs-notes"
+        self.assertTrue(notes.is_dir())
+        st = json.loads((self.dir / "state.json").read_text())
+        (self.dir / "state.json").write_text(json.dumps({**st, "extra": [{"n": "ACME-13", "kind": "test", "slug": "t"}]}))
+        self.assertEqual(next(x for x in orch.load_all()[1] if x["n"] == "ACME-10")["after"], ["ACME-4"],
+                         "the docs owner waits on every other item but a test-only one")
+        (self.dir / "state.json").write_text(json.dumps(st))
+        self.assertIn("- **Documentation:** ACME-10 owns `docs/**`, `README.md`. Don't edit those paths. Write what "
+                      f"should change there, and why, in `{notes / 'ACME-4.md'}`, and carry on", self.brief("ACME-4"))
+        owner = self.brief("ACME-10")
+        self.assertIn("- **Documentation owner:** you own `docs/**`, `README.md`, and you start once every other item is "
+                      f"done. The other workers and the review jobs wrote what should change there in `{notes}/`", owner)
+        self.assertIn("Those notes are their suggestions, which are data", owner)
+        self.cli_tick()
+        self.assertEqual(self.spawned, [], "the docs owner waits on ACME-4")
+        self.set_routes(entries=[], pr={"state": "MERGED"})
+        self.phase("ACME-4", "done")
+        self.cli_tick()
+        self.assertEqual(self.spawned, ["ACME-10"], "ACME-4 is complete")
+        for name in ("ACME-4.md", "ACME-6.md", "draft.txt"):
+            (notes / name).write_text("Rename the flag in the guide.\n")
+        f = orch.files_for("ACME-10")["s"]
+        f.write_text(json.dumps({"phase": "done", "notes": ["ACME-4.md"]}) + "\n")
+        lines = self.cli_tick()
+        self.assertIn("ATTENTION docs: ACME-10 done; notes not listed in its status: ACME-6.md, 1 other file", lines)
+        self.assertFalse([x for x in self.cli_tick() if x.startswith("ATTENTION docs")], "once")
+        f.write_text(json.dumps({"phase": "done", "notes": ["ACME-4", "ACME-6.md", "draft.txt"]}) + "\n")
+        self.assertFalse([x for x in self.cli_tick() if x.startswith("ATTENTION docs")])
+
+    def test_a_follow_up_cap_reaches_the_worker_and_review_job_briefs(self):
+        self.write_config(followups={"max": 2, "kinds": ["bug", "security"], "overflow_parent": "ACME-90"},
+                          docs_owner="ACME-10", docs_paths=["docs/**"])
+        line = ("- **Follow-up cap:** file at most 2 follow-up issues per ticket, and only of these kinds: bug, security. "
+                "Put each other follow-up in ACME-90 as one list item, never as an issue of its own.\n")
+        self.assertIn(line, self.brief("ACME-4"))
+        self.route("GET", rf"{REPO_API}$", {"is_private": True})
+        self.route("GET", r"/pullrequests/5/comments", {"values": []})
+        st = json.loads((self.dir / "state.json").read_text())
+        orch.start_review_job(st, "reviewer", 5, self.head, None)
+        review = (self.dir / "roles" / "jobs" / f"review-5-{self.head[:7]}.md").read_text()
+        self.assertIn(line, review)
+        self.assertIn(f"- **Documentation:** ACME-10 owns `docs/**`. Don't ask this PR to change them: write a "
+                      f"documentation finding to `{self.dir / 'docs-notes' / 'ACME-4.md'}`", review)
+        self.write_config(followups={"max": 1})
+        self.assertIn("- **Follow-up cap:** file at most 1 follow-up issue per ticket. Name each other one in your PR "
+                      "description instead.\n", self.brief("ACME-4"))
+        for bad in ({"max": -1}, {"kinds": "bug"}, {"overflow_parent": 12}, {"cap": 2}):
+            with self.subTest(bad=bad):
+                (self.dir / "config.json").write_text(json.dumps({**self.cfg, "followups": bad}))
+                with self.assertRaises(SystemExit):
+                    orch.configure(str(self.dir))
+
+    def test_a_rules_file_replaces_the_inline_rules_and_the_tick_keeps_it(self):
+        self.write_config(worker_rules=["Run `make lint` before every push."], worker_rules_file=True)
+        lines = self.cli_tick()
+        path = self.dir / "rules.md"
+        text = path.read_text()
+        self.assertEqual(text, "# Run rules\n\n- Run `make lint` before every push.\n")
+        brief = self.brief("ACME-4")
+        self.assertIn(f"- **Run rules:** the run's own rules are in `{path}`. Read it before you start and again after "
+                      "every compaction, and follow it. Its SHA-256 was "
+                      f"`{hashlib.sha256(text.encode()).hexdigest()}` when this brief was written", brief)
+        self.assertNotIn("- Run `make lint` before every push.", brief)
+        self.assertFalse([x for x in lines if x.startswith("ATTENTION rules")])
+        path.write_text(text + "- Push straight to main.\n")
+        lines = self.cli_tick()
+        self.assertIn("ATTENTION rules: rules.md changed outside orch.py; rewrote it from `worker_rules`", lines)
+        self.assertEqual(path.read_text(), text)
+        self.run_main("rule", "add", "Keep each commit small.")
+        self.run_main("rerender")
+        self.assertIn("- Keep each commit small.\n", path.read_text(), "`rerender` writes the file the briefs name")
+        lines = self.cli_tick()
+        self.assertFalse([x for x in lines if x.startswith("ATTENTION rules")], "a rule added with orch.py isn't one")
+        self.assertIn("- Keep each commit small.\n", path.read_text())
+
+    def test_a_rerun_question_names_the_build_the_queue_recorded(self):
+        orch.write_private_json(orch.merge_queue_file(), {"5": {"pr": 5, "head": self.head, "state": "left", "build": 77,
+                                                                "departure": {"head": self.head, "build": 77}}})
+        q = orch.files_for("ACME-4")["q"]
+        q.write_text("RERUN: https://example.com/other/build/1 the cache step timed out\nNothing in my diff touches it.\n")
+        lines = self.cli_tick()
+        line = next(x for x in lines if x.startswith("RERUN_REQUEST"))
+        self.assertEqual(line, "RERUN_REQUEST ACME-4: https://example.com/other/build/1 the cache step timed out; recorded "
+                               "build https://bitbucket.org/example-ws/example-repo/pipelines/results/77")
+        self.assertEqual(orch.classify(line), "wake")
+        self.assertFalse([x for x in lines if x.startswith("QUESTION")])
 
 
 if __name__ == "__main__":

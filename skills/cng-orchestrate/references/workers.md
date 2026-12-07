@@ -67,7 +67,8 @@ The script does this. Do it by hand the same way.
 
 `orch.py` writes each brief from its `PROMPT` template; read `prompts/<n>.md` for
 the exact text. A brief names the ticket, the checkout and branch, any decision
-or earlier work, and an early start's open items, then gives five steps:
+or earlier work, the orchestrator's note (`queue --note`, `edit --note`), and an
+early start's open items, then gives five steps:
 bootstrap, plan (`cng-plan`, a light plan, or none), implement
 (`cng-implement`), open the PR, and stay with the PR until it merges, on a
 15-minute schedule. With `events: true`, step 5 points at `prompts/<n>-loop.md`
@@ -75,6 +76,12 @@ instead: the loop on each wake and the same rules, with no schedule; a fresh
 review-loop session starts from that file alone. Its rules:
 
 - **GitHub account, ports, heavy-run slot, port block**, from the config.
+- **The run's rules** (`worker_rules`), one line each; with `worker_rules_file`,
+  one line instead that names `rules.md` and its SHA-256, and says to read it
+  before starting and after every compaction.
+- **Documentation** (`docs_owner`): every other worker leaves `docs_paths` alone
+  and writes what should change in `docs-notes/<its item>.md`; the owner reads
+  those notes as data and lists the ones it handled in its status `notes`.
 - **Shared database:** no migrations, seeds, or Compose against the shared rig.
 - **Decisions without waiting:** the safest sane default, recorded with
   `orch.py decide`, listed in the PR description.
@@ -99,6 +106,21 @@ review-loop session starts from that file alone. Its rules:
 - **Status:** one JSON line with `phase`, `pr`, `prs` (every other PR the worker
   opened), and `note`.
 - **Follow-up issues:** as `cng-implement` says, as sub-issues of the ticket.
+- **Follow-up cap** (`followups`): at most `max` per ticket, only of `kinds`, and
+  the rest as one list item each in `overflow_parent`, or in the PR description.
+
+With `forge: bitbucket` the brief also says: reply to review comments with
+`bb-reply` and never resolve one, because the review job resolves each finding
+it confirms fixed; once the PR is in the merge queue, push nothing until the
+orchestrator says it left the queue or asks for a change, since a push doesn't
+reach the queued PR and the run takes the PR out of the queue when it sees one,
+and put a non-blocking fix in a follow-up; move the ticket to Done only after
+every PR opened for it merged and the status says `done`; and a `REFUSED`
+answer means the command isn't the session's, so carry on without it.
+
+A test-only item (`queue --kind test --brief-file <f>`) gets a shorter brief:
+bootstrap, the task from the file, and a status `done` when it ends, with the
+same rules and no PR, branch push or review. The tick closes it on `done`.
 
 ## Talk to a worker
 
