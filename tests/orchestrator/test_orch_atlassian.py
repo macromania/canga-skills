@@ -33,7 +33,9 @@ hspec = importlib.util.spec_from_file_location("orch_hook_atlassian_under_test",
 hook = importlib.util.module_from_spec(hspec)
 hspec.loader.exec_module(hook)
 
-STUBBED = ("workspaces", "process_table", "find_skill", "credits_by_model", "disk_free_gb", "send", "send_message")
+STUBBED = ("workspaces", "process_table", "find_skill", "credits_by_model", "disk_free_gb", "send", "send_message",
+           "cmux", "read_screen", "last_activity_minutes", "stop_session", "session_alive", "new_workspace", "launch",
+           "spawn")
 REAL = {k: getattr(orch, k) for k in STUBBED}
 REAL_SLEEP = orch.time.sleep
 REAL_GIT = shutil.which("git")
@@ -80,6 +82,12 @@ if [ "$1" = credential ]; then
   echo "$*" >> "__LOG__/git-credential.log"
   printf 'protocol=https\\nhost=bitbucket.org\\nusername=x-token-auth\\npassword=%s\\n' "$(cat "__TOKEN__")"
   exit 0
+fi
+# A test that creates ls-remote.fail makes origin unreadable to `git ls-remote`.
+if [ -e "__LOG__/ls-remote.fail" ]; then
+  for a in "$@"; do
+    if [ "$a" = ls-remote ]; then echo "fatal: could not read from remote repository" >&2; exit 128; fi
+  done
 fi
 exec "__GIT__" "$@"
 """
@@ -1081,6 +1089,27 @@ class Reviews(Atlassian):
                      'ACME-4 "Four", a Jira issue', "Jira issues under ACME-9", "epic ACME-1", "Never use `gh`"):
             self.assertIn(word, brief)
 
+    def test_the_runs_review_rules_reach_the_review_jobs_brief(self):
+        self.route("GET", rf"{REPO_API}$", {"is_private": True})
+        self.route("GET", r"/pullrequests/5/comments", {"values": []})
+        orch.find_skill = lambda name: pathlib.Path("/skills") / name / "SKILL.md"
+        orch.workspaces = lambda: {}
+        orch.new_workspace = lambda name, desc, cwd: ("ref", "W")
+        orch.launch = lambda ws, command, name: None
+        self.import_tree()
+        st = json.loads((self.dir / "state.json").read_text())
+
+        def brief(**reviewers):
+            self.write_config(reviewers=reviewers)
+            orch.start_review_job(st, "reviewer2", 5, HEAD, None)
+            return (self.jobs / f"{JOB}.md").read_text()
+
+        before = brief()
+        rules = ["File at most two follow-ups per review.", "Name the test that covers each finding."]
+        outside = "- **Comments from outside:**"
+        self.assertEqual(brief(rules=rules), before.replace(outside, "".join(f"- {r}\n" for r in rules) + outside))
+        self.assertTrue(before.split(outside)[0].splitlines()[-1].startswith("- **How:**"), "no line without the key")
+
     def test_review_jobs_wait_for_auto_start(self):
         self.write_config(reviewers={"auto_start": False})
         self.route("GET", r"/pullrequests/5/comments", {"values": []})
@@ -1285,8 +1314,8 @@ class JiraRecords(Atlassian):
         self.assertTrue(title.endswith("...") and len(title) <= len("## H-1: ") + 80, "the title is still cut")
 
 
-class MergeQueue(Atlassian):
-    """The scripted merge on Bitbucket: the gates, the queue call, and following the PR in the queue."""
+class MergeQueueRun(Atlassian):
+    """A run with the scripted merge on Bitbucket, and ACME-4's PR #5 ready at the head its review passed."""
 
     def setUp(self):
         super().setUp()
@@ -1298,7 +1327,9 @@ class MergeQueue(Atlassian):
         git("add", "b.txt")
         git("commit", "-qm", "work")
         self.head = git("rev-parse", "HEAD")
+        git("push", "-q", "origin", "x/ACME-4/four")  # the step reads a queued PR's branch head on origin
         git("checkout", "-q", "main")
+        self.git = git
         self.started = ago(30)
         raw = f"[Agent] Ready.\n\n[orch-review job=review-5-{self.head[:7]} head={self.head} verdict=ready]"
         orch.write_private_json(orch.reviews_file(5), {"records": [{
@@ -1343,6 +1374,10 @@ class MergeQueue(Atlassian):
 
     def merge_posts(self):
         return [c for c in self.curl_calls() if c["method"] == "POST" and "/merge" in c["url"]]
+
+
+class MergeQueue(MergeQueueRun):
+    """The scripted merge on Bitbucket: the gates, the queue call, and following the PR in the queue."""
 
     def test_recovery_never_dequeues_or_counts_a_pr_that_isnt_the_runs(self):
         foreign = {**self.pr_body(77, branch="someone/fix", sha="b" * 40, author=OTHER), "participants": []}
@@ -1615,6 +1650,241 @@ class MergeQueue(Atlassian):
         self.assertFalse([x for x in attention if x.startswith("MERGE_UI")])
         rec = orch.merge_queue_records()["5"]
         self.assertEqual((rec["state"], rec["head_moved"]), ("queued", "d" * 40))
+
+
+WS = "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA"
+WS2 = "BBBBBBBB-BBBB-BBBB-BBBB-BBBBBBBBBBBB"
+WS3 = "CCCCCCCC-CCCC-CCCC-CCCC-CCCCCCCCCCCC"
+SID = "a0000000-0000-4000-8000-000000000004"
+IDLE_SCREEN = "Done.\n Autopilot · Allow All · / commands\n"
+BUSY_SCREEN = "Running the tests (esc to interrupt)\n Autopilot · Allow All · / commands\n"
+
+
+class Parking(MergeQueueRun):
+    """`park_in_merge_queue`: a worker whose PR only waits in the merge queue gives up its slot, and comes back first
+    when the PR leaves the queue without merging. The cases run whole ticks: the multiplexer and the sessions are
+    stubs, and the merge step reads the real origin."""
+
+    def setUp(self):
+        super().setUp()
+        self.write_config(park_in_merge_queue=True, max_active=1,
+                          items=[{"n": "ACME-4", "slug": "four"}, {"n": "ACME-10", "slug": "ten"}])
+        self.import_tree()
+        self.wt = str(pathlib.Path(self.cfg["worktree_root"]) / "x-ACME-4")
+        self.git("worktree", "add", "-q", self.wt, "x/ACME-4/four")
+        self.save_items({"ACME-4": {"status": "active", "pr": 5, "ws_uuid": WS, "ws_ref": "workspace:1", "session": SID,
+                                    "branch": "x/ACME-4/four", "worktree": self.wt, "title": "Four", "parent": "ACME-2"}})
+        self.phase("ACME-4", "pr-open")
+        self.queued()
+        self.ws = {WS: {"ref": "workspace:1", "name": "ACME-4 Four"}}
+        self.alive = {SID}
+        self.stopped, self.closed, self.launched, self.spawned = [], [], [], []
+        self.idle, self.screen = 20, IDLE_SCREEN
+        orch.workspaces = lambda: dict(self.ws)
+        orch.process_table = lambda: "\n".join(f"copilot --session-id {s}" for s in sorted(self.alive))
+        orch.cmux = self.cmux
+        orch.last_activity_minutes = lambda sid: self.idle
+        orch.read_screen = lambda ws, lines=6: self.screen
+        orch.stop_session = lambda ws, sid: self.stopped.append((ws, sid)) or self.alive.discard(sid)
+        orch.session_alive = lambda sid: sid in self.alive
+        orch.find_skill = lambda name: pathlib.Path("/skills") / name / "SKILL.md"
+        orch.new_workspace = self.new_workspace
+        orch.launch = lambda ws, command, name: self.launched.append((ws, command))
+        orch.spawn = self.spawn
+
+    def set_routes(self, entries=None, **kw):
+        super().set_routes(entries=[{"pullrequest": {"id": 5}, "status": "WAITING", "pipeline": {"build_number": 77}}]
+                           if entries is None else entries, **kw)
+        pr = {**self.pr_body(5, sha=self.head), "participants": [], **(kw.get("pr") or {})}
+        self.route("GET", r"/pullrequests\?q=source", {"values": [pr]})
+        self.route("GET", rf"{REPO_API}/pullrequests\?state=OPEN", {"values": [pr]})
+        self.route("GET", rf"{REPO_API}$", {"is_private": True})
+
+    def cmux(self, *args, check=True):
+        if args[:2] == ("workspace", "close"):
+            ws = args[args.index("--workspace") + 1]
+            self.closed.append(ws)
+            self.ws.pop(ws, None)
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    def new_workspace(self, name, description, cwd):
+        self.ws[WS3] = {"ref": "workspace:7", "name": name}
+        return "workspace:7", WS3
+
+    def spawn(self, it, rt):
+        self.spawned.append(it["n"])
+        rt.update(status="active", session=f"sid-{it['n']}", ws_uuid=WS2, ws_ref="workspace:2")
+        self.ws[WS2] = {"ref": "workspace:2", "name": it["n"]}
+        self.alive.add(rt["session"])
+        return f"SPAWNED {it['n']}"
+
+    def save_items(self, items):
+        (self.dir / "state.json").write_text(json.dumps({"items": items, "extra": []}))
+
+    def items(self):
+        return json.loads((self.dir / "state.json").read_text())["items"]
+
+    def phase(self, n, phase):
+        f = orch.files_for(n)["s"]
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps({"phase": phase}) + "\n")
+
+    def queued(self):
+        orch.write_private_json(orch.merge_queue_file(), {"5": {
+            "pr": 5, "head": self.head, "state": "queued", "task_url": None, "item": "ACME-4", "head_checked": True,
+            "absent": 0, "build": 77}})
+
+    def tick(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            return orch.tick(roles=False)
+
+    def push(self):
+        """A review fix pushed to the PR's branch while it is queued: origin has it, the PR doesn't show it."""
+        def wt(*args):
+            return subprocess.run([REAL_GIT, "-C", self.wt, *args], check=True, capture_output=True, text=True).stdout.strip()
+        (pathlib.Path(self.wt) / "c.txt").write_text("fix\n")
+        wt("add", "c.txt")
+        wt("commit", "-qm", "review fix")
+        wt("push", "-q", "origin", "x/ACME-4/four")
+        return wt("rev-parse", "HEAD")
+
+    def deletes(self):
+        return [c for c in self.curl_calls() if c["method"] == "DELETE" and c["url"].endswith("/queue/5")]
+
+    def parked(self, n="ACME-4"):
+        """ACME-4 as `park_worker` leaves it."""
+        items = self.items()
+        rt = items[n]
+        rt.update(status="parked", parked={"pr": 5, "head": self.head, "at": ago(30), "ws_ref": rt.pop("ws_ref"),
+                                           "ws_uuid": rt.pop("ws_uuid")})
+        self.save_items(items)
+        self.ws.pop(WS, None)
+        self.alive.discard(SID)
+
+    def test_a_push_to_a_queued_branch_takes_the_pr_out_until_the_pr_shows_it(self):
+        moved = self.push()
+        lines = self.tick()
+        self.assertIn(f"MERGE_BLOCKED #5: its head moved from {self.head[:9]} to {moved[:9]} on its branch while queued "
+                      "(the PR still showed the old head); took it out of the queue", lines)
+        self.assertEqual((len(self.deletes()), self.merge_posts()), (1, []))
+        self.assertFalse([x for x in lines if x.startswith("PARKED")], "its worker has a push to follow")
+        self.assertEqual((self.items()["ACME-4"]["status"], self.stopped), ("active", []))
+        # Bitbucket dropped it from the queue, and its PR still shows the queued head: it isn't queued again.
+        self.set_routes(entries=[])
+        lines = self.tick()
+        self.assertIn(f"MERGE_WAIT #5: taken out of the queue for a push the PR doesn't show yet (the PR shows "
+                      f"{self.head[:9]}, its branch is at {moved[:9]}); it goes through the gates once the two agree", lines)
+        self.assertEqual((len(self.deletes()), self.merge_posts()), (1, []))
+        moved_pr = {"source": {"branch": {"name": "x/ACME-4/four"}, "commit": {"hash": moved},
+                               "repository": {"full_name": "example-ws/example-repo"}}}
+        self.set_routes(entries=[], pr=moved_pr)
+        lines = self.tick()
+        self.assertFalse([x for x in lines if "doesn't show yet" in x])
+        self.assertEqual(json.loads((self.dir / "state.json").read_text())["merge"]["frozen_heads"], {})
+        self.assertEqual(self.merge_posts(), [], "the new head has no review yet")
+
+    def test_an_unreadable_branch_moves_nothing_and_parks_nobody(self):
+        self.push()
+        (self.logs / "ls-remote.fail").write_text("")
+        lines = self.tick()
+        self.assertIn("MERGE_WAIT #5: in the merge queue (WAITING); its branch on origin couldn't be read, so a push "
+                      "since it was queued can't be seen this tick", lines)
+        self.assertEqual((self.deletes(), self.merge_posts()), ([], []))
+        self.assertFalse([x for x in lines if x.startswith(("PARKED", "MERGE_BLOCKED"))])
+        self.assertEqual((self.items()["ACME-4"]["status"], self.stopped, self.closed), ("active", [], []))
+        self.assertFalse(orch.merge_queue_records()["5"]["head_checked"])
+
+    def test_an_idle_worker_whose_pr_waits_in_the_queue_gives_up_its_slot_but_not_its_lane(self):
+        self.write_config(lane_caps={"code": 1})
+        lines = self.tick()
+        self.assertIn(f"PARKED ACME-4: PR #5 is in the merge queue at {self.head[:9]}; session closed, worktree kept, "
+                      "slot freed", lines)
+        self.assertEqual((self.stopped, self.closed), ([(WS, SID)], [WS]))
+        rt = self.items()["ACME-4"]
+        self.assertEqual((rt["status"], rt["parked"]["ws_uuid"], rt.get("ws_uuid")), ("parked", WS, None))
+        self.assertTrue(pathlib.Path(self.wt).is_dir())
+        self.assertIn("  ACME-4 [code] parked pr=5 for=0m", lines)
+        self.assertEqual(self.spawned, [], "the slot frees for the next tick, and the lane stays taken")
+        self.tick()
+        self.assertEqual(self.spawned, [])
+        self.write_config(lane_caps={})
+        self.tick()
+        self.assertEqual(self.spawned, ["ACME-10"])
+        self.assertEqual((self.items()["ACME-4"]["status"], len(self.stopped)), ("parked", 1))
+
+    def test_a_worker_with_something_left_to_do_keeps_its_session(self):
+        cases = {
+            "a pending question": lambda rt: orch.files_for("ACME-4")["q"].write_text("Which name?\n"),
+            "a wake": lambda rt: rt.update(wake={"at": 0, "text": "a new review", "tries": 1}),
+            "other PRs": lambda rt: rt.update(prs=[6]),
+            "a busy screen": lambda rt: setattr(self, "screen", BUSY_SCREEN),
+            "less idle time": lambda rt: setattr(self, "idle", 10),
+        }
+        self.step()  # the merge pass that sees PR #5 queued at its branch head
+        it = orch.defaults({"n": "ACME-4", "slug": "four"}, orch.fetch_tree()["ACME-4"])
+        for name, change in cases.items():
+            with self.subTest(name):
+                self.idle, self.screen = 20, IDLE_SCREEN
+                orch.files_for("ACME-4")["q"].unlink(missing_ok=True)
+                rt, out = dict(self.items()["ACME-4"]), []
+                change(rt)
+                orch.park_worker(it, rt, out)
+                self.assertEqual((out, rt["status"], self.stopped), ([], "active", []))
+        self.idle, self.screen = 20, IDLE_SCREEN
+        rt = dict(self.items()["ACME-4"])
+        orch.park_worker(it, rt, [])
+        self.assertEqual(rt["status"], "parked", "with nothing left, the same worker parks")
+
+    def test_a_returned_worker_restarts_first_with_the_message_it_missed(self):
+        self.import_tree(TREE[:5], TREE[5:] + [jira_issue("ACME-13", "Thirteen", "Story", "ACME-2")])
+        self.write_config(items=[*self.cfg["items"], {"n": "ACME-13", "slug": "thirteen"}])
+        self.parked()
+        self.set_routes(entries=[])
+        self.tick()
+        self.assertEqual(self.spawned, ["ACME-10"], "a parked worker's slot is free")
+        lines = self.tick()  # its second tick out of the queue: the queue build failed
+        self.assertTrue([x for x in lines if x.startswith(f"MERGE_LEFT: #5 left the queue at {self.head[:9]}")])
+        self.assertIn("RETURNED ACME-4: PR #5 left the merge queue without merging; its worker restarts in the next "
+                      "free slot, ahead of new tickets", lines)
+        self.assertEqual(self.sent, [], "nothing is typed where its session was")
+        lines = self.tick()
+        self.assertIn("RETURNED_WAITING ACME-4: PR #5 left the merge queue without merging; no free slot yet", lines)
+        items = self.items()
+        items["ACME-10"]["status"] = "done"
+        self.save_items(items)
+        lines = self.tick()
+        self.assertIn("RESUMED ACME-4 in workspace:7: PR #5 left the merge queue without merging", lines)
+        self.assertEqual(self.spawned, ["ACME-10"], "ACME-13 waits for the next free slot")
+        ((ws, command),) = self.launched
+        self.assertEqual(ws, WS3)
+        self.assertIn(f"--session-id {SID}", command)
+        self.assertNotIn("--name", command, "the kept session resumes")
+        for words in ("Your session was closed while PR #5 waited in the merge queue, and it came back.",
+                      f"left the merge queue at {self.head[:9]} without merging",
+                      "pipelines/results/77"):
+            self.assertIn(words, command)
+        rt = self.items()["ACME-4"]
+        self.assertEqual((rt["status"], rt["ws_uuid"], "returned" in rt, "parked" in rt), ("active", WS3, False, False))
+
+    def test_a_parked_worker_closes_with_its_ticket_and_waits_out_a_merge(self):
+        self.parked()
+        self.set_routes(pr={"state": "MERGED"})
+        lines = self.tick()
+        self.assertIn("JIRA_TRANSITION: ACME-4: PR #5 merged; move it to Done", lines)
+        self.assertFalse([x for x in lines if x.startswith("RETURNED")])
+        self.assertEqual(self.items()["ACME-4"]["status"], "parked")
+        # A PR merged while out of the queue owes its Jira move too.
+        orch.write_private_json(orch.merge_queue_file(), {})
+        orch.write_private_json(orch.pending_file(), {})
+        lines = self.tick()
+        self.assertIn("JIRA_TRANSITION: ACME-4: PR #5 merged; move it to Done", lines)
+        self.assertFalse([x for x in lines if x.startswith("RETURNED")])
+        self.assertEqual(self.items()["ACME-4"]["status"], "parked")
+        self.import_tree(TREE[:3], [jira_issue("ACME-4", "Four", "Story", "ACME-2", category="done"), *TREE[4:]])
+        lines = self.tick()
+        self.assertTrue([x for x in lines if x.startswith("CLOSED ACME-4: ticket closed")], lines)
+        self.assertEqual(self.items()["ACME-4"]["status"], "done")
+        self.assertEqual(self.launched, [])
 
 
 class ReviewFixes(Atlassian):

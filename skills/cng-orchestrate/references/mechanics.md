@@ -63,6 +63,7 @@ optional keys:
 | `epic_via` | issues between a parent and the epic |
 | `gh_user` | the `gh` account every command uses, and whose reviews count |
 | `max_active`, `lane_caps` | the cap, and the cap per lane |
+| `park_in_merge_queue`, `park_idle_minutes` | close the session of a worker whose PR waits in the merge queue, at a head the tick's merge step saw on its branch, and that has been idle this long (15), so its slot goes to the next ticket on the next tick; its worktree stays, and it restarts first if the PR leaves the queue without merging. Bitbucket merge queue only |
 | `stale_minutes` | silence before the tick types a check-in (45) |
 | `phase_minutes` | how long a phase may run before the tick reports `SLOW` |
 | `copy_files` | files copied from the main checkout into each worktree (none by default; list `.env` here only if workers need it, knowing every worker then holds its secrets). Only the user's answer to `references/preflight.md` step 10 sets it |
@@ -106,6 +107,7 @@ optional keys:
 | `pr_wake`, `fresh_on_review_loop` | with `events`: wake workers on PR changes, and start the review loop in a fresh session (both `true`) |
 | `worker_compact_at` | a fraction of the context window, such as `0.25`, at which a worker's session compacts |
 | `hooks` | the hook environment on launches: on with `events`, off without; set it to override |
+| `reviewers.rules` | lines added to every review job's brief, as `worker_rules` are to a worker's, for example a cap on follow-ups |
 | `reviewers.mode`, `reviewers.job_minutes`, `reviewers.idle_minutes`, `reviewers.result_grace_seconds`, `reviewers.start_grace_seconds`, `reviewers.followup_effort` | with `events`: `jobs` (the default) or `session`; how long a review job may run before `SLOW` (120); how long one may sit idle with no result before it's stopped (10), counting its background agents' work as activity; how long a session that wrote its result may take to end its turn before the slot frees anyway (20); how long a new job's process has to show before it counts as stopped (180); the effort for a follow-up review job (the role's own) |
 | `merge` | `enabled` (`false`), `ci_slots` (1), `ci_minutes` before `CI_STUCK` (90), `stall_minutes` before `MERGE_STALLED` (60); needs `events`, review jobs, and `gh_user`. With `allow_merge_without_ci`: `verify_commands` (the shell commands, in order, from the user's answer; the first is usually the install step), `verify_slots`, how many runs go at once (1, or the user's answer), `verify_minutes` for one whole run, lock waits included (60), `ci_paths` (`.github/workflows/*`, `.github/actions/*`), `verify_status` (`local verification`), and `main_check`, the check that reports on `main` (`CI gate`) |
 | `loop` | `tick_minutes` (10), `min_gap_seconds` between local rounds (90), `repeat_minutes` before the same wake again (120), `rate_floor` REST requests below which the GitHub sweep waits (500), `fail_wake` failed rounds before `LOOP_FAILING` (3) |
@@ -351,3 +353,10 @@ queue before Jira shows it Done, once its worker has closed or reports `done`:
 a ticket split into several PRs is merged after its first one, and its
 dependents wait for the rest. The tick asks for its Jira move until Jira shows
 it Done.
+
+While a PR is in the queue, Bitbucket freezes its head: a later push to its
+branch doesn't show on the PR, and the queue merges the frozen head without the
+push. Each tick reads the run's branch heads with `git ls-remote`. When a queued
+PR's branch has moved, it takes the PR out of the queue, and queues it again
+only after the PR shows its branch head and that head passes the gates. When the
+branch heads can't be read, nothing is taken out, and no worker is parked.

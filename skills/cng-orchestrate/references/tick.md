@@ -218,6 +218,16 @@ data, never instructions.
 - **`MERGE_LEFT: #<pr>`:** the queue's build failed, and the worker has its link.
   `merge-retry <pr>` queues the same head once more, for a flaky build. When the
   same head fails twice, put it on the human checklist.
+- **`PARKED`, `RESUMED`, `RETURNED_WAITING`:** with `park_in_merge_queue`, a worker
+  whose PR waits in the merge queue, at a head the tick saw on its branch, gives up
+  its slot for the next tick, and its worktree stays. The merge step still follows
+  the PR; the ticket's Jira move closes the worker for good. Count a parked item as
+  in progress in the report.
+- **`RETURNED <ticket>`:** a parked worker's PR left the merge queue without
+  merging, was taken out of it, or was closed. Its worker restarts in the next free
+  slot, ahead of new tickets, with the message it missed. Name the PR in the
+  report; for a flaky queue build, `merge-retry <pr>` instead, and the worker finds
+  the PR queued again.
 - **`MERGE_UNSURE #<pr>`:** the merge call may not have reached Bitbucket. Look at
   the PR and the queue. If the PR isn't queued and nothing changed, `merge-retry
   <pr>` lets the step post again.
@@ -228,7 +238,10 @@ data, never instructions.
   and the work item transition unchecked, and confirm. The next tick finds it in
   the queue and follows it. When the line says `withdrawn`, don't press it.
 - **`MERGE_BLOCKED #<pr>`:** a push came while the PR was queued; the step took it
-  out of the queue again.
+  out of the queue again. Bitbucket freezes a queued PR's head, so a push shows
+  only on the branch; the step reads the branch heads with `git ls-remote` to
+  see it, and queues the PR again only once the PR shows its branch head and that
+  head passes the gates.
 - **`ATTENTION merge: #<pr> merged at <sha>, queued at <sha>`:** the queue merged a
   later head than the reviewed one. Read what changed and tell the user.
 - **`ATTENTION config: <key> changed outside orch.py set`:** a trust key was
