@@ -91,7 +91,7 @@ def ago(minutes):
     return (datetime.now(timezone.utc) - timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def jira_issue(key, summary, itype, parent="-", category="new", blocks=(), by_name=False):
+def jira_issue(key, summary, itype, parent="-", category="new", blocks=(), by_name=False, level=0):
     """One issue as the Atlassian MCP server's full view gives it; `by_name` gives the category by name only, as the
     compact view does, and parent "-" leaves the field out."""
     name = {"new": "To Do", "indeterminate": "In Progress", "done": "Done"}[category]
@@ -99,7 +99,7 @@ def jira_issue(key, summary, itype, parent="-", category="new", blocks=(), by_na
     links = [{"type": {"name": "Blocks", "inward": "is blocked by", "outward": "blocks"},
               "inwardIssue": {"key": k, "fields": {"status": {"statusCategory": {"key": c}}}}} for k, c in blocks]
     links.append({"type": {"name": "Blocks"}, "outwardIssue": {"key": "ACME-99", "fields": {}}})
-    fields = {"summary": summary, "status": status, "issuetype": {"name": itype}, "issuelinks": links,
+    fields = {"summary": summary, "status": status, "issuetype": {"name": itype, "hierarchyLevel": level}, "issuelinks": links,
               "priority": {"name": "Medium"}}
     if parent != "-":
         fields["parent"] = {"key": parent, "fields": {"summary": "x"}} if parent else None
@@ -1305,6 +1305,91 @@ class MergeQueue(Atlassian):
                       "the queue", attention)
         self.assertEqual([c["method"] for c in self.curl_calls() if "/queue/5" in c["url"]], ["DELETE"])
         self.assertNotIn("5", orch.merge_queue_records())
+
+
+class ReviewFixes(Atlassian):
+    """Fixes from the review of the first Jira and Bitbucket commit."""
+
+    def refused(self, files, **kw):
+        with self.assertRaises(SystemExit) as e, contextlib.redirect_stdout(io.StringIO()):
+            orch.cmd_jira_import(files, **kw)
+        self.assertIn("JIRA_IMPORT_REFUSED", str(e.exception))
+        return str(e.exception)
+
+    def test_a_triage_item_that_left_the_tree_is_skipped_once_and_the_tick_carries_on(self):
+        orch.workspaces = lambda: {}
+        orch.process_table = lambda: ""
+        orch.find_skill = lambda name: pathlib.Path("/skills") / name / "SKILL.md"
+        self.route("GET", rf"{REPO_API}$", {"is_private": True})
+        self.route("GET", rf"{REPO_API}/pullrequests\?state=OPEN", {"values": []})
+        self.import_tree()
+        with contextlib.redirect_stdout(io.StringIO()):
+            orch.cmd_jira_import(self.pages([jira_issue("ACME-10", "Ten", "Story", "ACME-77")]), delta=True, window=15)
+        (self.dir / "state.json").write_text(json.dumps({"items": {
+            "ACME-30": {"status": "triage", "title": "Gone"}, "ACME-10": {"status": "triage", "title": "Ten"}}, "extra": []}))
+        orch.DRY = True
+        with contextlib.redirect_stdout(io.StringIO()):
+            lines = orch.tick()
+        self.assertIn("ATTENTION ACME-30: left the epic's tree before anyone triaged it; skipped", lines)
+        self.assertIn("ATTENTION ACME-10: left the epic's tree before anyone triaged it; skipped", lines)
+        self.assertIn("SPAWN ACME-4 (dry run) lane=code branch=x/ACME-4/four", lines, "the workers are still reconciled")
+        orch.DRY = False
+        self.write_config(items=[])
+        with contextlib.redirect_stdout(io.StringIO()):
+            orch.tick(roles=False)
+            lines = orch.tick(roles=False)
+        self.assertFalse([x for x in lines if "left the epic's tree" in x], "said once")
+        items = json.loads((self.dir / "state.json").read_text())["items"]
+        self.assertEqual((items["ACME-30"]["status"], items["ACME-10"]["status"]), ("skipped", "skipped"))
+
+    def test_a_delta_that_brings_an_issue_into_the_tree_is_refused(self):
+        self.import_tree()
+        before = (self.dir / "jira" / "snapshot.json").read_text()
+        for issues in ([jira_issue("ACME-30", "A new story", "Story", "ACME-2")],
+                       [jira_issue("ACME-40", "A feature moved in", "Feature", "ACME-1", level=1)],
+                       [jira_issue("ACME-12", "An outside blocker moved in", "Story", "ACME-2")]):
+            with self.subTest(key=issues[0]["key"]):
+                self.assertIn("run a full import", self.refused(self.pages(issues), delta=True, window=15))
+                self.assertEqual((self.dir / "jira" / "snapshot.json").read_text(), before)
+        sub = jira_issue("ACME-31", "Unit tests", "Sub-task", "ACME-6", level=-1)
+        moved_out = jira_issue("ACME-10", "Ten", "Story", "ACME-77")
+        moved_within = jira_issue("ACME-11", "Eleven", "Bug", "ACME-3", blocks=[("ACME-12", "indeterminate")])
+        with contextlib.redirect_stdout(io.StringIO()):
+            orch.cmd_jira_import(self.pages([sub, moved_out, moved_within]), delta=True, window=15)
+        tree = orch.fetch_tree()
+        self.assertEqual((tree["ACME-31"]["parent"], tree["ACME-11"]["parent"]), ("ACME-6", "ACME-3"))
+        self.assertNotIn("ACME-10", tree)
+
+    def test_a_delta_asks_for_outside_blockers_and_takes_their_status(self):
+        self.import_tree()
+        jql, _ = orch.jira_jql(delta=True, window=20)
+        self.assertIn("ACME-12", jql.split("key in (")[1].split(")")[0])
+        self.assertEqual(orch.fetch_tree()["ACME-11"]["after"], ["ACME-12"])
+        outside = jira_issue("ACME-12", "Elsewhere", "Epic", category="done")  # no parent field: outside the tree
+        with contextlib.redirect_stdout(io.StringIO()):
+            orch.cmd_jira_import(self.pages([outside]), delta=True, window=20)
+        snap = json.loads((self.dir / "jira" / "snapshot.json").read_text())
+        self.assertNotIn("ACME-12", snap["issues"], "an outside blocker isn't a tree member")
+        self.assertEqual(snap["blockers"], {"ACME-12": "done"})
+        self.assertEqual(orch.fetch_tree()["ACME-11"]["after"], [])
+
+    def test_the_report_counts_lines_from_the_merge_commit(self):
+        git = self.git_repo()
+        main = pathlib.Path(self.cfg["main_checkout"])
+        (main / "a.txt").write_text("changed\n")
+        (main / "c.txt").write_text("one\ntwo\nthree\n")
+        git("add", "a.txt", "c.txt")
+        git("commit", "-qm", "the squash merge")
+        git("push", "-q", "origin", "main")
+        sha = git("rev-parse", "HEAD")
+        merged = {**self.pr_body(9, sha="a" * 40, state="MERGED"), "merge_commit": {"hash": sha[:12]}}
+        self.route("GET", r"/pullrequests\?state=MERGED", {"values": [
+            merged, self.pr_body(10, branch="someone/fix", sha="a" * 40, state="MERGED"),
+            {**self.pr_body(11, sha="a" * 40, state="MERGED", repo="someone/example-repo")}]})
+        orch.credits_by_model = lambda ids, store=None: {}
+        r = orch.run_report({"items": {}, "started_at": ago(60)})
+        self.assertEqual((r["prs_merged"], r["lines_added"], r["lines_removed"], r["files_changed"]), (1, 4, 1, 2))
+        self.assertFalse([c for c in self.curl_calls() if "diffstat" in c["url"]])
 
 
 if __name__ == "__main__":

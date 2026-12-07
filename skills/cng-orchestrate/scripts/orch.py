@@ -895,7 +895,7 @@ def jira_category(status, what):
     raise ValueError(f"{what} has no status category Jira knows (new, indeterminate, done)")
 
 
-def jira_issue_record(raw, epic):
+def jira_issue_record(raw, epic, parent_optional=False):
     """(key, record) for one issue of a search page. A malformed key or field refuses the import; extra fields
     are ignored. Every issue but the epic needs its `parent` field, even when it's null: the compact view drops it."""
     if not isinstance(raw, dict):
@@ -914,7 +914,7 @@ def jira_issue_record(raw, epic):
     if not plain_text(type_name):
         raise ValueError(f"{key} has no issue type name")
     if "parent" not in f:
-        if key != epic:
+        if key != epic and not parent_optional:
             raise ValueError(f"{key} has no `parent` field; search with view `full` and the fields {', '.join(JIRA_FIELDS)}")
         parent = None
     elif f["parent"] is None:
@@ -942,11 +942,13 @@ def jira_issue_record(raw, epic):
         status = fields.get("status")
         blocked_by.append({"key": inward["key"], "category": jira_category(status, inward["key"]) if status else None})
     status = f.get("status") or {}
+    level = itype.get("hierarchyLevel")
     return key, {"summary": CONTROL_CHARS.sub(" ", f["summary"]).strip(), "status": str(status.get("name") or ""),
-                 "category": category, "type": type_name, "parent": parent, "blocked_by": blocked_by}
+                 "category": category, "type": type_name, "parent": parent, "blocked_by": blocked_by,
+                 "level": level if isinstance(level, int) and not isinstance(level, bool) else None}
 
 
-def jira_read_pages(paths, epic):
+def jira_read_pages(paths, epic, blockers=()):
     """Every issue of one search's pages, or ValueError: a page that isn't a search result, a key on two pages, a
     count the pages don't hold, or a last page that still names a next one."""
     issues, claims, pages = {}, [], []
@@ -962,7 +964,7 @@ def jira_read_pages(paths, epic):
             raise ValueError(f"page {i - 1} says it is the last, but more pages follow")
         here = set()
         for raw in page["issues"]:
-            key, rec = jira_issue_record(raw, epic)
+            key, rec = jira_issue_record(raw, epic, parent_optional=isinstance(raw, dict) and raw.get("key") in blockers)
             if key in here:
                 raise ValueError(f"{key} is twice on page {i}")
             if key in issues:
@@ -1027,13 +1029,16 @@ def cmd_jira_import(files, delta=False, window=None):
                 raise ValueError(f"the snapshot is complete only as of {old['complete_as_of']}, so a {window:g}-minute "
                                  "delta would leave a gap; search again with `jira-jql --delta`, which picks a wide "
                                  "enough window, or run a full import")
-        issues, pages = jira_read_pages(files, CFG["epic"])
+        issues, pages = jira_read_pages(files, CFG["epic"], blockers=outside_blocker_keys(old["issues"]) if delta else ())
+        if delta:
+            delta_merge(old, issues)  # refuses an issue entering the tree before anything is written
     except ValueError as e:
         sys.exit(f"JIRA_IMPORT_REFUSED: {e}; the previous snapshot stays")
     as_of = utc_text(now - JIRA_MARGIN_SECONDS)
     if delta:
-        merged = {**old["issues"], **issues}
-        snap = {**old, "issues": merged, "count": len(merged), "complete_as_of": as_of, "imported_at": utc_text(now),
+        merged, blockers = delta_merge(old, issues)
+        snap = {**old, "issues": merged, "blockers": blockers, "count": len(merged), "complete_as_of": as_of,
+                "imported_at": utc_text(now),
                 "last_import": {"kind": "delta", "pages": pages, "issues": len(issues), "window_minutes": window}}
     else:
         snap = {"complete": True, "issues": issues, "count": len(issues), "complete_as_of": as_of,
@@ -1043,6 +1048,34 @@ def cmd_jira_import(files, delta=False, window=None):
     work = sum(1 for v in tree.values() if v["work"] and not v["record"])
     print(f"JIRA_IMPORTED: {'delta of ' if delta else ''}{len(issues)} issue(s) from {pages} page(s); the snapshot holds "
           f"{len(snap['issues'])}, {len(tree)} under the parents, {work} of them work; complete as of {as_of}")
+
+
+def outside_blocker_keys(issues):
+    """The blockers the snapshot's issues name that aren't in the snapshot themselves."""
+    return {b["key"] for v in issues.values() for b in v.get("blocked_by") or []} - set(issues)
+
+
+def delta_merge(old, issues):
+    """(issues, outside blockers) after a delta. A delta search returns what changed, not what lies under it: an
+    issue that enters the tree, new or moved in, may bring children the search never returned, so that refuses the
+    delta and asks for a full import. A Sub-task (hierarchy level -1) has no children, so it may enter. An outside
+    blocker the search returned only updates its status."""
+    outside = outside_blocker_keys(old["issues"])
+    blockers = dict(old.get("blockers") or {})
+    tree_members = {k: v for k, v in issues.items() if k in old["issues"] or k not in outside}
+    for k, v in issues.items():
+        if k not in tree_members:
+            blockers[k] = v["category"]
+    merged = {**old["issues"], **tree_members}
+    before, after = set(jira_walk(old["issues"])), jira_walk(merged)
+    entering = sorted((k for k in set(after) - before if merged[k].get("level") != -1), key=item_order)
+    # An outside blocker that moved into the tree is a tree member too.
+    entering += sorted((k for k in set(issues) - set(tree_members) if k in jira_walk({**merged, k: issues[k]})),
+                       key=item_order)
+    if entering:
+        raise ValueError(f"{', '.join(entering[:5])}{' ...' if len(entering) > 5 else ''} entered the epic's tree, and "
+                         "a delta can't bring what lies under them; run a full import (`jira-jql` with no flag)")
+    return merged, {k: c for k, c in blockers.items() if k in outside_blocker_keys(merged)}
 
 
 def jira_jql(delta=False, window=None):
@@ -1059,7 +1092,8 @@ def jira_jql(delta=False, window=None):
         raise ValueError("there is no complete snapshot; run `jira-jql` without --delta and import that search first")
     if window is None:
         window = max(1, int((time.time() - parse_ts(snap["complete_as_of"]).timestamp()) // 60) + 6)
-    keys = sorted(snap["issues"], key=item_order)
+    # The snapshot's keys bring back an issue that moved out; its blockers' keys, the statuses of those outside it.
+    keys = sorted(set(snap["issues"]) | outside_blocker_keys(snap["issues"]), key=item_order)
     known = f" OR key in ({', '.join(keys)})" if keys else ""
     return f"({tree}{known}) AND updated >= -{window}m", window
 
@@ -1080,12 +1114,14 @@ def cmd_jira_jql(delta=False, window=None):
 def jira_open_blockers(key, issues=None):
     """The issues that block `key` and aren't done. A blocker's own record decides when the snapshot has it: a
     delta brings back the blocker that moved, not every issue it blocks."""
+    snap = jira_snapshot() or {}
     if issues is None:
-        issues = (jira_snapshot() or {}).get("issues") or {}
+        issues = snap.get("issues") or {}
+    outside = snap.get("blockers") or {}  # blockers outside the tree, as the last delta search found them
     rec = issues.get(key)
     found = []
     for b in (rec or {}).get("blocked_by") or []:
-        category = (issues.get(b["key"]) or {}).get("category") or b.get("category")
+        category = (issues.get(b["key"]) or {}).get("category") or outside.get(b["key"]) or b.get("category")
         if category != "done" and b["key"] not in found:
             found.append(b["key"])
     return found
@@ -1097,9 +1133,12 @@ def jira_tree():
     and never queued. The children of `jira.record_parents` are the owner's records, as a decision index's are on
     GitHub. Each issue's open `Blocks` links are its `after`."""
     snap = jira_snapshot()
-    if snap is None:
-        return {}
-    issues, conf = snap["issues"], jira_conf()
+    return jira_walk(snap["issues"]) if snap else {}
+
+
+def jira_walk(issues):
+    """`jira_tree` over any set of issue records."""
+    conf = jira_conf()
     work, records = set(conf["work_types"]), set(conf["record_parents"])
     children = {}
     for k, v in issues.items():
@@ -1158,7 +1197,7 @@ BB_ALLOW = tuple((method, re.compile(path + r"\Z")) for method, path in (
     ("GET", r""),
     ("GET", r"/pullrequests"),
     ("GET", r"/pullrequests/\d{1,9}"),
-    ("GET", r"/pullrequests/\d{1,9}/(?:comments|activity|tasks|diffstat|commits|statuses)"),
+    ("GET", r"/pullrequests/\d{1,9}/(?:comments|activity|tasks|commits|statuses)"),
     ("GET", r"/pullrequests/\d{1,9}/comments/\d{1,12}"),
     ("GET", rf"/pullrequests/\d{{1,9}}/merge/task-status/(?:[A-Za-z0-9_-]{{1,64}}|{BB_UUID})"),
     ("GET", r"/commit/[0-9a-f]{7,40}"),
@@ -1637,17 +1676,37 @@ def bb_merge_commits(pr):
     return r.stdout.split()
 
 
+def merge_numstat(short):
+    """(lines added, lines removed, files) of the commit a PR merged as, from local git after a fetch of main: its
+    diff from its first parent, which for a squash or a merge commit is what the PR brought. None when the commit
+    isn't there."""
+    if not (isinstance(short, str) and SHA_RE.match(short)):
+        return None
+    full = git_main("rev-parse", "--verify", "--quiet", f"{short}^{{commit}}", check=False).stdout.strip()
+    if not FULL_SHA_RE.match(full):
+        return None
+    r = git_main("diff", "--numstat", f"{full}^1", full, check=False)
+    if r.returncode:
+        return None
+    rows = [line.split("\t") for line in r.stdout.splitlines() if line.count("\t") >= 2]
+    return (sum(int(a) for a, _, _ in rows if a.isdigit()), sum(int(b) for _, b, _ in rows if b.isdigit()), len(rows))
+
+
 def bb_merged_prs(since):
-    """The run's merged PRs updated since `since`, with their line counts, for the finish report."""
-    found = []
+    """The run's merged PRs updated since `since`, with their line counts from local git, for the finish report.
+    Bitbucket's diffstat answers with a redirect, which `bb_api` never follows."""
+    found, fetched = [], False
     for d in bb_pages("pullrequests", [("state", "MERGED"), ("q", f"updated_on >= {since[:10]}"), ("pagelen", "50")]):
         branch = ((d.get("source") or {}).get("branch") or {}).get("name") or ""
         if not bb_same_repo(d) or not key_from_branch(branch) or not isinstance(d.get("id"), int):
             continue
-        stats = bb_pages(f"pullrequests/{d['id']}/diffstat", [("pagelen", "100")])
-        found.append({"number": d["id"], "headRefName": branch,
-                      "additions": sum(int(s.get("lines_added") or 0) for s in stats),
-                      "deletions": sum(int(s.get("lines_removed") or 0) for s in stats), "changedFiles": len(stats)})
+        if not fetched:
+            with contextlib.suppress(RuntimeError):
+                bb_fetch_main()
+            fetched = True
+        added, removed, files = merge_numstat((d.get("merge_commit") or {}).get("hash")) or (0, 0, 0)
+        found.append({"number": d["id"], "headRefName": branch, "additions": added, "deletions": removed,
+                      "changedFiles": files})
     return found
 
 
@@ -3736,6 +3795,14 @@ def tick(roles=True):
             out.append(f"NEW {ref(n)} under {ref(info['parent'])}: {info['title']}")
     for key, rt in st["items"].items():
         if rt["status"] == "triage":
+            if jira_on() and parse_item(key) not in tree:
+                if jira_snapshot() is None:
+                    out.append(f"TRIAGE {ref(key)}: {rt['title']}")  # nothing to judge it by; JIRA_STALE says why
+                    continue
+                # Moved out of the epic, or gone from Jira: the snapshot no longer reaches it.
+                rt.update(status="skipped", skipped_why="left the epic's tree")
+                attention.append(f"ATTENTION {ref(key)}: left the epic's tree before anyone triaged it; skipped")
+                continue
             info = tree.get(parse_item(key)) or issue_view(parse_item(key))
             if info["state"] == "CLOSED":
                 rt["status"] = "skipped"

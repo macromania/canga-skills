@@ -307,9 +307,9 @@ The commands:
 
 | Command | Does |
 |---|---|
-| `jira-jql [--delta [--window-minutes N]]` | prints the search: the epic's whole tree, or with `--delta` the tree and every snapshot key updated in the last N minutes (by default since the snapshot was complete, plus a margin) |
+| `jira-jql [--delta [--window-minutes N]]` | prints the search: the epic's whole tree, or with `--delta` the tree, every snapshot key, and every blocker they name, updated in the last N minutes (by default since the snapshot was complete, plus a margin) |
 | `jira-import <page>...` | publishes every page of one full search as the snapshot, or nothing: it refuses a set whose last page names a next page, whose pages overlap, whose count differs, or with a malformed key or field, and an issue without its `parent` field unless it's the epic |
-| `jira-import --delta --window-minutes N <page>...` | merges one delta search into the snapshot by key; refused without a complete snapshot, or when the snapshot is older than N minutes less a minute |
+| `jira-import --delta --window-minutes N <page>...` | merges one delta search into the snapshot by key, and takes the status of blockers outside the tree from it; refused without a complete snapshot, when the snapshot is older than N minutes less a minute, or when an issue other than a Sub-task enters the epic's tree, because a delta doesn't bring what lies under it: run a full import then |
 | `jira-synced [--decisions D-<n>] [--human H-<n>]` | records the entries you mirrored into `jira.records_issue` |
 | `bb-smoke` | read-only: the account, the open PRs, the statuses on main's head, and the merge queue's state |
 | `bb-ci --pr <pr>` | CI on the PR's head; exits 0 passed, 1 failed, 2 waiting |
