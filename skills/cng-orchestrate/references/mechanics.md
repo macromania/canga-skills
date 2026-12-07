@@ -290,8 +290,12 @@ The keys:
 | `human_checklist.file` | the checklist file (`<run>/human-checklist.md`); with `tracker: jira`, `human` and `HUMAN:` questions write `H-<n>` items there |
 | `reviewers.auto_start` | `false` starts no review job until you set it to `true` |
 
-`decisions` needs `decisions.file`, the `D-<n>` log; `allow_merge_without_ci` is
-refused. The run folder also holds:
+`decisions` needs `decisions.file`, the `D-<n>` log; `allow_merge_without_ci` and
+`hooks: false` are refused. The hook refuses `bb-review` and `bb-resolve` in every
+session except a Reviewer slot that holds a running review job, and any command
+that names `ORCH_TARGET`, `ORCH_RUN_DIR`, `ORCH_HOOK` or `ORCH_BRIEF`, the
+variables it and `orch.py` tell sessions apart by. Every session runs as the same
+user, so this stops a worker's direct commands, not a script it writes and runs. The run folder also holds:
 
 ```text
 jira/snapshot.json   # the last complete import: every issue's summary, status category, type, parent, blockers
@@ -313,7 +317,7 @@ The commands:
 | `jira-synced [--decisions D-<n>] [--human H-<n>]` | records the entries you mirrored into `jira.records_issue` |
 | `bb-smoke` | read-only: the account, the open PRs, the statuses on main's head, and the merge queue's state |
 | `bb-ci --pr <pr>` | CI on the PR's head; exits 0 passed, 1 failed, 2 waiting |
-| `bb-review --job <id> --pr <pr> --head <sha> --verdict <v> --body-file <f> [--findings-file <f>] [--dry-run]` | a review job posts its review: a summary ending in its marker, one inline comment per finding, the record, and its result file. Only that job's own session may |
+| `bb-review --job <id> --pr <pr> --head <sha> --verdict <v> --body-file <f> [--findings-file <f>] [--dry-run]` | a review job posts its review: a summary ending in its marker, one inline comment per finding, the record, and its result file. Only that job's own session may. Run again after a failure, it posts only what is missing |
 | `bb-reply --pr <pr> --to <comment> --body-file <f> [--dry-run]` | a worker's reply on its own PR |
 | `bb-resolve --pr <pr> --comment <id> [--dry-run]` | resolves a comment; a review finding only from inside that PR's review job |
 

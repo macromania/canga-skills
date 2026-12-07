@@ -573,6 +573,9 @@ def configure_bitbucket():
         sys.exit("`merge.skip_prs` must be a list of PR numbers")
     if CFG.get("allow_merge_without_ci") is True:
         sys.exit("`allow_merge_without_ci` isn't supported with `forge: bitbucket`: the merge queue's own build is CI")
+    if CFG.get("hooks") is False:
+        sys.exit("`hooks: false` isn't supported with `forge: bitbucket`: the hook is what stops a worker from posting "
+                 "a review, resolving a finding, or merging")
     OFF_LINES.extend([
         "INFO bitbucket: GitHub is never called, so the board, the Actions budget, GitHub's shared-failure reading, "
         "and its rate limit are off",
@@ -1870,20 +1873,28 @@ def bb_pr_activity(p):
             [c for c in comments if not c.get("inline")])
 
 
-def recorded_findings(p):
-    """{comment id: blocking} for every finding of PR `p`'s review records."""
-    return {f["id"]: bool(f.get("blocking")) for r in review_records(p) for f in r.get("findings") or []
-            if isinstance(f, dict) and isinstance(f.get("id"), int)}
+def recorded_findings(p, records=None):
+    """{comment id: blocking} for every finding of PR `p`'s review records, or of `records`."""
+    return {f["id"]: bool(f.get("blocking")) for r in (review_records(p) if records is None else records)
+            for f in r.get("findings") or [] if isinstance(f, dict) and isinstance(f.get("id"), int)}
+
+
+def verified_records(p, comments):
+    """The review records of PR `p` whose summary comment checks out. Only these may exempt a comment from holding
+    the merge or from a wake: any session can write a record, a forged or incomplete one included."""
+    return [r["record"] for r in bb_full_reviews(p, comments)]
 
 
 def bb_open_blocking_threads(p, comments=None):
     """Unresolved top-level comments that hold PR `p`'s merge: any by the run account or a trusted account, except
     the run's review summaries and the non-blocking findings of its review records. A blocking finding stays until
     a review job resolves it; anyone else's comment holds through the `OUTSIDE_COMMENT` path instead."""
-    summaries = {r.get("summary_id") for r in review_records(p)}
-    findings = recorded_findings(p)
+    comments = bb_comments(p) if comments is None else comments
+    verified = verified_records(p, comments)
+    summaries = {r.get("summary_id") for r in verified}
+    findings = recorded_findings(p, verified)
     count = 0
-    for c in comments if comments is not None else bb_comments(p):
+    for c in comments:
         if c.get("parent") or c.get("resolution") or c["id"] in summaries or not bb_trusted(bb_author(c)):
             continue
         if c["id"] in findings and not findings[c["id"]]:
@@ -1906,8 +1917,9 @@ def bb_pr_changes(p, pr, prev):
     cur = dict(prev)
     summary, details = [], []
     comments, tasks = bb_comments(p), bb_tasks(p)
-    recs = {r.get("summary_id"): r for r in review_records(p)}
-    findings = recorded_findings(p)
+    verified = verified_records(p, comments)
+    recs = {r.get("summary_id"): r for r in verified}
+    findings = recorded_findings(p, verified)
     top = [c for c in comments if not c.get("parent")]
     trusted_top = [c for c in top if bb_trusted(bb_author(c))]
     trusted_tasks = [t for t in tasks if bb_trusted(bb_author(t))]
@@ -2051,16 +2063,77 @@ def cmd_bb_review(job_id, p, head, verdict, body_file, findings_file, dry):
         for content, where, _ in inline:
             print(f"--- inline {where['path']}:{where.get('to') or where.get('from')}\n{content['raw']}")
         return
+    folder = reviews_file(p).parent
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # One poster per job: a retry and a first attempt never post side by side.
+    with FileLock(folder / f".{job_id}.lock", timeout=120):
+        rec, failed = post_review(p, job_id, slot, job, head, verdict, blocking, summary_text, inline, pr)
+    if failed:
+        sys.exit(f"bb-review: posting stopped: {str(failed)[:200]}; the record keeps what posted, so run the same "
+                 "command again: it posts only what is missing")
+    note = re.sub(r"\s+", " ", body.strip().splitlines()[0])[:200]
+    result = {"pr": p, "head": head, "review_id": rec["summary_id"], "verdict": verdict, "blocking": blocking,
+              "note": note}
+    pathlib.Path(job["result"]).write_text(json.dumps(result) + "\n")
+    print(f"REVIEW_POSTED PR #{p} at {head[:9]}: {verdict}, comment {rec['summary_id']}, {len(rec['findings'])} "
+          f"finding(s), {blocking} blocking; recorded in {reviews_file(p)}")
+
+
+def save_review_record(p, rec):
+    """Write `rec` as its job's one record for PR `p`, in place of an earlier attempt's."""
+    with FileLock(DIR / ".reviews.lock"):
+        records = review_records(p)
+        at = next((i for i, r in enumerate(records) if r.get("job") == rec["job"]), None)
+        if at is None:
+            records.append(rec)
+        else:
+            records[at] = rec
+        write_private_json(reviews_file(p), {"records": records})
+
+
+def post_review(p, job_id, slot, job, head, verdict, blocking, summary_text, inline, pr):
+    """Post a review's summary and findings, or only the part an earlier attempt of the same job didn't post, and
+    record the progress after each post. A comment counts as posted when the PR holds one by the run account,
+    written since the job began and listed in no other record, with the same text and, for a finding, the same line.
+    Returns (record, the error that stopped it or None)."""
+    mine = bb_account()["uuid"]
+    old = next((r for r in review_records(p) if r.get("job") == job_id), None)
+    if old and not old.get("incomplete"):
+        if old.get("body_sha256") != text_sha(summary_text) or len(old.get("findings") or []) != len(inline):
+            sys.exit(f"bb-review: job {job_id} already posted its review (comment {old.get('summary_id')}); nothing posted")
+        return old, None
     rec = {"pr": p, "head": head, "verdict": verdict, "blocking": blocking, "job": job_id, "slot": slot,
            "job_started_at": job.get("started_at"), "at": stamp(), "patch_id": None, "findings": [],
-           "body_sha256": text_sha(summary_text), "incomplete": True}
+           "body_sha256": text_sha(summary_text), "incomplete": True, "summary_id": None}
     failed = None
     try:
-        posted = bb_api("POST", f"pullrequests/{int(p)}/comments", body={"content": {"raw": summary_text}})
-        rec["summary_id"] = posted["id"]
+        others = {i for r in review_records(p) if r.get("job") != job_id
+                  for i in [r.get("summary_id"), *(f.get("id") for f in r.get("findings") or [])]}
+        started = job.get("started_at") or ""
+        posted = [c for c in bb_comments(p) if bb_author(c) == mine and c["id"] not in others
+                  and written_after(c, started) and not c.get("parent")]
+        used = set()
+
+        def find(raw, where=None):
+            for c in posted:
+                if c["id"] in used or ((c.get("content") or {}).get("raw") or "") != raw:
+                    continue
+                at = c.get("inline") or {}
+                if where is None and not at or where is not None and at.get("path") == where["path"] and all(
+                        at.get(k) == v for k, v in where.items() if k != "path"):
+                    return c["id"]
+            return None
+
+        rec["summary_id"] = find(summary_text) or bb_api(
+            "POST", f"pullrequests/{int(p)}/comments", body={"content": {"raw": summary_text}})["id"]
+        used.add(rec["summary_id"])
+        save_review_record(p, rec)
         for content, where, f in inline:
-            c = bb_api("POST", f"pullrequests/{int(p)}/comments", body={"content": content, "inline": where})
-            rec["findings"].append({"id": c["id"], "path": f["path"], "line": f["line"], "blocking": f["blocking"]})
+            cid = find(content["raw"], where) or bb_api(
+                "POST", f"pullrequests/{int(p)}/comments", body={"content": content, "inline": where})["id"]
+            used.add(cid)
+            rec["findings"].append({"id": cid, "path": f["path"], "line": f["line"], "blocking": f["blocking"]})
+            save_review_record(p, rec)
         rec["incomplete"] = False
     except (RuntimeError, KeyError, TypeError) as e:
         failed = e
@@ -2068,16 +2141,8 @@ def cmd_bb_review(job_id, p, head, verdict, body_file, findings_file, dry):
         if bb_have_commit(head, pr.get("headRefName")):
             rec["patch_id"] = patch_id(head)
     # Recorded even when a post failed, so the comments that did post are known; the gate never trusts it then.
-    with FileLock(DIR / ".reviews.lock"):
-        write_private_json(reviews_file(p), {"records": [*review_records(p), rec]})
-    if failed:
-        sys.exit(f"bb-review: posting stopped: {str(failed)[:200]}; the record is marked incomplete, so post again")
-    note = re.sub(r"\s+", " ", body.strip().splitlines()[0])[:200]
-    result = {"pr": p, "head": head, "review_id": rec["summary_id"], "verdict": verdict, "blocking": blocking,
-              "note": note}
-    pathlib.Path(job["result"]).write_text(json.dumps(result) + "\n")
-    print(f"REVIEW_POSTED PR #{p} at {head[:9]}: {verdict}, comment {rec['summary_id']}, {len(rec['findings'])} "
-          f"finding(s), {blocking} blocking; recorded in {reviews_file(p)}")
+    save_review_record(p, rec)
+    return rec, failed
 
 
 def cmd_bb_reply(p, to, body_file, dry):
@@ -2414,6 +2479,21 @@ def bb_merge_step(st, items, out, attention):
         else:
             out.append(f"MERGE_WAIT #{p}: {why}")
 
+    def take_out(key, rec, moved, when):
+        """Take a PR out of the queue because its head moved from the head it was queued at. Its record stays as
+        unfinished work when that fails, so the next tick tries again."""
+        p = int(key)
+        try:
+            bb_api("DELETE", queue_path(queue(), "queue", p))
+        except (RuntimeError, TypeError) as e:
+            rec["head_moved"] = moved
+            attention.append(f"MERGE_BLOCKED #{p}: its head moved from {rec['head'][:9]} to {moved[:9]} {when}, and it "
+                             f"couldn't be taken out of the queue ({str(e)[:80]}); the next tick tries again")
+            return
+        records.pop(key, None)
+        attention.append(f"MERGE_BLOCKED #{p}: its head moved from {rec['head'][:9]} to {moved[:9]} {when}; took it out "
+                         "of the queue")
+
     def tell(n, text):
         rt = st["items"].get(str(n)) or {}
         if rt.get("status") != "active":
@@ -2446,6 +2526,27 @@ def bb_merge_step(st, items, out, attention):
                 attention.append(f"ATTENTION merge: #{p} was closed while in the merge queue")
                 continue
             entry = entries().get(p)
+            # The head first: a queue entry at a head nobody reviewed is no success, whatever the record says.
+            if pr["headSha"] != rec["head"]:
+                if entry is not None:
+                    take_out(key, rec, pr["headSha"], "while queued")
+                    continue
+                if rec["state"] == "posting":
+                    rec.update(state="unsure")
+                    attention.append(f"MERGE_UNSURE #{p}: the merge call at {rec['head'][:9]} may not have reached "
+                                     f"Bitbucket, the PR is in no queue, and its head is now {pr['headSha'][:9]}; check "
+                                     f"it, then `orch.py merge-retry {p}`")
+                    continue
+                task = bb_api("GET", rec["task_url"]) if rec.get("task_url") else {}
+                if str((task or {}).get("task_status") or "").upper() == "PENDING":
+                    out.append(f"MERGE_WAIT #{p}: its head moved, and Bitbucket may still add it to the queue; checking "
+                               "again next tick")
+                    continue
+                records.pop(key)  # a push takes a PR out of the queue; the new head goes through the gates again
+                out.append(f"MERGE_WAIT #{p}: a push took it out of the queue; {pr['headSha'][:9]} goes through the gates again")
+                continue
+            rec.pop("head_moved", None)
+            rec["head_checked"] = True
             if entry is not None:
                 rec.update(state="queued", absent=0, build=(entry.get("pipeline") or {}).get("build_number") or rec.get("build"))
                 out.append(f"MERGE_WAIT #{p}: in the merge queue ({entry.get('status') or 'queued'})")
@@ -2454,10 +2555,6 @@ def bb_merge_step(st, items, out, attention):
                 rec.update(state="unsure")
                 attention.append(f"MERGE_UNSURE #{p}: the merge call at {rec['head'][:9]} may not have reached Bitbucket, "
                                  f"and the PR is in no queue; check it, then `orch.py merge-retry {p}`")
-                continue
-            if pr["headSha"] != rec["head"]:
-                records.pop(key)  # a push takes a PR out of the queue; the new head goes through the gates again
-                out.append(f"MERGE_WAIT #{p}: a push took it out of the queue; {pr['headSha'][:9]} goes through the gates again")
                 continue
             task = bb_api("GET", rec["task_url"]) if rec.get("task_url") else {}
             if str((task or {}).get("task_status") or "").upper() == "PENDING":
@@ -2556,24 +2653,23 @@ def bb_merge_step(st, items, out, attention):
                 save_merge_queue(records)
                 attention.append(f"ATTENTION merge: couldn't add #{p} to the merge queue: {str(e)[:160]}")
             continue
-        rec.update(state="pending", task_url=headers.get("location") or None, posted_status=status)
+        rec.update(state="pending", task_url=headers.get("location") or None, posted_status=status, head_checked=False)
         save_merge_queue(records)
         log(f"queued #{p} at {head}")
-        out.append(f"MERGE_QUEUED #{p}: added to the merge queue at {head[:9]}")
         try:
             forget_pr(p)
             moved = pr_view(p)["headSha"]
-        except RuntimeError:
-            moved = head
+        except RuntimeError as e:
+            # Not a success until the head is read: the record stays pending, and the next tick compares heads first.
+            out.append(f"MERGE_WAIT #{p}: added to the merge queue at {head[:9]}, but its head couldn't be read after the "
+                       f"call ({str(e)[:80]}); the next tick checks it before anything else")
+            continue
         if moved != head:
-            try:
-                bb_api("DELETE", queue_path(q, "queue", int(p)))
-                why = "took it out of the queue"
-            except RuntimeError as e:
-                why = f"couldn't take it out of the queue ({str(e)[:80]}); Bitbucket drops it on the push"
-            records.pop(str(p))
-            save_merge_queue(records)
-            attention.append(f"MERGE_BLOCKED #{p}: its head moved from {head[:9]} to {moved[:9]} as it was queued; {why}")
+            take_out(str(p), rec, moved, "as it was queued")
+        else:
+            rec["head_checked"] = True
+            out.append(f"MERGE_QUEUED #{p}: added to the merge queue at {head[:9]}")
+        save_merge_queue(records)
 
 
 # ---------- the keys that decide who and what the run trusts ----------
@@ -4223,9 +4319,10 @@ def human_from_question(n, rt):
     title = re.sub(r"^[#*>\-\s]+|[*\s]+$", "", title)
     if not title:
         return None
+    full = title
     if len(title) > 80:
         title = title[:77].rsplit(" ", 1)[0] + "..."
-    body = "\n".join(rest).strip() or title
+    body = "\n".join(rest).strip() or full  # a one-line item keeps its whole text, whatever the title cut
     if DRY:
         return f"HUMAN_ADDED {ref(n)} (dry run): would add {title!r} to the human checklist and answer the worker"
     issue, k, _ = add_human(title, body, say=log)

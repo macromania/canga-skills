@@ -18,8 +18,9 @@ reading its screen.
 `session-start` after a compaction or a resume prints Claude Code's `additionalContext`, so the session
 knows where its brief is without re-reading it. `pre-bash` refuses the few commands no orchestrated session
 may run; with `forge: bitbucket` in the run's config.json, also a direct Bitbucket merge, queue or delete call,
-the repository's own queue commands (`bitbucket.merge_commands`), and any read of the Git credential. Any error
-lets the session carry on: a hook must never stop the work it observes.
+the repository's own queue commands (`bitbucket.merge_commands`), any read of the Git credential, any mention
+of the run's session variables, and `bb-review` or `bb-resolve` from a session that isn't a Reviewer slot holding
+a running job. Any error lets the session carry on: a hook must never stop the work it observes.
 """
 
 import json
@@ -47,6 +48,14 @@ NO_BB_MERGE = ("Only the orchestrator's merge step adds a PR to Bitbucket's merg
                "it's ready.")
 NO_CREDENTIAL = ("No session reads the Git credential: orch.py's Bitbucket commands (`bb-ci`, `bb-reply`) use it for "
                  "you, and the repository's own tools read it themselves.")
+NO_REVIEW_POST = ("Only a review job's own session posts a review or resolves a comment (`bb-review`, `bb-resolve`). "
+                  "Reply on your PR with `bb-reply`, and leave findings to the next review job.")
+NO_SESSION_VARS = ("No session sets, clears or reads the run's session variables (ORCH_TARGET, ORCH_RUN_DIR, ORCH_HOOK, "
+                   "ORCH_BRIEF): orch.py and this hook decide who a session is from them.")
+REVIEW_SLOTS = ("reviewer", "reviewer2", "reviewer3")
+REVIEW_COMMANDS = {"bb-review", "bb-resolve"}
+REVIEW_COMMAND_TEXT = re.compile(r"\bbb-(?:review|resolve)\b")
+SESSION_VARS = re.compile(r"\bORCH_(?:TARGET|RUN_DIR|HOOK|BRIEF)\b")
 BB_RISKY_API = re.compile(r"/merge\b|merge-queues|\bDELETE\b", re.I)
 CREDENTIAL_FILES = re.compile(r"\.git-credentials|\bgit/credentials\b")
 GIT_CREDENTIAL_TEXT = re.compile(r"\bgit\b[\s\S]*?\bcredential\s+(?:fill|get)\b|\bgit[ -]credential-[\w-]+\s+get\b")
@@ -163,8 +172,25 @@ def gh_refusal(args, merger):
     return None
 
 
-def bitbucket_text_refusal(command, merge_names):
+def holds_review_job(run_dir, target):
+    """Whether `target`, the session's own target from its launch environment, is a Reviewer slot whose record holds
+    a running review job. A worker's target is its item, never a slot, whatever its commands set."""
+    if target not in REVIEW_SLOTS or not run_dir:
+        return False
+    try:
+        with open(os.path.join(run_dir, "roles", f"{target}.json")) as fh:
+            rec = json.load(fh)
+    except (OSError, ValueError):
+        return False
+    return isinstance(rec, dict) and isinstance(rec.get("job"), dict)
+
+
+def bitbucket_text_refusal(command, merge_names, may_review=False):
     """With `forge: bitbucket`: refusals read from the command's text, which a quote or a variable can't hide."""
+    if SESSION_VARS.search(command):
+        return NO_SESSION_VARS
+    if REVIEW_COMMAND_TEXT.search(command) and not may_review:
+        return NO_REVIEW_POST
     if "api.bitbucket.org" in command and BB_RISKY_API.search(command):
         return NO_BB_MERGE
     if CREDENTIAL_FILES.search(command):
@@ -177,8 +203,11 @@ def bitbucket_text_refusal(command, merge_names):
     return None
 
 
-def bitbucket_word_refusal(name, args, merge_names):
-    """With `forge: bitbucket`: a queue command of the repository's own, or a read of the Git credential."""
+def bitbucket_word_refusal(name, args, merge_names, may_review=False):
+    """With `forge: bitbucket`: a queue command of the repository's own, a read of the Git credential, or a review
+    post from a session that holds no review job."""
+    if not may_review and REVIEW_COMMANDS & set(args):
+        return NO_REVIEW_POST
     if name in merge_names:
         return NO_BB_MERGE
     if name in SCRIPT_RUNNERS:
@@ -199,14 +228,16 @@ def bitbucket_word_refusal(name, args, merge_names):
     return None
 
 
-def refusal(command, target, depth=0, bitbucket=None):
+def refusal(command, target, depth=0, bitbucket=None, run_dir=""):
     """The reason to refuse a shell command, or None to let it run. `bitbucket` is the run's `bitbucket` config
-    when its forge is Bitbucket: its refusals hold for every session, the Merger's too."""
+    when its forge is Bitbucket: its refusals hold for every session, the Merger's too. Only a Reviewer slot that
+    holds a running job may run `bb-review` or `bb-resolve`; orch.py checks the rest of the job itself."""
     command = command or ""
     merger = target == "merger"
     merge_names = {os.path.basename(str(c)) for c in (bitbucket or {}).get("merge_commands") or [] if c}
+    may_review = bitbucket is not None and holds_review_job(run_dir, target)
     if bitbucket is not None:
-        reason = bitbucket_text_refusal(command, merge_names)
+        reason = bitbucket_text_refusal(command, merge_names, may_review)
         if reason:
             return reason
     parts = words_of(command)
@@ -219,7 +250,7 @@ def refusal(command, target, depth=0, bitbucket=None):
         name, args = program(words)
         reason = None
         if bitbucket is not None:
-            reason = bitbucket_word_refusal(name, args, merge_names)
+            reason = bitbucket_word_refusal(name, args, merge_names, may_review)
         if reason:
             return reason
         if name == "git":
@@ -227,9 +258,9 @@ def refusal(command, target, depth=0, bitbucket=None):
         elif name == "gh":
             reason = gh_refusal(args, merger)
         elif depth < 3 and name in SHELLS and "-c" in args[:-1]:
-            reason = refusal(args[args.index("-c") + 1], target, depth + 1, bitbucket)
+            reason = refusal(args[args.index("-c") + 1], target, depth + 1, bitbucket, run_dir)
         elif depth < 3 and name == "eval":
-            reason = refusal(" ".join(args), target, depth + 1, bitbucket)
+            reason = refusal(" ".join(args), target, depth + 1, bitbucket, run_dir)
         if reason:
             return reason
     return None
@@ -290,7 +321,7 @@ def main(argv, stdin, env, out):
     command = tool_input.get("command", "") if isinstance(tool_input, dict) else ""
 
     if event == "pre-bash":
-        reason = refusal(command, target, bitbucket=bitbucket_settings(run_dir))
+        reason = refusal(command, target, bitbucket=bitbucket_settings(run_dir), run_dir=run_dir)
         if reason:
             out.write(json.dumps({"hookSpecificOutput": {
                 "hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}}))

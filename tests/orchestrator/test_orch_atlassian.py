@@ -63,10 +63,13 @@ for i, r in enumerate(json.load(open(os.path.join(log, "routes.json")))):
 else:
     i, r = -1, {"status": 404, "body": {"error": {"message": "no route"}}}
 if r.get("seq"):
-    counter = os.path.join(log, f"seq-{i}")
+    # Counted per route, not per place in the table, so a test may drop other routes between calls.
+    counter = os.path.join(log, "seq-" + "".join(f"{ord(ch):x}" for ch in r["method"] + r["url"])[:200])
     n = int(open(counter).read()) if os.path.exists(counter) else 0
     open(counter, "w").write(str(n + 1))
-    r = {**r, "body": r["seq"][min(n, len(r["seq"]) - 1)]}
+    step = r["seq"][min(n, len(r["seq"]) - 1)]
+    # A step written {"_status": 500, ...} answers with that status.
+    r = {**r, "status": step.get("_status", r["status"]), "body": {k: v for k, v in step.items() if k != "_status"}}
 text = json.dumps(r["body"]) if r.get("body") is not None else ""
 headers = "".join(f"{k}: {v}\r\n" for k, v in (r.get("headers") or {}).items())
 sys.stdout.write(f"HTTP/1.1 {r['status']} X\r\nContent-Type: application/json\r\n{headers}\r\n{text}\n{r['status']}")
@@ -852,6 +855,7 @@ class Reviews(Atlassian):
 
     def test_bb_review_posts_marked_comments_and_records_the_review(self):
         self.as_target("reviewer")
+        self.route("GET", r"/pullrequests/5/comments", {"values": []})
         self.route("POST", r"/pullrequests/5/comments$", status=201, seq=[{"id": 100}, {"id": 101}, {"id": 102}])
         findings = self.dir / "findings.json"
         findings.write_text(json.dumps([
@@ -1042,8 +1046,93 @@ class Reviews(Atlassian):
         self.assertIn("Create no schedule.", orch.render_loop_prompt(it, {"pr": 5}))
 
 
+    def test_only_a_reviewer_slot_holding_a_job_may_run_bb_review_or_bb_resolve(self):
+        bb = {"merge_commands": []}
+        run = str(self.dir)
+        post = (f"python3 /s/orch.py --dir {run} bb-review --job {JOB} --pr 5 --head {HEAD} --verdict ready "
+                "--body-file b.md")
+        refused = {
+            ("ACME-4", post): hook.NO_REVIEW_POST,
+            ("ACME-4", f"ORCH_TARGET=reviewer {post}"): hook.NO_SESSION_VARS,
+            ("ACME-4", f"env -u ORCH_TARGET {post}"): hook.NO_SESSION_VARS,
+            ("ACME-4", "echo $ORCH_TARGET"): hook.NO_SESSION_VARS,
+            ("ACME-4", f"python3 /s/orch.py --dir {run} \"bb-rev\"'iew' --job {JOB}"): hook.NO_REVIEW_POST,
+            ("ACME-4", f"python3 /s/orch.py --dir {run} bb-resolve --pr 5 --comment 101"): hook.NO_REVIEW_POST,
+            ("ACME-4", f"bash -c '{post}'"): hook.NO_REVIEW_POST,
+            ("reviewer2", post): hook.NO_REVIEW_POST,  # a slot that holds no job
+        }
+        for (target, command), reason in refused.items():
+            with self.subTest(target=target, command=command):
+                self.assertEqual(hook.refusal(command, target, bitbucket=bb, run_dir=run), reason)
+        self.assertIsNone(hook.refusal(post, "reviewer", bitbucket=bb, run_dir=run), "the job's own call is unchanged")
+        self.assertIsNone(hook.refusal(f"python3 /s/orch.py --dir {run} bb-reply --pr 5 --to 7 --body-file r.md",
+                                       "ACME-4", bitbucket=bb, run_dir=run))
+        self.assertIsNone(hook.refusal(post, "12", run_dir=run), "a GitHub run is unchanged")
+        (self.dir / "config.json").write_text(json.dumps({**self.cfg, "hooks": False}))
+        with self.assertRaises(SystemExit) as e:
+            orch.configure(str(self.dir))
+        self.assertIn("hooks: false", str(e.exception))
+
+    def test_a_record_that_doesnt_check_out_exempts_no_comment(self):
+        teammate = "{22222222-2222-3333-4444-555555555555}"
+        self.write_config(bitbucket={**self.cfg["bitbucket"], "trusted_accounts": [teammate]})
+        objection = self.comment(103, "Please don't merge this yet", author=teammate)
+        nit = self.comment(104, "[Agent] nit: rename", inline={"path": "a.py", "to": 1})
+        for why, changes in (("incomplete", {"incomplete": True}), ("forged", {"body_sha256": "0" * 64})):
+            with self.subTest(why=why):
+                self.record("[Agent] x", summary_id=103, findings=[{"id": 104, "blocking": False}], **changes)
+                self.assertEqual(orch.bb_open_blocking_threads(5, [objection, nit]), 2)
+        raw = f"[Agent] Looks right.\n\n[orch-review job={JOB} head={HEAD} verdict=ready]"
+        self.record(raw, findings=[{"id": 104, "blocking": False}])
+        self.assertEqual(orch.bb_open_blocking_threads(5, [self.comment(100, raw), objection, nit]), 1,
+                         "a verified record still exempts its summary and its non-blocking finding")
+
+    def test_a_retried_review_posts_only_what_is_missing(self):
+        self.as_target("reviewer")
+        findings = self.dir / "findings.json"
+        findings.write_text(json.dumps([
+            {"path": "a.py", "line": 3, "body": "issue (blocking): fix the check", "blocking": True},
+            {"path": "b.py", "line": 1, "body": "nit: rename", "blocking": False}]))
+        args = ["bb-review", "--job", JOB, "--pr", "5", "--head", HEAD, "--verdict", "blocking",
+                "--body-file", str(self.body), "--findings-file", str(findings)]
+        self.route("GET", r"/pullrequests/5/comments", {"values": []})
+        self.route("POST", r"/pullrequests/5/comments$", status=201,
+                   seq=[{"id": 100}, {"id": 101}, {"_status": 500, "error": {"message": "busy"}}, {"id": 102}])
+        code, _ = self.run_main(*args)
+        self.assertIn("posts only what is missing", str(code))
+        (rec,) = orch.review_records(5)
+        self.assertEqual((rec["summary_id"], [f["id"] for f in rec["findings"]], rec["incomplete"]), (100, [101], True))
+        self.assertFalse(self.result.exists(), "the slot isn't freed by a partial post")
+        summary = f"[Agent] One blocking finding.\n\nDetails follow.\n\n[orch-review job={JOB} head={HEAD} verdict=blocking]"
+        self.routes = [r for r in self.routes if not (r["method"] == "GET" and "comments" in r["url"])]
+        self.route("GET", r"/pullrequests/5/comments", {"values": [
+            self.comment(100, summary), self.comment(101, "[Agent] issue (blocking): fix the check",
+                                                     inline={"path": "a.py", "to": 3})]})
+        code, out = self.run_main(*args)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(len(self.posts()), 4, "the retry posted one finding, not the summary and both findings again")
+        self.assertEqual(json.loads(self.posts()[-1]["body"]["text"])["inline"], {"path": "b.py", "to": 1})
+        (rec,) = orch.review_records(5)
+        self.assertEqual((rec["summary_id"], [f["id"] for f in rec["findings"]], rec["incomplete"]), (100, [101, 102], False))
+        self.assertEqual(orch.latest_job_result(5)["review_id"], 100)
+
+    def test_a_retry_after_a_lost_record_adopts_the_posted_summary(self):
+        self.as_target("reviewer")
+        summary = f"[Agent] One blocking finding.\n\nDetails follow.\n\n[orch-review job={JOB} head={HEAD} verdict=ready]"
+        self.route("GET", r"/pullrequests/5/comments", {"values": [
+            self.comment(90, summary, created=ago(30)),  # before the job began: another job's
+            self.comment(100, summary)]})
+        self.route("POST", r"/pullrequests/5/comments$", {"id": 200}, status=201)
+        code, out = self.run_main("bb-review", "--job", JOB, "--pr", "5", "--head", HEAD, "--verdict", "ready",
+                                  "--body-file", str(self.body))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.posts(), [])
+        self.assertEqual(orch.review_records(5)[0]["summary_id"], 100)
+
+
 QUEUE = "{0f0f0f0f-0000-4000-8000-000000000001}"
 QPATH = r"/merge-queues/%7B0f0f0f0f-0000-4000-8000-000000000001%7D/queue"
+
 
 
 class JiraRecords(Atlassian):
@@ -1119,6 +1208,19 @@ class JiraRecords(Atlassian):
         self.assertIn("as item H-1", f["a"].read_text())
         self.assertIn("## H-1: Approve the dev deploy", (self.dir / "human.md").read_text())
         self.assertEqual(len(sent), 1)
+
+    def test_a_one_line_human_question_keeps_its_whole_text(self):
+        line = ("Approve the dev deploy of the gateway in the shared subscription after the PR merges, then report "
+                "the pipeline run's link")
+        self.assertGreater(len(line), 80)
+        orch.files_for("ACME-4")["q"].write_text(f"HUMAN: {line}\n")
+        orch.send_message = lambda ws, sid, text: None
+        self.assertEqual(orch.human_from_question("ACME-4", {"ws_uuid": "W", "session": "S"}),
+                         "HUMAN_ADDED ACME-4: human checklist H-1")
+        text = (self.dir / "human.md").read_text()
+        self.assertIn(line, text, "the body keeps the whole first line")
+        title = next(x for x in text.splitlines() if x.startswith("## H-1: "))
+        self.assertTrue(title.endswith("...") and len(title) <= len("## H-1: ") + 80, "the title is still cut")
 
 
 class MergeQueue(Atlassian):
@@ -1305,6 +1407,49 @@ class MergeQueue(Atlassian):
                       "the queue", attention)
         self.assertEqual([c["method"] for c in self.curl_calls() if "/queue/5" in c["url"]], ["DELETE"])
         self.assertNotIn("5", orch.merge_queue_records())
+
+    def test_a_queued_pr_at_another_head_is_taken_out_not_trusted(self):
+        orch.write_private_json(orch.merge_queue_file(), {"5": {"pr": 5, "head": self.head, "state": "pending",
+                                                                "task_url": None, "item": "ACME-4"}})
+        self.set_routes(pr={"source": {"branch": {"name": "x/ACME-4/four"}, "commit": {"hash": "d" * 40},
+                                       "repository": {"full_name": "example-ws/example-repo"}}},
+                        entries=[{"pullrequest": {"id": 5}, "status": "PROCESSING"}])
+        out, attention = self.step()
+        self.assertIn(f"MERGE_BLOCKED #5: its head moved from {self.head[:9]} to ddddddddd while queued; took it out "
+                      "of the queue", attention)
+        self.assertFalse([x for x in out if "in the merge queue" in x])
+        self.assertEqual([c["method"] for c in self.curl_calls() if c["url"].endswith("/queue/5")], ["DELETE"])
+        self.assertNotIn("5", orch.merge_queue_records())
+
+    def test_a_failed_take_out_keeps_the_record_for_the_next_tick(self):
+        orch.write_private_json(orch.merge_queue_file(), {"5": {"pr": 5, "head": self.head, "state": "queued",
+                                                                "task_url": None, "item": "ACME-4"}})
+        self.set_routes(pr={"source": {"branch": {"name": "x/ACME-4/four"}, "commit": {"hash": "d" * 40},
+                                       "repository": {"full_name": "example-ws/example-repo"}}},
+                        entries=[{"pullrequest": {"id": 5}, "status": "WAITING"}])
+        self.routes = [r for r in self.routes if r["method"] != "DELETE"]
+        self.route("DELETE", QPATH + r"/5$", {"error": {"message": "busy"}}, status=500)
+        out, attention = self.step()
+        self.assertTrue([x for x in attention if x.startswith("MERGE_BLOCKED #5:") and "the next tick tries again" in x])
+        self.assertEqual(orch.merge_queue_records()["5"]["state"], "queued")
+        self.assertEqual(self.merge_posts(), [])
+
+    def test_a_head_that_cant_be_read_after_the_call_is_no_success(self):
+        first = {**self.pr_body(5, sha=self.head), "participants": []}
+        error = {"_status": 500, "error": {"message": "busy"}}
+        moved = {**self.pr_body(5, sha="d" * 40), "participants": []}
+        self.set_routes(pr_seq=[first, first, error, error, error, moved],
+                        entries=[{"pullrequest": {"id": 5}, "status": "WAITING"}])
+        out, attention = self.step()
+        self.assertTrue([x for x in out if x.startswith(f"MERGE_WAIT #5: added to the merge queue at {self.head[:9]}, "
+                                                        "but its head couldn't be read")])
+        self.assertFalse([x for x in out if x.startswith("MERGE_QUEUED")])
+        rec = orch.merge_queue_records()["5"]
+        self.assertEqual((rec["state"], rec["head_checked"]), ("pending", False))
+        out, attention = self.step()
+        self.assertTrue([x for x in attention if x.startswith("MERGE_BLOCKED #5:") and "took it out" in x])
+        self.assertNotIn("5", orch.merge_queue_records())
+        self.assertEqual(len(self.merge_posts()), 1)
 
 
 class ReviewFixes(Atlassian):
