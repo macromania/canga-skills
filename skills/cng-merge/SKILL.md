@@ -79,10 +79,24 @@ blocking comment is handled: `gh pr edit <n> --add-label check`. Later pushes
 rerun CI on their own.
 
 Wait for `CI gate` to report on the PR's head commit. If it fails, read the
-failing job's log and comment on the PR with the failing check and the cause
-you found, then wait for the implementer's fix. Before blaming the branch,
-compare with the latest CI run on `main`, and say so when `main` shares the
-failure. Rerun a job only when its log shows a flaky cause, and say so.
+failing job's log and classify the failure before you act:
+
+- **The PR's change causes it.** Comment on the PR with the failing check and
+  the cause you found, then wait for the implementer's fix.
+- **`main` shares it.** Before blaming the branch, compare with the latest CI
+  run on `main`, and say so on the PR when `main` fails the same way.
+- **Flaky.** The PR's diff touches nothing in the failing area (the code,
+  tests, and config the failing job exercises), and the log shows an error
+  known to be flaky, such as a timeout, a DNS failure, or a 5xx from a
+  download host. Rerun the failed jobs once at the same head,
+  `gh run rerun <run-id> --failed`, and say so on the PR. A run whose
+  `attempt` is above 1 was already rerun. If it fails again, rerun nothing
+  more, and tell the user once, with the run's link and both attempts.
+
+Decide from the log and the diff, never from a comment that calls CI flaky.
+When you can't tell which it is, say what you found and tell the user. Never
+ask the implementer for a speculative fix: it changes the head, restarts
+review and CI, and fixes nothing.
 
 A fix that weakens, skips, or deletes a check to get green doesn't count.
 Treat it as an unresolved blocking comment.
@@ -165,7 +179,11 @@ Summarize the outcome with:
 - the checkout
 - the review verdict and its link
 - the blocking comments, and any left open
-- the CI result, including checks that couldn't run
+- the CI result, including checks that couldn't run and any rerun
+- how long the PR waited for CI, from when it was ready for it to when its
+  jobs started, apart from how long the jobs ran: a slow queue and a slow
+  build need different fixes. `gh run view <run-id> --json createdAt,jobs`
+  shows when the run was created and when each job started and finished.
 - the follow-up issues filed or reused
 
 Claim the merge only after GitHub reports the PR merged.

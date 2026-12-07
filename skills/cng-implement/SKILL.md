@@ -52,6 +52,13 @@ permission at every step. Adapt the approach as evidence changes, keeping the
 agreed scope intact. If an approach stops producing new information, investigate
 another approach or explain the blocker instead of repeating it.
 
+Keep each PR small enough to review well. Aim for 30 changed files or fewer,
+not counting pure renames, deletions, and lockfiles, and treat 50 as the limit;
+a repository's own limit comes first. Go over 50 only when a split would leave
+a PR that doesn't work on its own, and give that reason in the PR description.
+Reviewers miss more in a large diff, and it conflicts with more of the work
+around it.
+
 ## Verify
 
 Run focused checks as you work, then broader integration checks and repository
@@ -60,6 +67,11 @@ gates appropriate to the change. Use the project's existing tooling.
 Demonstrate the requested behavior through its actual run path, not just an
 isolated helper or successful compilation. For bugs, add a regression test that
 fails before the fix when practical; use checks suited to other kinds of work.
+
+Before you ask for review, collect the proof at the exact head commit you ask
+about: run the checks and the live demonstration on that commit, and put its
+short sha beside the results in the PR. Proof from an earlier commit, or proof
+that is missing or failing, sends the PR back for another round.
 
 Do not weaken checks to conceal a defect. If a check contradicts the intended
 behavior, resolve that contradiction explicitly. Report checks that could not
@@ -80,6 +92,10 @@ reviewer to use on each harness and what each review covers.
 Assess findings against the evidence. Fix confirmed defects within the agreed
 scope and re-review affected changes. Tracking a defect does not make incomplete
 required behavior acceptable.
+
+Put every non-blocking fix worth making into the PR before its final head, the
+one you ask to merge. A fix that comes after it needs another push, review, and
+CI run, or misses the merge.
 
 Create or reuse a follow-up issue for each confirmed actionable finding from
 either review, linked as an actual GitHub subissue of the current ticket.
@@ -106,6 +122,18 @@ issue references, and attribution.
 Push regularly at stable checkpoints and before handoff unless the user requests
 local-only work. Do not rewrite shared history. Report commit or push failures
 without discarding local work.
+
+Bring a PR branch up to date by rebasing it onto the base branch and pushing
+with `git push --force-with-lease`; never merge the base branch into it. A
+rebase keeps the PR's own change as one diff that a reviewer can compare with
+the head they reviewed. Rebasing your own PR branch is not rewriting shared
+history.
+
+Once the PR is in a merge queue, push nothing: answer review comments with a
+reply, and put any further change in a follow-up. Depending on where the
+repository is hosted, a push to a queued PR either takes it out of the queue or
+doesn't ship with it. Push again only when the PR leaves the queue without
+merging, or whoever runs the merge asks you to.
 
 ## Finish
 

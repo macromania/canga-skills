@@ -60,6 +60,11 @@ At the end it reports:
 - **Commits are atomic.** Each has one purpose and stages only the intended files.
 - **It pushes at stable checkpoints**, unless you ask for local-only work. It
   never rewrites shared history.
+- **PRs stay small and current.** It aims for 30 changed files or fewer and
+  goes over 50 only with a reason in the PR. It rebases onto `main` instead of
+  merging `main` in, and pushes nothing once the PR is in a merge queue.
+- **Proof matches the head.** Before it asks for review, it runs the checks and
+  the live demonstration on the exact commit under review.
 - **Follow-up issues are real GitHub sub-issues** of the current ticket, checked
   for duplicates first. If it cannot file them, it says so instead of claiming
   it did.

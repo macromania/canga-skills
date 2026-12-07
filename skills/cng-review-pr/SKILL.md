@@ -78,6 +78,11 @@ already covers a finding, don't ask for a change. Post it as a non-blocking
 `note` that names that ticket. Ask for changes only for defects in what this
 PR claims to deliver, and for regressions it introduces.
 
+When the request or brief names a docs owner, send a documentation finding to
+that owner's notes, in the place it names, instead of asking this PR to change
+the docs, and mention it in the review body. The owner then makes those edits
+in one place, so PRs don't conflict over shared docs.
+
 ## File follow-up subissues
 
 Create or reuse an issue for each confirmed finding that asks for a change and
@@ -87,6 +92,12 @@ subissue of the story. Check for duplicates first.
 Give each issue the finding, its impact, the affected code, the review pass
 that found it, and acceptance criteria. File them before you post, so each
 inline comment can link its issue.
+
+When the request or brief names a follow-up cap, the kinds of finding that get
+a follow-up, or a place for the rest, keep to it: file follow-ups only for
+those kinds and up to the cap, and put the rest where it says, one item each,
+or in the review body when it names no place. Each follow-up becomes
+another PR and another review, so the cap keeps them for what matters.
 
 If issue creation or linking fails, say so in the review body and the summary.
 Don't claim an issue was filed when it wasn't.
@@ -117,8 +128,24 @@ and the summary land together. The decorations carry the blocking status.
 GitHub doesn't let authors approve or request changes on their own PRs, and
 this workflow never approves.
 
-The review body holds the verdict, the subissue coverage table, the follow-up
-subissues, and any findings with no line to attach to.
+The review body holds the verdict, the blocking findings, the subissue coverage
+table, the follow-up subissues, and any findings with no line to attach to.
+
+List the blocking findings in three groups:
+
+- **Carried:** an earlier review raised it, and you confirmed it is still
+  unfixed at this head.
+- **New:** found at this head.
+- **Evidence-only:** the code may be right, but the proof the PR needs is
+  missing or failing.
+
+The author then sees which findings need code and which need only proof, and
+doesn't change code just to get another review.
+
+Give the verdict "ready after the blocking fixes" (`blocking` in an
+orchestrated run) only when at least one of those lists has a finding. That
+verdict with nothing to fix stalls the PR, because the author has nothing to
+act on.
 
 Request no other review on the PR. This review is the review.
 
@@ -127,7 +154,8 @@ Request no other review on the PR. This review is the review.
 Give me a high-level summary with:
 
 - the verdict: ready, ready after the blocking fixes, or not ready
-- how many findings are blocking and how many aren't
+- how many findings are blocking (carried, new, and evidence-only) and how
+  many aren't
 - notes deferred to other stories, with their ticket numbers
 - subissue coverage
 - the follow-up subissues filed or reused
