@@ -302,7 +302,7 @@ jira/snapshot.json   # the last complete import: every issue's summary, status c
 jira/pending.json    # items whose PR merged before Jira showed them Done
 jira/synced.json     # the last D-<n> and H-<n> you mirrored into jira.records_issue
 reviews/<pr>.json    # each review job's record: head, patch id, verdict, its comments
-merge-queue.json     # each PR's merge-queue attempt: posting, pending, queued, merged, left, unsure
+merge-queue.json     # each PR's merge-queue attempt: posting, pending, queued, merged, left, unsure, ui
 trust-keys.json      # the trust keys as `orch.py set` last wrote them
 bb-commits.json      # full commit ids of the PRs' short ones
 ```
@@ -337,5 +337,10 @@ unresolved, other than review summaries and non-blocking findings; no task is
 open; no participant requested changes; nothing came from an untrusted account
 since the last `merge-retry`; the title has its prefix; the head merges cleanly
 with main; and the queue reads `ACTIVE` right before the call. The same call
-merges at once when the queue isn't active. A merged item counts as done for the
+merges at once when the queue isn't active. When Bitbucket refuses the call
+because the branch has a merge queue, the step keeps a `ui` record at the head
+the gates passed and prints `MERGE_UI` with the PR's link. A person presses "Add
+to merge queue", and the next tick follows the PR in the queue at that head. The
+step asks again each tick while the gates pass, and withdraws the request when
+one fails. A merged item counts as done for the
 queue before Jira shows it Done, and the tick asks for its Jira move until then.

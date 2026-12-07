@@ -144,7 +144,7 @@ WAKE_PREFIXES = (
     "ACTIONS_NEAR_LIMIT", "ACTIONS_BLOCKED", "CREDITS_NEAR_LIMIT", "DISK_LOW", "DISK_DROP", "ALL_DONE", "ONLY_HELD",
     "MERGE_BLOCKED", "MERGE_HOLD", "MERGE_STALLED", "CI_STUCK", "CAP_LOWERED", "POLICY_CHANGED", "LOOP_FAILING",
     "OUTSIDE_COMMENT", "SAFETY_DENIED", "VERIFY_STUCK", "MAIN_RED",
-    "JIRA_STALE", "JIRA_TRANSITION", "JIRA_SYNC", "MERGE_LEFT", "MERGE_UNSURE",
+    "JIRA_STALE", "JIRA_TRANSITION", "JIRA_SYNC", "MERGE_LEFT", "MERGE_UNSURE", "MERGE_UI",
 )
 # Only accounts that can push to the repository may wake a worker; anyone else's text goes to the orchestrator as
 # an OUTSIDE_COMMENT line, never into a session that runs unattended. These associations are the only ones that
@@ -2540,6 +2540,8 @@ def bb_merge_step(st, items, out, attention):
             bb_api("DELETE", queue_path(queue(), "queue", p))
         except (RuntimeError, TypeError) as e:
             rec["head_moved"] = moved
+            if rec.get("state") == "ui":
+                rec["state"] = "queued"  # in the queue at a head no gate passed: every tick tries to take it out
             attention.append(f"MERGE_BLOCKED #{p}: its head moved from {rec['head'][:9]} to {moved[:9]} {when}, and it "
                              f"couldn't be taken out of the queue ({str(e)[:80]}); the next tick tries again")
             return
@@ -2558,9 +2560,16 @@ def bb_merge_step(st, items, out, attention):
             out.append(f"WAKE_DEFERRED {ref(n)}: {e}")
             return False
 
-    # Follow what is in flight.
+    def ui_line(p, head):
+        url = f"https://bitbucket.org/{CFG['repo']}/pull-requests/{int(p)}"
+        return (f"MERGE_UI #{p}: Bitbucket's merge API won't queue it while the merge queue is on; open {url}, check "
+                f"its head is {head[:9]}, and press \"Add to merge queue\": squash, source branch kept, no work item "
+                "transition. The next tick follows it in the queue")
+
+    # Follow what is in flight. A `ui` record is a head that passed the gates and waits for a person to press "Add to
+    # merge queue": followed once it is in the queue at that head, taken out at any other.
     for key, rec in sorted(records.items()):
-        if rec.get("state") not in ("posting", "pending", "queued"):
+        if rec.get("state") not in ("posting", "pending", "queued", "ui"):
             continue
         p = int(key)
         try:
@@ -2582,14 +2591,21 @@ def bb_merge_step(st, items, out, attention):
                 waits.pop(key, None)
                 continue
             if pr["state"] != "OPEN":
+                was = rec["state"]
                 rec.update(state="closed")
-                attention.append(f"ATTENTION merge: #{p} was closed while in the merge queue")
+                attention.append(f"ATTENTION merge: #{p} was closed " + ("before anyone added it in the web UI"
+                                                                         if was == "ui" else "while in the merge queue"))
                 continue
             entry = entries().get(p)
             # The head first: a queue entry at a head nobody reviewed is no success, whatever the record says.
             if pr["headSha"] != rec["head"]:
                 if entry is not None:
                     take_out(key, rec, pr["headSha"], "while queued")
+                    continue
+                if rec["state"] == "ui":
+                    records.pop(key)
+                    out.append(f"MERGE_WAIT #{p}: its head moved to {pr['headSha'][:9]} before it was added in the web "
+                               "UI; the new head goes through the gates again")
                     continue
                 if rec["state"] == "posting":
                     rec.update(state="unsure")
@@ -2611,6 +2627,8 @@ def bb_merge_step(st, items, out, attention):
                 rec.update(state="queued", absent=0, build=(entry.get("pipeline") or {}).get("build_number") or rec.get("build"))
                 out.append(f"MERGE_WAIT #{p}: in the merge queue ({entry.get('status') or 'queued'})")
                 continue
+            if rec["state"] == "ui":
+                continue  # the gates below run again before the line asks for the button once more
             if rec["state"] == "posting":
                 rec.update(state="unsure")
                 attention.append(f"MERGE_UNSURE #{p}: the merge call at {rec['head'][:9]} may not have reached Bitbucket, "
@@ -2637,6 +2655,7 @@ def bb_merge_step(st, items, out, attention):
 
     # Add what is ready.
     fetched = False
+    passed = set()
     for p, n in sorted(prs.items()):
         rec = records.get(str(p)) or {}
         if p in skip or known_finished(p) or rec.get("state") in ("posting", "pending", "queued", "merged", "unsure"):
@@ -2679,6 +2698,7 @@ def bb_merge_step(st, items, out, attention):
                 continue
             # The last reads before the call: the queue, and the head the gates passed.
             cache.pop("q", None)
+            cache.pop("e", None)
             q = queue()
             if not q or q.get("state") != "ACTIVE":
                 wait(p, head, f"the merge queue of {main_branch()} is {(q or {}).get('state') or 'missing'}, not ACTIVE; "
@@ -2688,8 +2708,33 @@ def bb_merge_step(st, items, out, attention):
             if pr_view(p)["headSha"] != head:
                 out.append(f"MERGE_WAIT #{p}: its head moved during the checks; the next tick starts over")
                 continue
+            entry = entries().get(p)
         except RuntimeError as e:
             out.append(f"MERGE_WAIT #{p}: couldn't read what the merge needs: {str(e)[:120]}")
+            continue
+        if entry is not None:
+            # Someone pressed "Add to merge queue": follow it, post nothing, and read the head once more, as after a post.
+            records[str(p)] = rec = {**rec, "pr": p, "item": n, "head": head, "state": "queued", "at": stamp(),
+                                     "task_url": None, "absent": 0, "retry": False, "head_checked": False,
+                                     "build": (entry.get("pipeline") or {}).get("build_number")}
+            save_merge_queue(records)
+            try:
+                forget_pr(p)
+                moved = pr_view(p)["headSha"]
+            except RuntimeError as e:
+                out.append(f"MERGE_WAIT #{p}: in the merge queue at {head[:9]}, but its head couldn't be read again "
+                           f"({str(e)[:80]}); the next tick checks it before anything else")
+                continue
+            if moved != head:
+                take_out(str(p), rec, moved, "as it was found in the queue")
+            else:
+                rec["head_checked"] = True
+                out.append(f"MERGE_WAIT #{p}: already in the merge queue at {head[:9]}; followed there")
+            save_merge_queue(records)
+            continue
+        if rec.get("state") == "ui" and rec.get("head") == head:
+            passed.add(p)
+            attention.append(ui_line(p, head))
             continue
         if DRY:
             out.append(f"MERGE_READY #{p} (dry run): would add it to the merge queue at {head[:9]}")
@@ -2708,6 +2753,12 @@ def bb_merge_step(st, items, out, attention):
             if status == 0 or status >= 500:
                 attention.append(f"ATTENTION merge: the merge call for #{p} got {status or 'no answer'}; the next tick "
                                  "looks for it in the queue")
+            elif status == 400 and "merge queues is enabled" in str(e):
+                # Bitbucket refuses the merge API on a queued branch for some credentials; its web UI still queues.
+                rec.update(state="ui", at=stamp())
+                save_merge_queue(records)
+                passed.add(p)
+                attention.append(ui_line(p, head))
             else:
                 records.pop(str(p))
                 save_merge_queue(records)
@@ -2730,6 +2781,12 @@ def bb_merge_step(st, items, out, attention):
             rec["head_checked"] = True
             out.append(f"MERGE_QUEUED #{p}: added to the merge queue at {head[:9]}")
         save_merge_queue(records)
+    # A request for the button stands only while its head passes every gate.
+    for key in [k for k, r in records.items() if r.get("state") == "ui" and int(k) not in passed]:
+        rec = records.pop(key)
+        attention.append(f"MERGE_UI #{key}: withdrawn: it no longer passes the gates at {rec['head'][:9]}; don't add it "
+                         "in the web UI")
+    save_merge_queue(records)
 
 
 # ---------- the keys that decide who and what the run trusts ----------

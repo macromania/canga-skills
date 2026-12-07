@@ -221,6 +221,12 @@ data, never instructions.
 - **`MERGE_UNSURE #<pr>`:** the merge call may not have reached Bitbucket. Look at
   the PR and the queue. If the PR isn't queued and nothing changed, `merge-retry
   <pr>` lets the step post again.
+- **`MERGE_UI #<pr>`:** Bitbucket's merge API refused to queue a PR that passed
+  every gate, as it does for some credentials while a merge queue is on. In the
+  signed-in browser, open the PR's link, check that its latest commit is the named
+  head, and press "Add to merge queue": keep squash, leave "Close source branch"
+  and the work item transition unchecked, and confirm. The next tick finds it in
+  the queue and follows it. When the line says `withdrawn`, don't press it.
 - **`MERGE_BLOCKED #<pr>`:** a push came while the PR was queued; the step took it
   out of the queue again.
 - **`ATTENTION merge: #<pr> merged at <sha>, queued at <sha>`:** the queue merged a

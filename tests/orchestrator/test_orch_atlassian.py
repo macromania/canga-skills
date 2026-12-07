@@ -1507,8 +1507,10 @@ class MergeQueue(Atlassian):
         first = {**self.pr_body(5, sha=self.head), "participants": []}
         error = {"_status": 500, "error": {"message": "busy"}}
         moved = {**self.pr_body(5, sha="d" * 40), "participants": []}
-        self.set_routes(pr_seq=[first, first, error, error, error, moved],
-                        entries=[{"pullrequest": {"id": 5}, "status": "WAITING"}])
+        self.set_routes(pr_seq=[first, first, error, error, error, moved])
+        # The queue is empty before the call and holds the PR after it.
+        self.routes = [r for r in self.routes if r["url"] != QPATH]
+        self.route("GET", QPATH, seq=[{"values": []}, {"values": [{"pullrequest": {"id": 5}, "status": "WAITING"}]}])
         out, attention = self.step()
         self.assertTrue([x for x in out if x.startswith(f"MERGE_WAIT #5: added to the merge queue at {self.head[:9]}, "
                                                         "but its head couldn't be read")])
@@ -1519,6 +1521,73 @@ class MergeQueue(Atlassian):
         self.assertTrue([x for x in attention if x.startswith("MERGE_BLOCKED #5:") and "took it out" in x])
         self.assertNotIn("5", orch.merge_queue_records())
         self.assertEqual(len(self.merge_posts()), 1)
+
+    def refuse_merge_api(self, **routes):
+        self.set_routes(**routes)
+        self.routes = [r for r in self.routes if r["method"] != "POST"]
+        self.route("POST", r"/pullrequests/5/merge\?async=true$", {"type": "error", "error": {
+            "message": "Cannot merge a pull request using the merge API as merge queues is enabled for this branch"}},
+            status=400)
+
+    def test_a_refused_merge_api_asks_for_the_button_and_follows_the_pr_once_queued(self):
+        ask = f"MERGE_UI #5: Bitbucket's merge API won't queue it while the merge queue is on; open " \
+              f"https://bitbucket.org/example-ws/example-repo/pull-requests/5, check its head is {self.head[:9]}"
+        for _ in range(2):
+            self.refuse_merge_api()
+            out, attention = self.step()
+            self.assertTrue([x for x in attention if x.startswith(ask)], attention)
+            self.assertEqual(orch.classify(attention[-1]), "wake")
+            rec = orch.merge_queue_records()["5"]
+            self.assertEqual((rec["state"], rec["head"]), ("ui", self.head))
+        self.assertEqual(len(self.merge_posts()), 1, "a refused head isn't posted again")
+        self.set_routes(entries=[{"pullrequest": {"id": 5}, "status": "PROCESSING", "pipeline": {"build_number": 77}}])
+        out, attention = self.step()
+        self.assertIn("MERGE_WAIT #5: in the merge queue (PROCESSING)", out)
+        self.assertFalse([x for x in attention if x.startswith("MERGE_UI")])
+        self.assertEqual((orch.merge_queue_records()["5"]["state"], len(self.merge_posts())), ("queued", 1))
+
+    def test_a_button_request_is_withdrawn_when_a_gate_fails(self):
+        self.refuse_merge_api()
+        self.step()
+        self.refuse_merge_api(statuses=[{"key": "ci:build", "state": "FAILED", "updated_on": ago(1)}])
+        out, attention = self.step()
+        self.assertEqual([x for x in attention if x.startswith("MERGE_UI")],
+                         [f"MERGE_UI #5: withdrawn: it no longer passes the gates at {self.head[:9]}; don't add it in "
+                          "the web UI"])
+        self.assertNotIn("5", orch.merge_queue_records())
+        self.assertEqual(len(self.merge_posts()), 1)
+
+    def test_a_pr_someone_queued_at_the_passing_head_is_followed_not_posted(self):
+        self.set_routes(entries=[{"pullrequest": {"id": 5}, "status": "WAITING", "pipeline": {"build_number": 78}}])
+        out, attention = self.step()
+        self.assertIn(f"MERGE_WAIT #5: already in the merge queue at {self.head[:9]}; followed there", out)
+        rec = orch.merge_queue_records()["5"]
+        self.assertEqual((rec["state"], rec["head"], rec["build"]), ("queued", self.head, 78))
+        self.assertEqual(self.merge_posts(), [])
+
+    def test_a_pr_found_queued_at_a_moved_head_is_taken_out(self):
+        first = {**self.pr_body(5, sha=self.head), "participants": []}
+        moved = {**self.pr_body(5, sha="d" * 40), "participants": []}
+        self.set_routes(pr_seq=[first, first, moved], entries=[{"pullrequest": {"id": 5}, "status": "WAITING"}])
+        out, attention = self.step()
+        self.assertIn(f"MERGE_BLOCKED #5: its head moved from {self.head[:9]} to ddddddddd as it was found in the "
+                      "queue; took it out of the queue", attention)
+        self.assertNotIn("5", orch.merge_queue_records())
+        self.assertEqual(self.merge_posts(), [])
+
+    def test_a_button_request_queued_at_another_head_is_kept_until_it_is_taken_out(self):
+        orch.write_private_json(orch.merge_queue_file(), {"5": {"pr": 5, "head": self.head, "state": "ui",
+                                                                "task_url": None, "item": "ACME-4"}})
+        self.set_routes(pr={"source": {"branch": {"name": "x/ACME-4/four"}, "commit": {"hash": "d" * 40},
+                                       "repository": {"full_name": "example-ws/example-repo"}}},
+                        entries=[{"pullrequest": {"id": 5}, "status": "WAITING"}])
+        self.routes = [r for r in self.routes if r["method"] != "DELETE"]
+        self.route("DELETE", QPATH + r"/5$", {"error": {"message": "busy"}}, status=500)
+        out, attention = self.step()
+        self.assertTrue([x for x in attention if x.startswith("MERGE_BLOCKED #5:") and "the next tick tries again" in x])
+        self.assertFalse([x for x in attention if x.startswith("MERGE_UI")])
+        rec = orch.merge_queue_records()["5"]
+        self.assertEqual((rec["state"], rec["head_moved"]), ("queued", "d" * 40))
 
 
 class ReviewFixes(Atlassian):
