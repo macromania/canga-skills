@@ -153,6 +153,21 @@ class Snapshot(RunDir):
         for sid in ("sess-6", "sess-7", "role-sess", "job-sess"):
             self.assertNotIn(sid, text)
 
+    def test_no_line_on_the_page_carries_a_session_id(self):
+        ids = ["5e000101-aaaa-4bbb-8ccc-000000000101", "7D2E9A14-3C5B-4F60-8A71-2B9C0D1E2F33",
+               "0f4c2a9e-1b7d-4e55-9a10-3c2d8e7f6a01", "a1b2c3d4-0000-4000-8000-000000000099"]
+        lines = [f"SPAWNED #6 in workspace:41 (session {ids[0]})", f"REVIEW_JOB #60: Reviewer A reviews head abc (session {ids[1]})",
+                 f"FRESH #7: review loop in a new session {ids[2]} (was {ids[3]})"]
+        logs = self.dir / "logs"
+        (logs / "ticks.log").write_text(f"# {ago(3)} tick\n" + "\n".join(lines) + "\n")
+        (logs / "tick-latest.txt").write_text(f"# {ago(3)} tick\nATTENTION #6: restart failed (session {ids[0]})\n")
+        snap = orch.build_snapshot(self.st, self.raw)
+        text = json.dumps(snap)
+        for sid in ids:
+            self.assertNotIn(sid, text)
+            self.assertNotIn(sid.lower(), text.lower())
+        self.assertEqual([a["text"] for a in snap["activity"]][-1], "SPAWNED #6 in workspace:41")
+
     def test_a_parked_item_is_in_progress_and_left_for_the_eta(self):
         st, raw = self.state({**{str(n): {"status": "done", "spawned_at": ago(600), "closed_at": ago(10)} for n in (5, 6, 7)},
                               "8": {"status": "parked", "spawned_at": ago(300)}, "9": {"status": "active", "spawned_at": ago(60)}})
@@ -268,6 +283,39 @@ class Wiring(RunDir):
         (self.dir / "dashboard" / "server.json").write_text(json.dumps({"pid": os.getpid(), "port": port,
                                                                          "url": f"http://127.0.0.1:{port}/t/"}))
         self.assertIsNone(orch.dashboard_url())
+
+    def test_a_dashboard_value_that_is_no_object_ends_nothing(self):
+        orch.CFG["dashboard"] = "loop"  # a hand edit the next configure refuses; until then, nothing reading it may fail
+        self.assertEqual(orch.dashboard_conf()["serve"], "on-demand")
+        self.assertIsNone(orch.sync_dashboard(None))
+        orch.CFG["dashboard"] = {"serve": "loop", "port": "abc"}
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertIsNone(orch.start_dashboard())
+
+    def test_the_loop_leaves_a_dashboard_the_person_started(self):
+        mine = dashboard.start(self.dir / "dashboard", assets=dashboard.ASSETS)
+        try:
+            self.cfg["dashboard"] = {"serve": "loop"}
+            (self.dir / "config.json").write_text(json.dumps(self.cfg))
+            orch.configure(str(self.dir))
+            self.assertIsNone(orch.start_dashboard())
+            self.assertEqual(orch.dashboard_url(), mine.url)
+        finally:
+            mine.shutdown()
+            mine.server_close()
+
+    def test_a_loop_run_whose_server_is_down_says_so(self):
+        self.cfg["dashboard"] = {"serve": "loop"}
+        (self.dir / "config.json").write_text(json.dumps(self.cfg))
+        orch.configure(str(self.dir))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            orch.cmd_progress(False)
+        self.assertIn(orch.DASHBOARD_LOOP_DOWN, out.getvalue())
+        self.assertNotIn("on demand", out.getvalue())
+        with self.assertRaises(SystemExit) as e:
+            orch.cmd_dashboard("url")
+        self.assertIn("loop start", str(e.exception))
 
     def test_set_refuses_a_bad_dashboard_value_and_writes_nothing(self):
         before = (self.dir / "config.json").read_text()

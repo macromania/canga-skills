@@ -237,8 +237,9 @@ read it from. On a run with `"tracker": "jira"` and `"forge": "bitbucket"`, read
 
     The seventh carries no risk, so unlike the others it may default, and it
     never makes the run wait on its own. For "with the loop", write
-    `"dashboard": {"serve": "loop"}`. Otherwise write `"on-demand"`, or leave the
-    key out, which means on demand. An unanswered seventh, or a resumed run whose
+    `"dashboard": {"serve": "loop"}`. Otherwise write
+    `"dashboard": {"serve": "on-demand"}`, or leave the key out, which means on
+    demand. An unanswered seventh, or a resumed run whose
     step 10 was answered without it, is on demand: say so in your first report.
     Without `events`, nothing serves the page for the whole run, so don't ask;
     the run is on demand. On demand, `orch.py progress` ends with the command

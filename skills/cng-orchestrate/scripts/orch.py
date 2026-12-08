@@ -8703,7 +8703,11 @@ def loop_run(dry=False):
     ls.update(pid=os.getpid(), running_since=stamp())
     save_json(DIR / "loop.json", ls)
     if not dry:
-        srv = start_dashboard()
+        try:
+            srv = start_dashboard()
+        except Exception as e:  # noqa: BLE001 - the loop runs without its page rather than not at all
+            srv = None
+            print(f"{stamp()} dashboard didn't start: {type(e).__name__}: {str(e)[:200]}", flush=True)
     last_full = last_round = last_seen = 0.0
     failures = 0
     while True:
@@ -8740,7 +8744,10 @@ def loop_run(dry=False):
                 save_json(DIR / "loop.json", ls)
                 print(f"{stamp()} {'tick' if full else 'local round'}: {len(lines)} lines", flush=True)
                 if not dry:
-                    srv = sync_dashboard(srv)  # `dashboard.serve` may have changed since the loop started
+                    try:
+                        srv = sync_dashboard(srv)  # `dashboard.serve` may have changed since the loop started
+                    except Exception as e:  # noqa: BLE001 - a bad dashboard value mustn't end the loop
+                        print(f"{stamp()} dashboard sync failed: {type(e).__name__}: {str(e)[:200]}", flush=True)
         time.sleep(20)
 
 
@@ -10680,12 +10687,17 @@ DASHBOARD_SERVE = ("loop", "on-demand")
 QUEUE_STAGES = {"posting": "queue", "pending": "queue", "queued": "queue", "unsure": "queue", "ui": "person",
                 "gated": "person", "held": "person", "merged": "merged", "closed": "closed"}
 LEFT_STAGES = {"retry": "queue", "classify": "person", "return": "failed"}
+# Session ids in a round's lines, which the page must not show: "(session <id>)", "(was <id>)", and any bare id.
+SESSION_NOTE_RE = re.compile(r" ?\((?:session|was) [^)]*\)")
+UUID_TEXT_RE = re.compile(r"\b[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\b")
 
 
 def dashboard_conf():
     """`dashboard` from the config: `serve` is `loop` (the loop serves the page for the whole run) or `on-demand` (the
-    default: nothing listens until the person runs `dashboard serve`). `configure` has checked the values."""
-    return {"serve": "on-demand", "port": 0, **(CFG.get("dashboard") or {})}
+    default: nothing listens until the person runs `dashboard serve`). A value that isn't an object counts as unset:
+    `configure` refuses it, and the loop must not die reading it."""
+    conf = CFG.get("dashboard")
+    return {"serve": "on-demand", "port": 0, **(conf if isinstance(conf, dict) else {})}
 
 
 def configure_dashboard():
@@ -10931,7 +10943,13 @@ def line_entry(line, at):
     num = None if found else re.search(r"#(\d+)", line)
     return {"at": at, "code": re.sub(r"[^A-Z_]", "", word) or "INFO",
             "n": found.group(0) if found else int(num.group(1)) if num else None,
-            "text": line.strip()[:400], "wake": classify(line) == "wake"}
+            "text": without_sessions(line.strip())[:400], "wake": classify(line) == "wake"}
+
+
+def without_sessions(text):
+    """A line as the page may show it: session ids out (`--resume` takes them), the rest as it was."""
+    text = SESSION_NOTE_RE.sub("", text)
+    return re.sub(r" {2,}", " ", UUID_TEXT_RE.sub("…", text)).strip()
 
 
 def tail_text(path, max_bytes=TAIL_BYTES):
@@ -11122,9 +11140,10 @@ def sync_dashboard(srv):
 
 def start_dashboard():
     """Start the dashboard inside this process (the loop's), on `dashboard.port` or any free port. Only with
-    `dashboard.serve: loop`: on demand, nothing listens until the person runs `dashboard serve`."""
+    `dashboard.serve: loop`: on demand, nothing listens until the person runs `dashboard serve`. A dashboard that
+    already answers, such as one the person started, is left alone."""
     conf = dashboard_conf()
-    if conf["serve"] != "loop":
+    if conf["serve"] != "loop" or dashboard_url():
         return None
     write_snapshot()  # a page opened before the first round shows the run, not an empty frame
     # A fresh port unless the config names one: the address changes with every start anyway (a new token), and a
@@ -11132,7 +11151,7 @@ def start_dashboard():
     port = conf["port"] or 0
     try:
         srv = dashboard.start(dash_dir(), port=int(port))
-    except OSError as e:
+    except (OSError, ValueError, TypeError) as e:
         print(f"{stamp()} dashboard didn't start: {e}", flush=True)
         return None
     print(f"{stamp()} DASHBOARD {srv.url}", flush=True)
@@ -11197,6 +11216,9 @@ def progress_table(snap):
 # Addressed to the person: the orchestrator pastes it into its report, and never runs the command itself.
 DASHBOARD_ON_DEMAND = ("Dashboard, on demand. To open it, paste this into a terminal of your own, then open the address "
                        "it prints. Ctrl-C stops it. (The orchestrator never starts it for you.)")
+DASHBOARD_LOOP_DOWN = ("Dashboard: the loop serves it, and nothing answers right now; the orchestrator starts the loop "
+                       "again. Until then, you can open it yourself: paste this into a terminal of your own, then open "
+                       "the address it prints. Ctrl-C stops it.")
 
 
 def cmd_progress(as_json):
@@ -11210,7 +11232,11 @@ def cmd_progress(as_json):
         return
     print(progress_table(snap))
     # The person runs the command, never the orchestrator: it serves the page until Ctrl-C.
-    print(f"\nDashboard: {url}" if url else f"\n{DASHBOARD_ON_DEMAND}\n\n```bash\n{dashboard_command()}\n```")
+    if url:
+        print(f"\nDashboard: {url}")
+    else:
+        lead = DASHBOARD_LOOP_DOWN if dashboard_conf()["serve"] == "loop" else DASHBOARD_ON_DEMAND
+        print(f"\n{lead}\n\n```bash\n{dashboard_command()}\n```")
 
 
 def cmd_dashboard(action, port=None):
@@ -11218,6 +11244,11 @@ def cmd_dashboard(action, port=None):
         url = dashboard_url()
         if url:
             print(f"DASHBOARD {url}")
+        elif dashboard_conf()["serve"] == "loop":
+            sys.exit("DASHBOARD_DOWN: the loop serves this run's dashboard (`dashboard.serve: loop`), and nothing answers "
+                     "now. Check the loop with `loop status`, and start it again with `loop start` from the orchestrator's "
+                     "workspace if it stopped. The user may also run this in a terminal of their own; never run it "
+                     f"yourself:\n{dashboard_command()}")
         else:
             sys.exit(f"DASHBOARD_DOWN: nothing serves this run's dashboard. Give the user this command for a terminal of "
                      f"their own. Never run it yourself, not even in the background: the user chose on demand, so "
@@ -11818,7 +11849,7 @@ def build_parser():
     pg.add_argument("--json", action="store_true")
     db = sub.add_parser("dashboard", help="the run dashboard's address, or serve it without the loop")
     db.add_argument("action", nargs="?", choices=["url", "serve"], default="url")
-    db.add_argument("--port", type=int, help="with serve: the port, instead of the last one or any free one")
+    db.add_argument("--port", type=int, help="with serve: the port, instead of the configured one or any free one")
     lo = sub.add_parser("loop", help="the tick loop that wakes the orchestrator only when a line needs it")
     lo.add_argument("action", choices=["start", "run", "status", "stop"])
     lo.add_argument("--once", action="store_true", help="with run: one full round, then exit")

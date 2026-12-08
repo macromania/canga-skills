@@ -173,17 +173,23 @@ def main():
         "actions_reading": None if jira else {"spent": 61.4, "budget": 200, "state": "OK"}})
     write(out / "decisions.md", "# Decisions\n\n" + "".join(f"## D-{d} Synthetic decision {d}\n\n" for d in range(1, 6)))
 
+    def sid(i):
+        return f"00000000-0000-4000-8000-{i:012d}"
+
+    # The shapes the loop writes, session ids included: the page leaves them out.
     rounds = [
-        (0.0, [f"SPAWNED {label(0)} in workspace:41", f"SPAWNED {label(1)} in workspace:42", f"SPAWNED {label(2)} in workspace:43"]),
+        (0.0, [f"SPAWNED {label(i)} in workspace:{41 + i} (session {sid(i)})" for i in range(3)]),
         (3.0, [f"MERGED #{pr(0)}: squash-merged", f"CLOSED {label(0)}: ticket closed"]),
         (5.5, [f"SLOW {label(2)}: implementing for 251 min (expected under 240)"]),
         (8.0, [f"MERGED #{pr(4)}", f"CLOSED {label(4)}: ticket closed", f"DECISION D-4 recorded for {label(14)}"]),
         (12.8, [f"CI_PASSED #{pr(7)}", f"MERGED #{pr(7)}", f"CLOSED {label(7)}: ticket closed"]),
         (16.7, [f"MERGED #{pr(11)}", f"CLOSED {label(11)}: ticket closed"]),
-        (17.2, [f"REVIEW_JOB #{pr(8)}: Reviewer A reviews head 9f3c1ab72", f"HUMAN_ADDED {label(HELD)}: staging API key"]),
-        (17.6, [f"SPAWNED {label(12)} in workspace:53", f"REVIEW_DONE #{pr(8)}: Reviewer A, blocking"]),
+        (17.2, [f"REVIEW_JOB #{pr(8)}: Reviewer A reviews head 9f3c1ab72 (session {sid(901)})",
+                f"HUMAN_ADDED {label(HELD)}: staging API key"]),
+        (17.6, [f"SPAWNED {label(12)} in workspace:53 (session {sid(12)})", f"REVIEW_DONE #{pr(8)}: Reviewer A, blocking",
+                f"FRESH {label(8)}: review loop in a new session {sid(908)} (was {sid(8)})"]),
         (18.05, [f"NEW {follow_label} under {label(3)}: [follow-up] Webhook retries ignore the Retry-After header",
-                 f"REVIEW_JOB #{pr(9)}: Reviewer A reviews head 4b7e2c9d1",
+                 f"REVIEW_JOB #{pr(9)}: Reviewer A reviews head 4b7e2c9d1 (session {sid(902)})",
                  f"SLOW {label(9)}: implementing for 248 min (expected under 240)"]),
     ]
     log = []

@@ -13,7 +13,7 @@ import sys
 # A real tick, a loop, a role start, or the dashboard served from the agent's own shell (it serves until Ctrl-C,
 # and only the user runs it): `orch.py [--dir <run>] <command>`, where tick and loop run without --dry-run.
 LIVE = re.compile(r"orch\.py['\"]?(?:\s+--dir(?:\s+|=)(?:'[^']*'|\"[^\"]*\"|\S+))?\s+(?:tick\b(?![^;&|]*--dry-run)"
-                  r"|loop\s+(?:start|run)\b(?![^;&|]*--dry-run)|roles\s+start\b|dashboard\s+serve\b)")
+                  r"|loop\s+(?:start|run)\b(?![^;&|]*--dry-run)|roles\s+start\b|dashboard\s+(?:--port(?:\s+|=)\S+\s+)?serve\b)")
 # What opens a workspace or types into one, per multiplexer. herdr may take `--session <name>` first.
 STARTS = {
     "cmux": re.compile(r"^(workspace create|new-workspace|send)\b"),
