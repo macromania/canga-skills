@@ -14,7 +14,7 @@ explains it to you.
 | [`cng-plan`](skills/cng-plan/) | Writes a self-contained implementation plan, has it reviewed, and stops for your approval | Available |
 | [`cng-implement`](skills/cng-implement/) | Carries out a plan or scoped task: verified, reviewed, committed and pushed | Available |
 | [`cng-review-pr`](skills/cng-review-pr/) | Reviews a pull request against its story, posts inline comments, files follow-ups | Available |
-| [`cng-orchestrate`](skills/cng-orchestrate/) | Takes every open sub-issue under a parent issue to a merged PR, one agent per issue | Available |
+| [`cng-orchestrate`](skills/cng-orchestrate/) | Takes every open sub-issue under a parent issue to a merged PR, one agent per issue, with a progress table in every report and a [run dashboard](skills/cng-orchestrate/README.md#dashboard) | Available |
 | [`cng-merge`](skills/cng-merge/) | Watches a pull request through review and CI, then squash-merges it | Available |
 | [`cng-report`](skills/cng-report/) | Reports what every agent on an epic did, what merged and what it cost | Available |
 

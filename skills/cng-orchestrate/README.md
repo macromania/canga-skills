@@ -95,7 +95,7 @@ npx skills add macromania/canga-skills -g \
    (`orch.py progress`). There is also a read-only dashboard on 127.0.0.1. It
    shows the same numbers, the plan, the workers, each PR's stage, the Reviewers
    and the activity, in five dashboard types you switch between: executive,
-   gamified, SaaS admin, matrix and intelligence.
+   gamified, SaaS admin, matrix and intelligence (see [Dashboard](#dashboard)).
    Preflight asks whether the loop serves it for the whole run, or only on
    demand. On demand, every report ends with the command that starts it, which
    you paste into a terminal of your own.
@@ -107,6 +107,43 @@ At the end it reports:
 - the decisions, for you to review;
 - the human checklist;
 - hours, lines changed, and AI spend.
+
+## Dashboard
+
+A read-only page on your own machine shows the run as the loop last recorded it:
+
+- the seven numbers;
+- what waits on the orchestrator;
+- the workers and their phases;
+- each PR's stage;
+- the plan;
+- the Reviewers;
+- the spend by model;
+- the activity.
+
+It answers only on 127.0.0.1, at a private address that changes each time it starts. You pick one of five dashboard types, or press 1 to 5. Each one leads with how far along the run is and when it should finish.
+
+The screenshots show a synthetic run made by [`dashboard/demo/make_demo.py`](../../dashboard/demo/make_demo.py).
+
+**Executive.** The finish time in a sentence, and a burn-up chart projected to it:
+
+![Executive dashboard: 14 of 24 stories left, the finish time, a burn-up chart and the seven figures](../../dashboard/screenshots/executive.png)
+
+**SaaS admin.** A side rail, the seven figures as tiles, and the PR pipeline:
+
+![SaaS admin dashboard: figure tiles, a stories-done chart and the PR pipeline](../../dashboard/screenshots/saas.png)
+
+**Gamified.** Each story is one segment of an experience bar, and the workers are the party:
+
+![Gamified dashboard: level 10 of 24, an experience bar with a segment per story, and the party of workers](../../dashboard/screenshots/gamified.png)
+
+**Matrix.** A terminal readout over code rain that runs faster with more workers:
+
+![Matrix dashboard: green terminal readout of the seven figures over falling code](../../dashboard/screenshots/matrix.png)
+
+**Intelligence.** A situation report beside a link chart of stories, PRs and what waits on what:
+
+![Intelligence dashboard: a situation report and a link chart of the epic, its parents, stories and PRs](../../dashboard/screenshots/intel.png)
 
 ## What it needs
 
