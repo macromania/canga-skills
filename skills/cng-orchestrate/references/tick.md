@@ -425,6 +425,11 @@ is on.
 
 ## Report
 
-At most five lines, or one when nothing changed. Lead with what the user must do,
-if anything, with the exact steps. Name each PR merged and each issue closed since
-the last report.
+Start with what `orch.py --dir <run folder> progress` prints, as it prints it,
+every time, including in a report that says nothing changed. That is the table,
+then either the dashboard's address or, when nothing serves the dashboard, the
+command that serves it. Pass that command on for the user to run. Never run it
+yourself, not even in the background: the user chose on demand, so nothing
+listens until they start it. Then at most five lines, or one when
+nothing changed. Lead with what the user must do, if anything, with the exact
+steps. Name each PR merged and each issue closed since the last report.

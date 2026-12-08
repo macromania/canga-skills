@@ -1,0 +1,457 @@
+/* Intelligence dashboard type. */
+
+:root[data-theme="intel"] {
+  --bg: #0a1017;
+  --surface: rgb(16 25 35);
+  --surface-2: #16222e;
+  --ink: #dce4ec;
+  --ink-2: #aebccb;
+  --ink-3: #8597aa;
+  --line: rgb(35 50 67);
+  --accent: #f2a900;
+  --accent-ink: #ffc23a;
+  --on-accent: #1b1300;
+  --positive: #43d39a;
+  --warning: #f2a900;
+  --critical: #ff5f63;
+  --info: #62bfe8;
+  --neutral: #8597aa;
+  --font-ui: "Barlow Condensed", "Avenir Next Condensed", "Arial Narrow", system-ui, sans-serif;
+  --radius: 2px;
+  --radius-sm: 2px;
+  --pad: 20px;
+  --tint: 16%;
+}
+
+[data-theme="intel"] body {
+  font-size: 15px;
+}
+
+.marking {
+  padding: 4px 16px;
+  background: var(--accent);
+  color: #120c00;
+  font-family: var(--font-data);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.24em;
+  text-align: center;
+  text-transform: uppercase;
+}
+
+[data-theme="intel"] .topbar {
+  background: #0c141d;
+}
+
+[data-theme="intel"] .run-id h1 {
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-size: 19px;
+}
+
+[data-theme="intel"] .panel-head {
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+[data-theme="intel"] .panel-head h2,
+.sitrep h2,
+.sitrep h3 {
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--accent-ink);
+}
+
+[data-theme="intel"] .theme-switch {
+  background: #0c141d;
+}
+
+[data-theme="intel"] .theme-option {
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-size: 12px;
+}
+
+[data-theme="intel"] .theme-option.is-on {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.sitrep {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+  gap: 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+
+.sitrep-brief {
+  padding: 22px 24px;
+  border-right: 1px solid var(--line);
+}
+
+.sitrep-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.dtg {
+  font-family: var(--font-data);
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.brief-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.brief-table th,
+.brief-table td {
+  padding: 9px 0;
+  border-top: 1px solid var(--line);
+  vertical-align: baseline;
+}
+
+.brief-table th {
+  padding-right: 14px;
+  text-align: left;
+  font-size: 13.5px;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--ink);
+}
+
+.brief-table .plain {
+  display: block;
+  font-family: var(--font-data);
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--ink-3);
+}
+
+.brief-value {
+  font-family: var(--font-data);
+  font-size: 19px;
+  font-weight: 600;
+  white-space: nowrap;
+  text-align: right;
+  padding-right: 16px !important;
+}
+
+.brief-sub {
+  font-size: 12.5px;
+  color: var(--ink-3);
+}
+
+.brief-table tr.tone-warning .brief-value {
+  color: var(--warning);
+}
+
+.assessment {
+  margin-top: 16px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+  color: var(--ink);
+}
+
+.assessment strong {
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--accent-ink);
+}
+
+.sitrep-graph {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  padding: 22px 24px;
+}
+
+.linkgraph .ring {
+  fill: none;
+  stroke: var(--line);
+  stroke-dasharray: 2 4;
+}
+
+.linkgraph .edge {
+  stroke: var(--ink-3);
+  stroke-opacity: 0.35;
+  fill: none;
+}
+
+.linkgraph .edge-parent {
+  stroke-opacity: 0.6;
+}
+
+.linkgraph .edge-item.status-active {
+  stroke: var(--accent);
+  stroke-opacity: 0.6;
+}
+
+.linkgraph .edge-dep {
+  stroke: var(--info);
+  stroke-opacity: 0.8;
+  stroke-dasharray: 4 3;
+}
+
+.linkgraph .node-epic {
+  fill: var(--accent);
+}
+
+.linkgraph .label-epic {
+  fill: var(--on-accent);
+  font-weight: 700;
+  font-size: 10px;
+}
+
+.linkgraph .node-parent {
+  fill: var(--surface);
+  stroke: var(--ink-2);
+  stroke-width: 2;
+}
+
+.linkgraph .node-item {
+  stroke: var(--bg);
+  stroke-width: 1.5;
+}
+
+.linkgraph .node-item.status-done {
+  fill: #4b6884;
+}
+
+.linkgraph .node-item.status-active {
+  fill: var(--accent);
+}
+
+.linkgraph .node-item.status-queued {
+  fill: var(--surface);
+  stroke: var(--ink-2);
+}
+
+.linkgraph .node-item.status-held {
+  fill: var(--critical);
+}
+
+.linkgraph .node-item.status-triage {
+  fill: var(--surface);
+  stroke: var(--accent);
+}
+
+.linkgraph .node-halo {
+  fill: none;
+  stroke: var(--accent);
+  stroke-opacity: 0.5;
+  animation: halo 2.4s ease-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+@keyframes halo {
+  from {
+    transform: scale(0.7);
+    stroke-opacity: 0.8;
+  }
+  to {
+    transform: scale(1.6);
+    stroke-opacity: 0;
+  }
+}
+
+.linkgraph .pr-node {
+  fill: var(--info);
+}
+
+.linkgraph .pr-node.stage-merged {
+  fill: var(--positive);
+}
+
+.linkgraph .pr-node.stage-changes,
+.linkgraph .pr-node.stage-reviewing,
+.linkgraph .pr-node.stage-review {
+  fill: var(--accent);
+}
+
+.linkgraph .pr-node.stage-failed,
+.linkgraph .pr-node.stage-closed {
+  fill: var(--critical);
+}
+
+.linkgraph .node-label {
+  fill: var(--ink-2);
+  font-family: var(--font-data);
+  font-size: 11px;
+}
+
+.linkgraph .node-label.status-active {
+  fill: var(--accent-ink);
+  stroke: none;
+}
+
+.linkgraph .node-label.status-held {
+  fill: var(--critical);
+}
+
+.linkgraph .node-label.status-triage {
+  fill: var(--accent-ink);
+  stroke: none;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.legend .key {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1.5px solid transparent;
+}
+
+.legend .key.status-done {
+  background: #4b6884;
+}
+.legend .key.status-active {
+  background: var(--accent);
+}
+.legend .key.status-queued {
+  border-color: var(--ink-2);
+}
+.legend .key.status-held {
+  background: var(--critical);
+}
+.legend .key.status-triage {
+  border-color: var(--accent);
+}
+.legend .key-pr {
+  border-radius: 0;
+  background: var(--info);
+  width: 8px;
+  height: 8px;
+}
+.legend .key-dep {
+  width: 18px;
+  height: 0;
+  border-radius: 0;
+  border: 0;
+  border-top: 1.5px dashed var(--info);
+}
+
+[data-theme="intel"] .table th {
+  font-size: 12px;
+  letter-spacing: 0.1em;
+}
+
+[data-theme="intel"] .story-title {
+  font-weight: 600;
+}
+
+[data-theme="intel"] .badge {
+  border-radius: 1px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-size: 11px;
+}
+
+[data-theme="intel"] .phase-step {
+  border-radius: 0;
+}
+
+[data-theme="intel"] .pipe-stage {
+  background: var(--surface-2);
+}
+
+[data-theme="intel"] .feed-row {
+  font-family: var(--font-data);
+  font-size: 12px;
+}
+
+[data-theme="intel"] .feed-code {
+  text-transform: uppercase;
+}
+
+@media (max-width: 1100px) {
+  .sitrep {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .sitrep-brief {
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+}
+
+.brief-value .unit {
+  font-size: 0.62em;
+}
+
+@media (max-width: 720px) {
+  .brief-table tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 12px;
+    padding: 9px 0;
+    border-top: 1px solid var(--line);
+  }
+
+  .brief-table th,
+  .brief-table td {
+    padding: 0;
+    border-top: 0;
+  }
+
+  .brief-value {
+    padding-right: 0 !important;
+  }
+
+  .brief-sub {
+    grid-column: 1 / -1;
+    margin-top: 4px;
+  }
+
+  .sitrep-brief,
+  .sitrep-graph {
+    padding: 18px 16px;
+  }
+}
+
+.linkgraph .node-item.status-parked {
+  fill: var(--accent);
+  fill-opacity: 0.45;
+}
+
+.linkgraph .node-label.status-parked {
+  fill: var(--accent-ink);
+}
+
+.legend .key.status-parked {
+  background: var(--accent);
+  opacity: 0.45;
+}
+
+.linkgraph .pr-node.stage-queue {
+  fill: var(--info);
+}
+
+.linkgraph .pr-node.stage-person {
+  fill: var(--critical);
+}

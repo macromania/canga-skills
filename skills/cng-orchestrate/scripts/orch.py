@@ -48,6 +48,10 @@ Commands (all take --dir <run folder>, or ORCH_DIR):
   set KEY VALUE                  change a config value (dotted key, JSON or text value)
   rule add TEXT | rule list      add or list worker rules
   report [--json]                the finish summary: items, PRs, lines, decisions, time, credits
+  progress [--json]              the progress table every report leads with: stories, remaining, in progress,
+                                 PRs merged and in review, AI spend, ETA
+  dashboard [url|serve] [--port N]
+                                 the run dashboard's address; the loop serves it, or `serve` runs it without the loop
   loop start|run|status|stop [--once [--local]] [--dry-run]
                                  the tick loop that wakes the orchestrator only for lines that need it;
                                  --once runs one full tick, or with --local one local round
@@ -99,6 +103,7 @@ import re
 import shlex
 import shutil
 import signal
+import socket
 import sqlite3
 import stat
 import statistics
@@ -108,9 +113,10 @@ import tempfile
 import time
 import urllib.parse
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import dashboard  # noqa: E402  the run dashboard's localhost server, beside this file
 import mux as muxlib  # noqa: E402  the multiplexer adapters, beside this file
 import orch_hook  # noqa: E402  the sessions' hook, beside this file: it also lists the commands each session may run
 import platform_probe  # noqa: E402  macOS and Linux machine reads, beside this file
@@ -590,6 +596,7 @@ def configure(run_dir):
     flaky_conf()
     notify_conf()
     configure_briefs()
+    configure_dashboard()
     for sub in ("prompts", "questions", "answers", "status", "logs", "roles"):
         (DIR / sub).mkdir(parents=True, exist_ok=True)
     if CFG.get("docs_owner") is not None:
@@ -5866,6 +5873,8 @@ def tick(roles=True):
         if rt["status"] == "active" and not DRY:
             # A local round between ticks reads no GitHub, so it keeps what the briefs need here.
             rt["title"], rt["parent"] = it.get("title"), it.get("parent")
+        elif it.get("title") and not DRY:
+            rt["title"] = it["title"]  # the dashboard's plan names every item, not only the running ones
         items.append((it, rt))
 
     try:
@@ -6632,6 +6641,7 @@ def machine_lines(st, out, attention):
     load15, free = reading
     out.append(f"MACHINE load15={load15:.1f} free={free}%")
     ms = st.setdefault("machine", {})
+    ms["last"] = {"load15": round(load15, 1), "free": free, "at": stamp()}
     hot = load15 > conf["load_max"] or free < conf["min_free_pct"]
     now = time.time()
     if not hot:
@@ -8644,11 +8654,8 @@ def loop_round(full, dry):
         for line in lines:
             print(f"{'WAKE' if line in due else ('wake' if classify(line) == 'wake' else 'info')}  {line}")
         return lines
-    # A local round every couple of minutes mustn't overwrite the last full tick's lines.
-    (logs / ("tick-latest.txt" if full else "local-latest.txt")).write_text(
-        f"# {stamp()} {'tick' if full else 'local round'}\n" + "\n".join(lines) + "\n")
-    with (logs / "ticks.log").open("a") as fh:
-        fh.write(f"# {stamp()} {'tick' if full else 'local round'}\n" + "".join(f"{x}\n" for x in lines))
+    record_round(lines, full)
+    write_snapshot()
     since = logs / "since-wake.txt"
     kept = since.read_text().splitlines() if since.exists() else []
     kept += [f"{stamp()} {x}" for x in lines if classify(x) == "info" and not x.startswith(STATUS_LINES)]
@@ -8676,6 +8683,17 @@ def loop_round(full, dry):
     return lines
 
 
+def record_round(lines, full):
+    """A round's lines in `logs/`: the latest tick's or local round's on their own, and every round in ticks.log,
+    which the dashboard's activity reads."""
+    logs = DIR / "logs"
+    kind = "tick" if full else "local round"
+    # A local round every couple of minutes mustn't overwrite the last full tick's lines.
+    (logs / ("tick-latest.txt" if full else "local-latest.txt")).write_text(f"# {stamp()} {kind}\n" + "\n".join(lines) + "\n")
+    with (logs / "ticks.log").open("a") as fh:
+        fh.write(f"# {stamp()} {kind}\n" + "".join(f"{x}\n" for x in lines))
+
+
 def loop_run(dry=False):
     """The loop the orchestrator no longer runs on a schedule: a full tick every `loop.tick_minutes`, a local
     round when a hook event or a question arrives, and the orchestrator woken only for lines that need it."""
@@ -8684,6 +8702,8 @@ def loop_run(dry=False):
         sys.exit(f"LOOP already running as pid {ls['pid']}")
     ls.update(pid=os.getpid(), running_since=stamp())
     save_json(DIR / "loop.json", ls)
+    if not dry:
+        srv = start_dashboard()
     last_full = last_round = last_seen = 0.0
     failures = 0
     while True:
@@ -8719,6 +8739,8 @@ def loop_run(dry=False):
                 ls.update(pid=os.getpid(), last_round=stamp(), **({"last_tick": stamp()} if full else {}))
                 save_json(DIR / "loop.json", ls)
                 print(f"{stamp()} {'tick' if full else 'local round'}: {len(lines)} lines", flush=True)
+                if not dry:
+                    srv = sync_dashboard(srv)  # `dashboard.serve` may have changed since the loop started
         time.sleep(20)
 
 
@@ -8737,9 +8759,20 @@ def cmd_loop(action, once=False, dry=False, local=False):
         save_json(DIR / "loop.json", {"orchestrator_ws": me, "orchestrator_name": workspaces().get(me, {}).get("name"),
                                       "workspace": ws, "ref": ws_ref, "started_at": stamp()})
         time.sleep(2)
+        began = time.time()
         send(ws, f"cd {shlex.quote(CFG['main_checkout'])} && python3 {shlex.quote(str(pathlib.Path(__file__).resolve()))} "
                  f"--dir {shlex.quote(str(DIR))} loop run")
         print(f"LOOP_STARTED in {ws_ref}; it wakes workspace {me}")
+        if dashboard_conf()["serve"] == "loop":
+            url = None
+            while not url and time.time() - began < 20:
+                time.sleep(1)
+                url = dashboard_url(newer_than=began)
+            print(f"DASHBOARD {url}" if url else "DASHBOARD not up yet; `orch.py dashboard` prints its address once the loop starts it")
+        else:
+            print(f"DASHBOARD on demand: give the user this command for a terminal of their own. Never run it yourself, "
+                  f"not even in the background: the user chose on demand, so nothing listens until they start it: "
+                  f"{dashboard_command()}")
     elif action == "run":
         if (dry or local) and not once:
             sys.exit("`loop run --dry-run` and `--local` need `--once`: a loop that changes nothing would only hold the loop's place")
@@ -8753,6 +8786,9 @@ def cmd_loop(action, once=False, dry=False, local=False):
         limit = 3 * loop_conf()["tick_minutes"]
         if alive and age is not None and age < limit:
             print(f"LOOP_OK pid {ls['pid']}, last round {age:.0f} min ago, last full tick {ls.get('last_tick')}")
+            url = dashboard_url()
+            if url:
+                print(f"DASHBOARD {url}")
         else:
             why = "no process" if not alive else f"no round for {age:.0f} min" if age is not None else "no round yet"
             print(f"LOOP_STOPPED ({why}); start it again with `loop start` from the orchestrator's workspace")
@@ -9638,6 +9674,7 @@ def budget_lines(st, out, attention):
     if a:
         now.pop("actions_error", None)
         now["actions"] = a["state"]
+        now["actions_reading"] = {"spent": round(a["spent"], 2), "budget": a["budget"], "state": a["state"]}
         parts.append(f"actions=${a['spent']:.2f}/${a['budget']}")
         if a["state"] != "OK":
             attention.append(f"ACTIONS_{a['state']} spent=${a['spent']:.2f} budget=${a['budget']}")
@@ -9651,6 +9688,7 @@ def budget_lines(st, out, attention):
         if limit and total >= 0.9 * limit:
             attention.append(f"CREDITS_NEAR_LIMIT {total:,.0f} of {limit:,.0f} AI credits used")
         now["credits"] = total
+        now["spend"] = spend_reading(used)  # the dashboard and `progress` read it, so they never parse a log
     except (sqlite3.Error, OSError) as e:
         parts.append("credits=?")
         attention.append(f"ATTENTION budget: couldn't read AI credits: {str(e)[:120]}")
@@ -10570,6 +10608,10 @@ def cmd_set(key, raw):
     for p in parts[:-1]:
         node = node.setdefault(p, {})
     node[parts[-1]] = parse_value(raw)
+    if parts[0] == "dashboard":
+        problem = dashboard_problem(cfg.get("dashboard"))
+        if problem:
+            sys.exit(f"not set: {problem}")
     write_config(cfg)
     note_trust_keys(before, cfg, key)
     print(f"SET {key} = {json.dumps(node[parts[-1]], ensure_ascii=False)}")
@@ -10618,6 +10660,592 @@ def cmd_unblock(n, after, early):
     if not in_config or dropped:
         save_state(st)
     print(f"UNBLOCKED {ref(n)}: after={target.get('after', [])} early_start={bool(target.get('early_start'))}")
+
+
+# ---------- the run dashboard and the progress table ----------
+
+
+HISTORY_EVERY_MINUTES = 5
+HISTORY_KEEP = 2000
+ACTIVITY_KEEP = 150
+TAIL_BYTES = 262144
+# Status lines and the numbers the other panels show already stay out of the activity feed.
+ACTIVITY_QUIET = (*STATUS_LINES, "HEALTH_OK", "BOARD", "WAITING_REVIEW", "GOAL_OK")
+HEADER_RE = re.compile(r"^# (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ) ")
+PR_STAGE_LABELS = {"review": "waiting for review", "reviewing": "reviewing", "changes": "changes asked", "ci": "in CI",
+                   "verifying": "verifying", "queue": "in the merge queue", "person": "waiting on a person",
+                   "ready": "ready to merge", "failed": "failed checks", "open": "open"}
+DASHBOARD_SERVE = ("loop", "on-demand")
+# A Bitbucket merge-queue record's state, as the dashboard's PR stage. `left` and `cleared` are read apart.
+QUEUE_STAGES = {"posting": "queue", "pending": "queue", "queued": "queue", "unsure": "queue", "ui": "person",
+                "gated": "person", "held": "person", "merged": "merged", "closed": "closed"}
+LEFT_STAGES = {"retry": "queue", "classify": "person", "return": "failed"}
+
+
+def dashboard_conf():
+    """`dashboard` from the config: `serve` is `loop` (the loop serves the page for the whole run) or `on-demand` (the
+    default: nothing listens until the person runs `dashboard serve`). `configure` has checked the values."""
+    return {"serve": "on-demand", "port": 0, **(CFG.get("dashboard") or {})}
+
+
+def configure_dashboard():
+    problem = dashboard_problem(CFG.get("dashboard"))
+    if problem:
+        sys.exit(problem)
+
+
+def dashboard_problem(conf):
+    """What's wrong with a `dashboard` config value, or None. `set` checks it before it writes, so a typo can't stop
+    every later command at `configure`."""
+    if conf is None:
+        return None
+    if not isinstance(conf, dict):
+        return "`dashboard` must be an object, such as {\"serve\": \"on-demand\"}"
+    if conf.get("serve", "on-demand") not in DASHBOARD_SERVE:
+        return f"`dashboard.serve` must be \"loop\" or \"on-demand\", not {conf.get('serve')!r}"
+    port = conf.get("port", 0)
+    if isinstance(port, bool) or not isinstance(port, int) or not 0 <= port <= 65535:
+        return f"`dashboard.port` must be a port number, or 0 for any free one, not {port!r}"
+    return None
+
+
+def dashboard_command():
+    """The command that serves this run's dashboard from a terminal of its own, quoted to paste as it is."""
+    return (f"python3 {shlex.quote(str(pathlib.Path(__file__).resolve()))} --dir {shlex.quote(str(DIR))} "
+            "dashboard serve")
+
+
+def dashboard_links():
+    """Where the page links an item or a PR: an `https://` address with `{id}` where the id goes, or None for no
+    link. A Jira run with no `jira.site` links its items nowhere."""
+    if jira_on():
+        site = str(jira_conf().get("site") or "").strip().strip("/")
+        item = f"https://{site}/browse/{{id}}" if site else None
+    else:
+        item = f"https://github.com/{CFG['repo']}/issues/{{id}}"
+    pr = (f"https://bitbucket.org/{CFG['repo']}/pull-requests/{{id}}" if bitbucket_on()
+          else f"https://github.com/{CFG['repo']}/pull/{{id}}")
+    return {"item": item, "pr": pr}
+
+
+def dash_dir():
+    return DIR / "dashboard"
+
+
+def item_counts(st, raw_items):
+    """Each status's count across the run's items: the config's and the queued ones (an item no tick has seen yet
+    counts as queued), and the ones the tick found under the parents (triage, held, skipped)."""
+    counts, seen = {}, set()
+    for raw in raw_items:
+        key = str(raw["n"])
+        seen.add(key)
+        status = (st["items"].get(key) or {}).get("status", "queued")
+        counts[status] = counts.get(status, 0) + 1
+    for key, rt in st["items"].items():
+        if key not in seen:
+            counts[rt["status"]] = counts.get(rt["status"], 0) + 1
+    return counts
+
+
+def eta_estimate(st, counts, now=None):
+    """When the work left should be done, from the run's own pace. From the third closed story on, closed stories
+    per hour since the first worker started; before that, the average story's time from start to close, in waves of
+    `max_active`. Held items wait for a person, so they count for nothing."""
+    now = now or datetime.now(timezone.utc)
+    # A parked worker's PR is in the merge queue: its story isn't done, so it counts in the work left.
+    left = sum(counts.get(s, 0) for s in ("queued", "active", "parked", "triage"))
+    if not left:
+        return {"state": "held" if counts.get("held") else "done", "left": 0}
+    rts = list(st["items"].values())
+    closed = [rt for rt in rts if rt.get("status") == "done" and rt.get("closed_at") and rt.get("spawned_at")]
+    if not closed:
+        return {"state": "unknown", "left": left, "basis": "no story has closed yet"}
+    if len(closed) >= 3:
+        start = min(parse_ts(rt["spawned_at"]) for rt in rts if rt.get("spawned_at"))
+        hours = max((now - start).total_seconds() / 3600, 1 / 60)
+        eta_h = left / (len(closed) / hours)
+        basis = f"{len(closed)} stories closed in {hours:.1f} h"
+    else:
+        cycle = sum((parse_ts(rt["closed_at"]) - parse_ts(rt["spawned_at"])).total_seconds() for rt in closed) / len(closed) / 3600
+        cap = max(int(CFG.get("max_active", 3)), 1)
+        waves = -(-left // cap)
+        eta_h = cycle * waves
+        basis = f"{cycle:.1f} h a story, {waves} wave{'' if waves == 1 else 's'} of {cap}"
+    at = now + timedelta(hours=eta_h)
+    return {"state": "estimate", "left": left, "hours": round(eta_h, 1), "at": at.strftime("%Y-%m-%dT%H:%M:%SZ"), "basis": basis}
+
+
+def spend_reading(used):
+    """A spend reading the dashboard keeps: credits (Copilot's, or the dollars Claude Code's priced tokens are
+    worth), tokens, and each model's share."""
+    rows = sorted(used.items(), key=lambda x: (-x[1]["credits"], -x[1].get("tokens", 0)))
+    return {"credits": sum(v["credits"] for v in used.values()), "tokens": sum(v.get("tokens", 0) for v in used.values()),
+            "by_model": [{"model": m, "credits": round(v["credits"]), "tokens": v.get("tokens", 0),
+                          "requests": v.get("requests", 0)} for m, v in rows], "at": stamp()}
+
+
+def spend_numbers(st, fresh=False):
+    """The run's AI spend: the last tick's reading, or a fresh one when asked or when no tick has read it yet."""
+    reading = load(DIR / "budget-state.json", {}).get("spend")
+    if fresh or not isinstance(reading, dict):
+        try:
+            now = spend_reading(usage_by_model(run_session_ids(st)))
+            # A store that lost the sessions, or a copy of the run on another machine, reads nothing: keep the tick's.
+            reading = now if now["by_model"] or not isinstance(reading, dict) else reading
+        except (sqlite3.Error, OSError):
+            reading = reading if isinstance(reading, dict) else None
+    conf = CFG.get("credits", {})
+    out = {"unit": "tokens" if is_claude() else "credits", "budget": conf.get("budget"), "credits": None, "usd": None,
+           "tokens": None, "by_model": [], "at": None}
+    if reading:
+        credits = reading.get("credits") or 0
+        priced = not is_claude() or credits > 0
+        out.update(credits=round(credits), tokens=reading.get("tokens") or 0, by_model=reading.get("by_model") or [],
+                   at=reading.get("at"), usd=round(credits * conf.get("usd_per_credit", 0.01), 2) if priced else None)
+    return out
+
+
+def queue_stage(rec):
+    """A Bitbucket merge-queue record as a PR stage, or None when the record says nothing the other rules don't."""
+    state = rec.get("state")
+    if state == "left":
+        return LEFT_STAGES.get(rec.get("outcome"), "person")
+    return QUEUE_STAGES.get(state)
+
+
+def pr_rows(st):
+    """Every PR of the run with the stage it's in, from what the loop last recorded: no GitHub or Bitbucket read."""
+    memo = finished_memo()
+    jobs = {}
+    for slot, rec in load_roles().items():
+        job = rec.get("job")
+        if job:
+            jobs[int(job["pr"])] = (ROLE_LABELS.get(slot, slot), job)
+    ms = st.get("merge") or {}
+    ci, vf, waits = ms.get("ci") or {}, ms.get("verify") or {}, ms.get("waits") or {}
+    results, judged = st.get("review_results") or {}, st.get("review_heads") or {}
+    queue = merge_queue_records() if bitbucket_on() else {}
+    rows = []
+    for p, n in sorted(review_prs(st).items()):
+        key = str(p)
+        done = memo.get(key) or {}
+        res = results.get(key) or {}
+        seen = judged.get(key) or {}
+        head = seen.get("head")
+        row = {"n": p, "item": n or None, "head": head[:9] if head else None, "verdict": res.get("verdict"),
+               "blocking": res.get("blocking"), "note": str(res.get("note") or "")[:280] or None, "reviewer": None,
+               "since": None, "wait": (waits.get(key) or {}).get("why")}
+        ci_state, vf_state = (ci.get(key) or {}).get("state"), (vf.get(key) or {}).get("state")
+        # Checked before the verdicts: a PR whose queue build failed still carries the review that let it in.
+        in_queue = queue_stage(queue.get(key) or {})
+        if done.get("state") in ("MERGED", "CLOSED"):
+            row.update(stage=done["state"].lower(), since=done["at"])
+        elif in_queue:
+            rec = queue.get(key) or {}
+            row.update(stage=in_queue, since=rec.get("left_at") or rec.get("held_at") or rec.get("merged_at") or rec.get("at"))
+        elif p in jobs:
+            row.update(stage="reviewing", reviewer=jobs[p][0], since=jobs[p][1].get("started_at"))
+        elif vf_state == "running":
+            row.update(stage="verifying", since=vf[key].get("at"))
+        elif ci_state == "running":
+            row.update(stage="ci", since=ci[key].get("at"))
+        elif ci_state == "failed" or vf_state in ("failed", "stuck"):
+            row.update(stage="failed")
+        elif seen.get("waits"):
+            row.update(stage="review")
+        elif res.get("verdict") in ("blocking", "not-ready") and (not head or res.get("job_head") == head):
+            row.update(stage="changes", since=res.get("at"))
+        elif res.get("verdict") == "ready":
+            row.update(stage="ready", since=res.get("at"))
+        else:
+            row.update(stage="open")
+        rows.append(row)
+    return rows
+
+
+def worker_rows(st, raw_items):
+    rows = []
+    for raw in raw_items:
+        rt = st["items"].get(str(raw["n"])) or {}
+        if rt.get("status") != "active":
+            continue
+        n = raw["n"]
+        status = read_status(n)
+        age = events_age_minutes(rt["session"]) if rt.get("session") else None
+        rows.append({"n": n, "title": rt.get("title") or raw.get("title"), "lane": raw.get("lane", "code"),
+                     "phase": status.get("phase", "starting"), "phase_since": rt.get("phase_since"),
+                     "note": str(status.get("note") or "")[:280] or None, "pr": rt.get("pr"), "prs": rt.get("prs", []),
+                     "idle_minutes": round(age, 1) if age is not None else None, "spawned_at": rt.get("spawned_at"),
+                     "restarts": rt.get("restarts", 0), "nudges": rt.get("nudges", 0), "workspace": rt.get("ws_ref"),
+                     "question": question_pending(n), "slow": bool(rt.get("slow_reported_at"))})
+    return rows
+
+
+def plan_rows(st, raw_items):
+    """Every item in queue order, then the ones the tick found under the parents and the run hasn't queued."""
+    rows, seen = [], set()
+    for raw in raw_items:
+        key = str(raw["n"])
+        seen.add(key)
+        rt = st["items"].get(key) or {}
+        rows.append({"n": raw["n"], "title": rt.get("title") or raw.get("title"), "kind": raw.get("kind", "issue"),
+                     "lane": raw.get("lane", "code"), "parent": raw.get("parent") or rt.get("parent"),
+                     "status": rt.get("status", "queued"), "after": [parse_item(str(a)) for a in raw.get("after", [])],
+                     "early_start": bool(raw.get("early_start")), "light_plan": bool(raw.get("light_plan") or raw.get("skip_plan")),
+                     "pr": rt.get("pr"), "phase": rt.get("phase"), "spawned_at": rt.get("spawned_at"),
+                     "closed_at": rt.get("closed_at"), "why": rt.get("held_why") or rt.get("closed_why")})
+    for key, rt in sorted(st["items"].items(), key=lambda x: item_order(parse_item(x[0]))):
+        if key not in seen:
+            rows.append({"n": parse_item(key), "title": rt.get("title"), "kind": "issue", "lane": None,
+                         "parent": rt.get("parent"), "status": rt["status"], "after": [], "early_start": False,
+                         "light_plan": False, "pr": rt.get("pr"), "phase": None, "spawned_at": None,
+                         "closed_at": rt.get("closed_at"), "why": rt.get("held_why")})
+    return rows
+
+
+def agent_rows(st):
+    ls = load(DIR / "loop.json", {})
+    rows = [{"role": "orchestrator", "label": "Orchestrator", "mode": "events" if events_on() else "schedule",
+             "workspace": ls.get("orchestrator_name") or CFG.get("orchestrator_workspace"), "job": None, "jobs_run": None}]
+    for slot, rec in sorted(load_roles().items(), key=lambda x: ROLES.index(x[0])):
+        job = rec.get("job")
+        rows.append({"role": slot, "label": ROLE_LABELS.get(slot, slot), "mode": rec.get("mode", "session"),
+                     "workspace": rec.get("ref") or rec.get("name"),
+                     "job": {"pr": job["pr"], "head": str(job.get("head", ""))[:9], "item": job.get("item"),
+                             "started_at": job.get("started_at")} if job else None,
+                     "jobs_run": len(rec.get("sessions", [])) if rec.get("mode") == "jobs" else None})
+    if merge_conf()["enabled"]:
+        ms = st.get("merge") or {}
+        running = {name: sorted(int(p) for p, v in (ms.get(name) or {}).items() if v.get("state") == "running")
+                   for name in ("ci", "verify")}
+        queued = sorted(int(k) for k, v in (merge_queue_records() if bitbucket_on() else {}).items()
+                        if queue_stage(v) == "queue")
+        rows.append({"role": "merge", "label": "Merge step", "mode": "script", "workspace": None, "job": None,
+                     "jobs_run": None, "ci": running["ci"], "verify": running["verify"], "queue": queued})
+    return rows
+
+
+def line_entry(line, at):
+    word = line.strip().split(" ", 1)[0]
+    found = re.search(JIRA_KEY_IN_TEXT, line) if jira_on() else None
+    num = None if found else re.search(r"#(\d+)", line)
+    return {"at": at, "code": re.sub(r"[^A-Z_]", "", word) or "INFO",
+            "n": found.group(0) if found else int(num.group(1)) if num else None,
+            "text": line.strip()[:400], "wake": classify(line) == "wake"}
+
+
+def tail_text(path, max_bytes=TAIL_BYTES):
+    try:
+        with path.open("rb") as fh:
+            fh.seek(max(path.stat().st_size - max_bytes, 0))
+            return fh.read().decode("utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def open_lines():
+    """The lines that need the orchestrator now: the last full tick's, and a later local round's."""
+    logs = DIR / "logs"
+    files = [f for f in (logs / "tick-latest.txt", logs / "local-latest.txt") if f.exists()]
+    if len(files) == 2 and files[1].stat().st_mtime < files[0].stat().st_mtime:
+        files = files[:1]  # the local round ran before the tick, which read everything again
+    out, seen = [], set()
+    for f in files:
+        at = None
+        for line in f.read_text(errors="replace").splitlines():
+            m = HEADER_RE.match(line)
+            if m:
+                at = m.group(1)
+            if not line.strip() or line.startswith("#") or classify(line) != "wake" or wake_key(line) in seen:
+                continue
+            seen.add(wake_key(line))
+            out.append(line_entry(line, at))
+    return out
+
+
+def activity_entries(limit=ACTIVITY_KEEP):
+    """The newest lines of every round, newest first, without the ones the other panels already show."""
+    log_file = DIR / "logs" / "ticks.log"
+    lines = tail_text(log_file).splitlines()
+    try:
+        if log_file.stat().st_size > TAIL_BYTES:
+            lines = lines[1:]  # the read began mid-line
+    except OSError:
+        pass
+    at, entries = None, []
+    for line in lines:
+        m = HEADER_RE.match(line)
+        if m:
+            at = m.group(1)
+            continue
+        if line.strip() and not line.startswith("#") and not line.startswith(ACTIVITY_QUIET):
+            entries.append(line_entry(line, at))
+    return entries[-limit:][::-1]
+
+
+def note_history(progress, spend):
+    """Add a point to the run's history every few minutes, or at once when a number moves."""
+    f = dash_dir() / "history.ndjson"
+    point = {"at": stamp(), "total": progress["total"], "done": progress["done"], "active": progress["active"],
+             "merged": progress["prs_merged"], "in_review": progress["prs_in_review"], "credits": spend["credits"],
+             "tokens": spend["tokens"]}
+    lines = tail_text(f, 4096).splitlines()
+    try:
+        last = json.loads(lines[-1]) if lines else None
+    except ValueError:
+        last = None
+    if last and {k: v for k, v in last.items() if k != "at"} == {k: v for k, v in point.items() if k != "at"} \
+            and minutes_since(last["at"]) < HISTORY_EVERY_MINUTES:
+        return
+    if not f.exists():
+        dashboard.write_private(f, "")
+    with f.open("a") as fh:
+        fh.write(json.dumps(point, separators=(",", ":")) + "\n")
+    if f.stat().st_size > HISTORY_KEEP * 300:  # keep the newest points; a multi-day run stays a small file
+        keep = f.read_text().splitlines()[-HISTORY_KEEP:]
+        dashboard.write_private(f, "\n".join(keep) + "\n")
+
+
+def history_points():
+    points = []
+    for line in tail_text(dash_dir() / "history.ndjson", HISTORY_KEEP * 200).splitlines()[-HISTORY_KEEP:]:
+        try:
+            points.append(json.loads(line))
+        except ValueError:
+            continue
+    return points
+
+
+def decisions_info():
+    log_ = decision_log()
+    if log_:
+        count = len(re.findall(r"^## D-\d+", log_.read_text(), flags=re.M)) if log_.exists() else 0
+        return {"where": "file", "count": count, "indexes": []}
+    return {"where": "issues", "count": None, "indexes": decision_state().get("indexes", [])}
+
+
+def build_snapshot(st, raw_items, fresh_spend=False):
+    """Everything the dashboard shows, from the run folder alone: no GitHub read, so it can run every round."""
+    counts = item_counts(st, raw_items)
+    prs = pr_rows(st)
+    spend = spend_numbers(st, fresh=fresh_spend)
+    total = sum(v for k, v in counts.items() if k != "skipped")
+    progress = {"total": total, "done": counts.get("done", 0), "remaining": total - counts.get("done", 0),
+                "active": counts.get("active", 0), "parked": counts.get("parked", 0),
+                "in_progress": counts.get("active", 0) + counts.get("parked", 0), "queued": counts.get("queued", 0),
+                "held": counts.get("held", 0), "triage": counts.get("triage", 0), "skipped": counts.get("skipped", 0),
+                "prs_merged": sum(1 for p in prs if p["stage"] == "merged"),
+                "prs_in_review": sum(1 for p in prs if p["stage"] not in ("merged", "closed")),
+                "eta": eta_estimate(st, counts)}
+    ls = load(DIR / "loop.json", {})
+    alive = bool(ls.get("pid")) and pid_alive(ls["pid"])
+    latest = DIR / "logs" / "tick-latest.txt"
+    bs = load(DIR / "budget-state.json", {})
+    machine = (st.get("machine") or {}).get("last") or {}
+    return {
+        "schema": 1,
+        "generated_at": stamp(),
+        "run": {"name": DIR.name, "repo": CFG["repo"], "epic": CFG["epic"], "parents": CFG["parents"], "harness": harness(),
+                "harness_label": harness_label(), "multiplexer": CFG.get("multiplexer") or "cmux",
+                "model": CFG.get("worker_model") or default_model(), "started_at": st.get("started_at"),
+                "max_active": CFG.get("max_active", 3), "lane_caps": CFG.get("lane_caps", {}), "merge": merge_conf()["enabled"],
+                "tracker": TRACKER, "forge": FORGE, "links": dashboard_links(),
+                "decisions": decisions_info(), "human_checklist": human_state().get("issue")},
+        "dashboard": {"serve": dashboard_conf()["serve"]},
+        "loop": {"events": events_on(), "running": alive, "pid": ls.get("pid") if alive else None,
+                 "running_since": ls.get("running_since") if alive else None, "last_round": ls.get("last_round"),
+                 "last_tick": ls.get("last_tick") or (datetime.fromtimestamp(latest.stat().st_mtime, timezone.utc)
+                                                      .strftime("%Y-%m-%dT%H:%M:%SZ") if latest.exists() else None),
+                 "tick_minutes": loop_conf()["tick_minutes"]},
+        "progress": progress,
+        "spend": spend,
+        "items": plan_rows(st, raw_items),
+        "workers": worker_rows(st, raw_items),
+        "prs": prs,
+        "agents": agent_rows(st),
+        "attention": open_lines(),
+        "activity": activity_entries(),
+        "machine": {"load15": machine.get("load15"), "free_pct": machine.get("free"), "at": machine.get("at"),
+                    "disk_gb": round(bs["disk_gb"]) if isinstance(bs.get("disk_gb"), (int, float)) else None,
+                    "actions": bs.get("actions_reading")},
+        "history": [],
+    }
+
+
+def write_snapshot():
+    """Write the dashboard's snapshot.json from the run folder. A failure goes to orch.log and never stops a round."""
+    if DRY:
+        return None
+    try:
+        st, raw_items = load_all()
+        snap = build_snapshot(st, raw_items)
+        dash_dir().mkdir(exist_ok=True)
+        note_history(snap["progress"], snap["spend"])
+        snap["history"] = history_points()
+        dashboard.write_private(dash_dir() / "snapshot.json", json.dumps(snap, separators=(",", ":"), default=str))
+        return snap
+    except Exception as e:  # noqa: BLE001 - the dashboard mustn't stop the loop
+        log(f"dashboard snapshot failed: {type(e).__name__}: {str(e)[:200]}")
+        return None
+
+
+def dashboard_url(newer_than=0.0):
+    """The running dashboard's address, or None. `newer_than` skips an address a previous server wrote. A server
+    counts only while its process lives and something answers on its port: a pid can come back as another process."""
+    f = dash_dir() / "server.json"
+    try:
+        rec = json.loads(f.read_text())
+        if f.stat().st_mtime < newer_than or not pid_alive(rec["pid"]):
+            return None
+        with socket.create_connection(("127.0.0.1", int(rec["port"])), timeout=0.5):
+            pass
+        return rec["url"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def sync_dashboard(srv):
+    """Start or stop the loop's dashboard when `dashboard.serve` changed since the last round. Returns the server
+    the loop now holds, or None."""
+    want = dashboard_conf()["serve"] == "loop"
+    if want and srv is None and not dashboard_url():
+        return start_dashboard()
+    if not want and srv is not None:
+        srv.shutdown()
+        srv.server_close()
+        with contextlib.suppress(OSError):
+            (dash_dir() / "server.json").unlink()
+        print(f"{stamp()} DASHBOARD stopped: `dashboard.serve` is on-demand now", flush=True)
+        return None
+    return srv
+
+
+def start_dashboard():
+    """Start the dashboard inside this process (the loop's), on `dashboard.port` or any free port. Only with
+    `dashboard.serve: loop`: on demand, nothing listens until the person runs `dashboard serve`."""
+    conf = dashboard_conf()
+    if conf["serve"] != "loop":
+        return None
+    write_snapshot()  # a page opened before the first round shows the run, not an empty frame
+    # A fresh port unless the config names one: the address changes with every start anyway (a new token), and a
+    # remembered port is one another account could take while the server is down.
+    port = conf["port"] or 0
+    try:
+        srv = dashboard.start(dash_dir(), port=int(port))
+    except OSError as e:
+        print(f"{stamp()} dashboard didn't start: {e}", flush=True)
+        return None
+    print(f"{stamp()} DASHBOARD {srv.url}", flush=True)
+    return srv
+
+
+def eta_text(eta):
+    state = eta.get("state")
+    if state == "done":
+        return "done", ""
+    if state == "held":
+        return "held", "only held items are left; they need a person"
+    if state != "estimate":
+        return "not yet", eta.get("basis", "")
+    at = parse_ts(eta["at"]).astimezone()
+    when = at.strftime("%a %H:%M") if eta["hours"] < 24 else at.strftime("%a %d %b %H:%M")
+    hours = f"{eta['hours'] * 60:.0f} min" if eta["hours"] < 1 else f"{eta['hours']:.1f} h"
+    return f"~{hours}, around {when}", eta["basis"]
+
+
+def spend_cell(s):
+    if s["credits"] is None and not s["tokens"]:
+        return "unknown", "no reading yet"
+    if s["unit"] == "tokens":
+        text = f"{(s['tokens'] or 0) / 1e6:,.1f}M tokens" + (f" (~${s['usd']:,.2f})" if s["usd"] is not None else "")
+    else:
+        text = f"{s['credits']:,} credits (${s['usd']:,.2f})"
+    detail = f"of a {s['budget']:,} credit budget" if s.get("budget") and s["unit"] == "credits" else ""
+    top = s["by_model"][0]["model"] if s["by_model"] else ""
+    return text, ", ".join(x for x in (detail, f"most on {top}" if top else "") if x)
+
+
+def progress_table(snap):
+    """The progress table every report leads with, as markdown."""
+    p = snap["progress"]
+    stages = {}
+    for row in snap["prs"]:
+        if row["stage"] not in ("merged", "closed"):
+            stages[row["stage"]] = stages.get(row["stage"], 0) + 1
+    left = ", ".join(f"{p[k]} {label}" for k, label in (("active", "running"), ("parked", "parked in the merge queue"),
+                                                          ("queued", "queued"), ("held", "held"), ("triage", "to triage"))
+                     if p[k])
+    spend, spend_detail = spend_cell(snap["spend"])
+    eta, eta_detail = eta_text(p["eta"])
+    if eta_detail and p["held"] and p["eta"].get("state") == "estimate":
+        eta_detail += f"; leaves out {p['held']} held {'story, which waits' if p['held'] == 1 else 'stories, which wait'} for a person"
+    in_progress = f"{p['active']} running" + (f", {p['parked']} parked in the merge queue" if p["parked"] else "")
+    rows = [
+        ("Stories", f"{p['total']}", f"{p['done']} done" + (f", {p['skipped']} closed before a worker started" if p["skipped"] else "")),
+        ("Remaining", f"{p['remaining']}", left),
+        ("In progress", f"{p['in_progress']}", f"{in_progress}; cap {snap['run']['max_active']}"),
+        ("PRs merged", f"{p['prs_merged']}", ""),
+        ("PRs in review", f"{p['prs_in_review']}", ", ".join(f"{v} {PR_STAGE_LABELS.get(k, k)}" for k, v in sorted(stages.items()))),
+        ("AI spend", spend, spend_detail),
+        ("ETA", eta, eta_detail),
+    ]
+    out = ["| Progress | Now | Detail |", "|---|---|---|"]
+    out += [f"| {a} | {b} | {c.replace('|', '/')} |" for a, b, c in rows]
+    return "\n".join(out)
+
+
+# Addressed to the person: the orchestrator pastes it into its report, and never runs the command itself.
+DASHBOARD_ON_DEMAND = ("Dashboard, on demand. To open it, paste this into a terminal of your own, then open the address "
+                       "it prints. Ctrl-C stops it. (The orchestrator never starts it for you.)")
+
+
+def cmd_progress(as_json):
+    st, raw_items = load_all()
+    snap = build_snapshot(st, raw_items, fresh_spend=True)
+    url = dashboard_url()
+    if as_json:
+        print(json.dumps({"progress": snap["progress"], "spend": snap["spend"],
+                          "dashboard": {"serve": dashboard_conf()["serve"], "url": url,
+                                        "command": None if url else dashboard_command()}}, indent=2))
+        return
+    print(progress_table(snap))
+    # The person runs the command, never the orchestrator: it serves the page until Ctrl-C.
+    print(f"\nDashboard: {url}" if url else f"\n{DASHBOARD_ON_DEMAND}\n\n```bash\n{dashboard_command()}\n```")
+
+
+def cmd_dashboard(action, port=None):
+    if action == "url":
+        url = dashboard_url()
+        if url:
+            print(f"DASHBOARD {url}")
+        else:
+            sys.exit(f"DASHBOARD_DOWN: nothing serves this run's dashboard. Give the user this command for a terminal of "
+                     f"their own. Never run it yourself, not even in the background: the user chose on demand, so "
+                     f"nothing listens until they start it:\n{dashboard_command()}")
+        return
+    if dashboard_url():
+        sys.exit(f"DASHBOARD already running: {dashboard_url()}")
+    if not (dashboard.ASSETS / "index.html").exists():
+        sys.exit(f"the dashboard's page isn't built: {dashboard.ASSETS} has no index.html")
+    snap = write_snapshot()
+    if snap is None:
+        sys.exit("couldn't write the snapshot; see logs/orch.log")
+    conf = dashboard_conf()
+    want = port if port is not None else (conf["port"] or 0)
+    try:
+        srv = dashboard.make_server(dash_dir(), port=int(want))
+    except OSError as e:
+        sys.exit(f"DASHBOARD couldn't listen on 127.0.0.1:{want}: {e}. Pick another port with --port, or 0 for any free one")
+    dashboard.write_private(dash_dir() / "server.json", json.dumps({"pid": os.getpid(), "port": srv.server_address[1],
+                                                                     "url": srv.url}, indent=2) + "\n")
+    print(f"DASHBOARD {srv.url}", flush=True)
+    print("It shows the snapshot each tick writes; stop it with Ctrl-C.", flush=True)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        srv.server_close()
 
 
 # ---------- the finish report ----------
@@ -11186,6 +11814,11 @@ def build_parser():
     ru.add_argument("text", nargs="?")
     rp = sub.add_parser("report")
     rp.add_argument("--json", action="store_true")
+    pg = sub.add_parser("progress", help="the progress table every report leads with")
+    pg.add_argument("--json", action="store_true")
+    db = sub.add_parser("dashboard", help="the run dashboard's address, or serve it without the loop")
+    db.add_argument("action", nargs="?", choices=["url", "serve"], default="url")
+    db.add_argument("--port", type=int, help="with serve: the port, instead of the last one or any free one")
     lo = sub.add_parser("loop", help="the tick loop that wakes the orchestrator only when a line needs it")
     lo.add_argument("action", choices=["start", "run", "status", "stop"])
     lo.add_argument("--once", action="store_true", help="with run: one full round, then exit")
@@ -11372,7 +12005,10 @@ def dispatch(args):
     global DRY
     if args.cmd == "tick":
         DRY = args.dry_run
-        tick(roles=not args.no_roles)
+        lines = tick(roles=not args.no_roles)
+        if not DRY:
+            record_round(lines, True)
+            write_snapshot()
     elif args.cmd == "status":
         cmd_status()
     elif args.cmd == "answer":
@@ -11462,6 +12098,10 @@ def dispatch(args):
         cmd_rule(args.action, args.text)
     elif args.cmd == "report":
         cmd_report(args.json)
+    elif args.cmd == "progress":
+        cmd_progress(args.json)
+    elif args.cmd == "dashboard":
+        cmd_dashboard(args.action, args.port)
     elif args.cmd == "review":
         cmd_review(args.pr)
     elif args.cmd == "loop":

@@ -1,0 +1,232 @@
+/* Executive dashboard type. */
+
+:root[data-theme="executive"] {
+  --bg: #f3f5f8;
+  --surface: #ffffff;
+  --surface-2: #edf0f5;
+  --ink: #0b1322;
+  --ink-2: rgb(54 66 86);
+  --ink-3: #5a6577;
+  --line: #dbe0e8;
+  --accent: #1d4ed8;
+  --accent-ink: #1a44bf;
+  --positive: #0b7349;
+  --warning: #9a5205;
+  --critical: #b42318;
+  --info: #1d4ed8;
+  --neutral: #5a6577;
+  --radius: 6px;
+  --pad: 22px;
+  --gap: 22px;
+  --font-display: "Hanken Grotesk", system-ui, sans-serif;
+}
+
+[data-theme="executive"] .run-id h1,
+[data-theme="executive"] .panel-head h2,
+.verdict,
+.figure-table caption,
+.figure-table .figure-value,
+[data-theme="executive"] .pipe-count,
+[data-theme="executive"] .spend-total strong {
+  font-family: var(--font-display);
+}
+
+[data-theme="executive"] .topbar {
+  padding-top: 16px;
+  padding-bottom: 16px;
+}
+
+[data-theme="executive"] .layout-executive {
+  padding-top: 28px;
+}
+
+.exec-lead {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(320px, 5fr);
+  grid-template-areas:
+    "story table"
+    "chart table";
+  gap: 0 40px;
+  padding: 30px 32px 26px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.exec-story {
+  grid-area: story;
+}
+
+.exec-lead .figure-table {
+  grid-area: table;
+}
+
+.exec-chart {
+  grid-area: chart;
+  min-width: 0;
+}
+
+.verdict {
+  max-width: 24ch;
+  font-size: 38px;
+  font-weight: 300;
+  line-height: 1.12;
+  letter-spacing: -0.025em;
+  text-wrap: balance;
+}
+
+.verdict-num,
+.verdict-when {
+  font-weight: 600;
+  color: var(--accent-ink);
+}
+
+.verdict-sub {
+  margin: 12px 0 22px;
+  max-width: 62ch;
+  color: var(--ink-2);
+  font-size: 14.5px;
+}
+
+.figure-table {
+  width: 100%;
+  border-collapse: collapse;
+  align-self: start;
+}
+
+.figure-table caption {
+  padding-bottom: 8px;
+  font-size: 13px;
+  font-weight: 650;
+  text-align: left;
+  color: var(--ink);
+  border-bottom: 2px solid var(--ink);
+}
+
+.figure-table th {
+  padding: 11px 16px 11px 0;
+  text-align: left;
+  font-weight: 400;
+  border-bottom: 1px solid var(--line);
+}
+
+.figure-label {
+  display: block;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.figure-sub {
+  display: block;
+  margin-top: 1px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.figure-table .figure-value {
+  padding: 11px 0;
+  text-align: right;
+  vertical-align: middle;
+  font-size: 26px;
+  font-weight: 300;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--line);
+}
+
+.figure-table tr:last-child th,
+.figure-table tr:last-child td {
+  border-bottom: 0;
+}
+
+.figure-table tr.tone-warning .figure-value {
+  color: var(--warning);
+}
+
+.figure-table tr:last-child .figure-value {
+  font-weight: 500;
+  color: var(--accent-ink);
+}
+
+[data-theme="executive"] .panel-head h2 {
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+[data-theme="executive"] .table th {
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+[data-theme="executive"] .pipe-stage {
+  background: none;
+  border-top: 2px solid var(--line);
+  border-radius: 0;
+  padding: 10px 0 0;
+}
+
+[data-theme="executive"] .pipe-stage.stage-merged {
+  border-top-color: var(--positive);
+}
+
+[data-theme="executive"] .pipe-stage:not(.is-empty):not(.stage-merged) {
+  border-top-color: var(--accent);
+}
+
+[data-theme="executive"] .pipe-count {
+  font-weight: 300;
+  font-size: 26px;
+}
+
+@media (max-width: 1100px) {
+  .exec-lead {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "story"
+      "table"
+      "chart";
+    gap: 22px;
+  }
+}
+
+@media (max-width: 720px) {
+  .exec-lead {
+    padding: 22px 18px;
+  }
+
+  .verdict {
+    font-size: 25px;
+  }
+
+  .verdict-sub {
+    margin: 6px 0 0;
+    font-size: 13px;
+  }
+
+  .verdict-pace {
+    display: none;
+  }
+
+  .exec-lead {
+    gap: 14px;
+  }
+
+  .figure-table caption {
+    padding-bottom: 4px;
+  }
+
+  .figure-table th,
+  .figure-table .figure-value {
+    padding-top: 7px;
+    padding-bottom: 7px;
+  }
+
+  .figure-table .figure-value {
+    font-size: 22px;
+  }
+}

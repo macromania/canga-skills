@@ -107,6 +107,9 @@ that. Before the first session starts, ask the question in
 on a public repository, `copy_files`, `allow_unchecked_removals` under Claude
 Code, and `allow_merge_without_ci` with the scripted merge), and wait for the answer. Never set
 those keys yourself, not even when `orch.py` refuses a start and names the key.
+The same message asks one more thing that carries no risk: whether the loop
+serves the run dashboard for the whole run, or only on demand. That answer may
+default to on demand.
 
 Don't rely on `ask_user` (`AskUserQuestion` in Claude Code) for anything the run needs: it reported the user
 unavailable while the user was at the keyboard. When the user must act now, such
@@ -255,6 +258,26 @@ tick's included. Write the date you created it in `policy.md`, and create it
 again before the seventh day. A Reviewer, Merger, or worker whose schedule
 expires goes quiet, and the health check's nudge tells it to create its schedule
 again.
+
+## Report progress
+
+From the first worker on, every report starts with the table that
+`orch.py --dir <run folder> progress` prints, pasted as it is. It has seven rows:
+stories, remaining, in progress, PRs merged, PRs in review, AI spend, and the
+ETA. It tells the user, at a glance, how far along the run is and when it should
+finish.
+
+The run also has a read-only dashboard: the same numbers, plus the plan, the workers,
+each PR's stage, the Reviewers and the activity, in five dashboard types the user
+switches between. Preflight step 10 asks how it runs. With
+`"dashboard": {"serve": "loop"}` and `events: true`, `loop run` serves it on
+127.0.0.1 for the whole run: give the user the address `orch.py dashboard` prints.
+Otherwise it is on demand: `progress` ends with the command that serves it. Paste
+that command for the user to run in a terminal of their own. Never run it yourself,
+not even in the background: the user chose on demand, so nothing listens until they
+start it. Every tick and round refreshes the page either way. To change the choice
+later, set `dashboard.serve`; the loop follows after its next round.
+`references/mechanics.md` says what it shows and how it is guarded.
 
 ## Finish
 

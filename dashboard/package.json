@@ -1,0 +1,22 @@
+{
+  "name": "cng-orchestrate-dashboard",
+  "private": true,
+  "version": "0.1.0",
+  "description": "The cng-orchestrate run dashboard. `npm run build` writes it into skills/cng-orchestrate/assets/dashboard/.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && vite build"
+  },
+  "dependencies": {
+    "preact": "11.3.0"
+  },
+  "devDependencies": {
+    "@babel/core": "7.29.17",
+    "@preact/preset-vite": "2.10.6",
+    "typescript": "7.0.2",
+    "vite": "8.4.2"
+  }
+}

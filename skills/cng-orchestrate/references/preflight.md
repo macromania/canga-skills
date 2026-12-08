@@ -211,6 +211,12 @@ read it from. On a run with `"tracker": "jira"` and `"forge": "bitbucket"`, read
     6. multiplexer adapter (yes/no), only when you wrote one: I wrote an
        adapter for <name> at <run folder>/mux/<name>.py, and it passed the
        probe. It is code that types into your terminals.
+    7. dashboard (with the loop / on demand, default on demand), only with
+       events: true: a read-only page on this machine that shows the run's
+       progress, plan, workers and PRs. "With the loop" serves it at a
+       private address for the whole run, and I'll give you the address.
+       "On demand" serves nothing until you run the command I put at the end
+       of every progress report.
     ```
 
     Write the keys exactly as the user answers: `"allow_unattended_workers":
@@ -228,6 +234,19 @@ read it from. On a run with `"tracker": "jira"` and `"forge": "bitbucket"`, read
     whose decisions already record it doesn't ask again. If a start later
     fails with `UNATTENDED_NOT_ALLOWED` or `PUBLIC_REPO`, start nothing more and
     ask again.
+
+    The seventh carries no risk, so unlike the others it may default, and it
+    never makes the run wait on its own. For "with the loop", write
+    `"dashboard": {"serve": "loop"}`. Otherwise write `"on-demand"`, or leave the
+    key out, which means on demand. An unanswered seventh, or a resumed run whose
+    step 10 was answered without it, is on demand: say so in your first report.
+    Without `events`, nothing serves the page for the whole run, so don't ask;
+    the run is on demand. On demand, `orch.py progress` ends with the command
+    that serves the page. Give it to the user as it is, to run in a terminal of
+    their own. Never run it yourself, not even in the background: the user chose
+    on demand, so nothing listens until they start it. An answer that comes later
+    goes in with `orch.py set dashboard.serve loop`; the loop starts serving
+    after its next round.
 
 Then report what you found and the defaults you took, and start the workers.
 
