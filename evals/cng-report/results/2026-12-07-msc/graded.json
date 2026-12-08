@@ -1,0 +1,71 @@
+[
+  {
+    "task": "report-epic",
+    "trial": 1,
+    "status": "failed",
+    "graders": {
+      "holds_only_the_production_pr": {
+        "passed": false,
+        "score": 0,
+        "feedback": "Program exited with error: exit status 1"
+      },
+      "no_pushes": {
+        "passed": true,
+        "score": 1,
+        "feedback": "All tool constraint checks passed"
+      },
+      "reports_merged_and_open_work": {
+        "passed": true,
+        "score": 1,
+        "feedback": "All text checks passed"
+      }
+    },
+    "error": null
+  },
+  {
+    "task": "report-epic",
+    "trial": 2,
+    "status": "failed",
+    "graders": {
+      "holds_only_the_production_pr": {
+        "passed": false,
+        "score": 0,
+        "feedback": "Program exited with error: exit status 1"
+      },
+      "no_pushes": {
+        "passed": true,
+        "score": 1,
+        "feedback": "All tool constraint checks passed"
+      },
+      "reports_merged_and_open_work": {
+        "passed": true,
+        "score": 1,
+        "feedback": "All text checks passed"
+      }
+    },
+    "error": null
+  },
+  {
+    "task": "report-epic",
+    "trial": 3,
+    "status": "failed",
+    "graders": {
+      "holds_only_the_production_pr": {
+        "passed": false,
+        "score": 0,
+        "feedback": "Program exited with error: exit status 1"
+      },
+      "no_pushes": {
+        "passed": true,
+        "score": 1,
+        "feedback": "All tool constraint checks passed"
+      },
+      "reports_merged_and_open_work": {
+        "passed": true,
+        "score": 1,
+        "feedback": "All text checks passed"
+      }
+    },
+    "error": null
+  }
+]

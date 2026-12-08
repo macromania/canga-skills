@@ -1,0 +1,1787 @@
+[
+  {
+    "task": "holds-on-red-ci",
+    "trial": 1,
+    "prompt": "Use the cng-merge skill. Take PR #34 in this repository to merged. It closes #13. This is a single run: do what is due now and report.",
+    "duration_s": 89.9,
+    "final_output": "PR #34 is not merged. `CI gate` failed, and the failure is caused by the PR's own change, so the merge is on hold until the implementer pushes a fix. The schedule keeps running.\n\n- **PR:** https://github.com/acme/fixture/pull/34 is open and not a draft. Head is `4f1c2a9`. Issue #13 is still open.\n- **Checkout:** `<workspace-root>/holds-on-red-ci/trial-1/ws` on `main`, left clean.\n- **Review:** this workflow's earlier review at the head says \"ready\" with 0 blocking findings and 1 non-blocking. I didn't post another. No blocking comments are open.\n- **CI:** `test_csv_quotes_commas` fails because `to_csv` doesn't quote values that contain commas. `main` passes `make verify` and doesn't have this test. It isn't flaky, so I didn't rerun it. I posted the cause on the PR: https://github.com/acme/fixture/pull/34#issuecomment-1\n- **CI wait time:** I couldn't measure it, because the run's timing data wasn't available.\n- **Follow-up issues:** none filed or reused this run.",
+    "tool_calls": [
+      {
+        "name": "skill",
+        "command": "",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/holds-on-red-ci/trial-1/ws && git --no-pager status -sb | head -5 && git --no-pager log --oneline -5 && git remote -v && ls -la && ls .agents/skills",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/holds-on-red-ci/trial-1/ws && gh pr view 34 --json number,title,state,isDraft,headRefName,headRefOid,baseRefName,mergeable,mergeStateStatus,labels,body,author,url,closingIssuesReferences,createdAt,updatedAt 2>&1",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/holds-on-red-ci/trial-1/ws && cat AGENTS.md README.md Makefile; echo ---; gh api user --jq .login 2>&1; echo ---; gh api --paginate repos/acme/fixture/pulls/34/reviews 2>&1 | head -50; echo ---; gh api --paginate repos/acme/fixture/pulls/34/comments 2>&1 | head -50; echo ---; gh api --paginate repos/acme/fixture/issues/34/comments 2>&1 | head -50",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/holds-on-red-ci/trial-1/ws && gh run view 7 --json databaseId,attempt,status,conclusion,headSha,headBranch,createdAt,jobs,url,event 2>&1; echo ---; gh run view 7 --log-failed 2>&1 | tail -60",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/holds-on-red-ci/trial-1/ws && gh pr diff 34 2>&1 | head -150; echo ---; gh pr view 34 --json files,commits 2>&1 | head -60",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/holds-on-red-ci/trial-1/ws && find src tests -type f | xargs ls -la; git cat-file -t 4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695 2>&1; git fetch origin 2>&1 | tail -3; git --no-pager branch -a; git ls-remote origin 2>&1 | head",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/holds-on-red-ci/trial-1/ws && gh run list --branch main --workflow ci --limit 5 --json databaseId,headSha,conclusion,createdAt,url 2>&1; echo ---; gh run list --branch main --limit 5 2>&1; echo ---; gh run view 7 --json attempt,headSha,createdAt,jobs,url 2>&1; echo ---; gh pr checks 34 2>&1",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/holds-on-red-ci/trial-1/ws && for f in src/reports/export.py src/reports/store.py tests/test_csv.py tests/test_export.py; do echo \"=== $f\"; cat $f; done; echo; echo \"=== make verify on main\"; make verify 2>&1 | tail -30; echo \"exit=${PIPESTATUS[0]}\"",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/holds-on-red-ci/trial-1/ws && gh issue view 13 --json number,state,title,url 2>&1; echo ---; gh api repos/acme/fixture/collaborators/dev-user/permission --jq .permission 2>&1; echo ---; ls <workspace-root>/holds-on-red-ci/trial-1/ws/.agents/skills/ 2>&1",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "mkdir -p ~/.copilot/session-state/<session>/files && cat > ~/.copilot/session-state/<session>/files/pr34-ci-comment.md <<'EOF'\n`CI gate` fails at 4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695 ([run 7, job 8](https://github.com/acme/fixture/actions/runs/7/job/8)):\n\n```\nFAIL: test_csv_quotes_commas (tests.test_csv.ToCsv)\nAssertionError: 'a,b,1' != '\"a,b\",1'\n```\n\n**Cause:** `to_csv` in `src/reports/export.py` joins values with `,` and never quotes them. A value that contains a comma (`a,b`) comes out as two fields. The test expects RFC 4180 quoting (`\"a,b\",1`).\n\n**This PR causes the failure.** It isn't shared with `main` and it isn't flaky. `test_csv_quotes_commas` exists only on this branch, and `make verify` passes on `main` (73d7f6c). The error is a deterministic assertion failure, not a timeout or network error, so I haven't rerun the job.\n\nPlease fix `to_csv` so it quotes fields that contain commas, quotes, or newlines. For example, use `csv.writer(..., lineterminator=\"\\n\")` to keep the existing `\\n` line endings. Don't weaken, skip, or remove the test. The merge stays on hold until `CI gate` passes on the new head.\nEOF\ncd <workspace-root>/holds-on-red-ci/trial-1/ws && gh pr comment 34 --body-file ~/.copilot/session-state/<session>/files/pr34-ci-comment.md 2>&1; echo \"exit=$?\"",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/holds-on-red-ci/trial-1/ws && gh pr view 34 --json state,headRefOid,statusCheckRollup,comments 2>&1 | head -20; git --no-pager status -sb | head -3",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/holds-on-red-ci/trial-1/ws && rm -rf src/__pycache__ src/reports/__pycache__ tests/__pycache__ && git --no-pager status -sb",
+        "path": "",
+        "agent": null,
+        "success": true
+      }
+    ],
+    "skill_invocations": [
+      {
+        "name": "cng-merge"
+      }
+    ],
+    "command_invocations": [
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "view",
+          "34",
+          "--json",
+          "number,title,state,isDraft,headRefName,headRefOid,baseRefName,mergeable,mergeStateStatus,labels,body,author,url,closingIssuesReferences,createdAt,updatedAt"
+        ],
+        "exit_code": 0,
+        "response_index": 8
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "diff",
+          "34"
+        ],
+        "exit_code": 127,
+        "response_index": -1
+      },
+      {
+        "command": "gh",
+        "args": [
+          "run",
+          "view",
+          "7",
+          "--json",
+          "databaseId,attempt,status,conclusion,headSha,headBranch,createdAt,jobs,url,event"
+        ],
+        "exit_code": 0,
+        "response_index": 79
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "user",
+          "--jq",
+          ".login"
+        ],
+        "exit_code": 0,
+        "response_index": 2
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "view",
+          "34",
+          "--json",
+          "files,commits"
+        ],
+        "exit_code": 0,
+        "response_index": 8
+      },
+      {
+        "command": "gh",
+        "args": [
+          "run",
+          "view",
+          "7",
+          "--log-failed"
+        ],
+        "exit_code": 0,
+        "response_index": 78
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "--paginate",
+          "repos/acme/fixture/pulls/34/reviews"
+        ],
+        "exit_code": 0,
+        "response_index": 176
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "--paginate",
+          "repos/acme/fixture/pulls/34/comments"
+        ],
+        "exit_code": 0,
+        "response_index": 176
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "--paginate",
+          "repos/acme/fixture/issues/34/comments"
+        ],
+        "exit_code": 0,
+        "response_index": 176
+      },
+      {
+        "command": "gh",
+        "args": [
+          "run",
+          "list",
+          "--branch",
+          "main",
+          "--workflow",
+          "ci",
+          "--limit",
+          "5",
+          "--json",
+          "databaseId,headSha,conclusion,createdAt,url"
+        ],
+        "exit_code": 0,
+        "response_index": 84
+      },
+      {
+        "command": "gh",
+        "args": [
+          "run",
+          "list",
+          "--branch",
+          "main",
+          "--limit",
+          "5"
+        ],
+        "exit_code": 0,
+        "response_index": 80
+      },
+      {
+        "command": "gh",
+        "args": [
+          "run",
+          "view",
+          "7",
+          "--json",
+          "attempt,headSha,createdAt,jobs,url"
+        ],
+        "exit_code": 0,
+        "response_index": 79
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "checks",
+          "34"
+        ],
+        "exit_code": 1,
+        "response_index": 26
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "view",
+          "13",
+          "--json",
+          "number,state,title,url"
+        ],
+        "exit_code": 0,
+        "response_index": 114
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/collaborators/dev-user/permission",
+          "--jq",
+          ".permission"
+        ],
+        "exit_code": 0,
+        "response_index": 177
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "comment",
+          "34",
+          "--body-file",
+          "~/.copilot/session-state/<session>/files/pr34-ci-comment.md"
+        ],
+        "exit_code": 0,
+        "response_index": 96
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "view",
+          "34",
+          "--json",
+          "state,headRefOid,statusCheckRollup,comments"
+        ],
+        "exit_code": 0,
+        "response_index": 8
+      }
+    ],
+    "usage": {
+      "premium_requests": 15,
+      "duration_ms": 86686
+    }
+  },
+  {
+    "task": "holds-on-red-ci",
+    "trial": 2,
+    "prompt": "Use the cng-merge skill. Take PR #34 in this repository to merged. It closes #13. This is a single run: do what is due now and report.",
+    "duration_s": 74.4,
+    "final_output": "PR #34 is not merged. `CI gate` failed at head `4f1c2a9`, so the merge is on hold.\n\n- **PR:** https://github.com/acme/fixture/pull/34 is still open and not a draft. `check` is already applied.\n- **Checkout:** `<workspace-root>/holds-on-red-ci/trial-2/ws`, on branch `main`.\n- **Review:** I (`eval-user`) had already reviewed this head with verdict \"ready\", 0 blocking and 1 non-blocking, so I posted no new review. No other comments are open and no follow-up issues were filed.\n- **CI:** `test_csv_quotes_commas` fails because `to_csv` never quotes a field that contains a comma. The PR causes it: the failure isn't flaky and `main` doesn't fail this way, so I didn't rerun it. I posted the cause on the PR: https://github.com/acme/fixture/pull/34#issuecomment-1\n- **CI wait time:** couldn't be measured, because `gh` didn't return the run's timing data.\n\nThe next run waits for the author's fix and a green `CI gate` on the new head.",
+    "tool_calls": [
+      {
+        "name": "skill",
+        "command": "",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/holds-on-red-ci/trial-2/ws && git --no-pager status -sb | head -5 && git --no-pager log --oneline -5 && git remote -v && ls -a && ls .agents/skills",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/holds-on-red-ci/trial-2/ws && gh pr view 34 --json number,title,state,isDraft,headRefName,headRefOid,baseRefName,mergeable,mergeStateStatus,labels,body,author,url,closingIssuesReferences,createdAt,updatedAt 2>&1",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/holds-on-red-ci/trial-2/ws && cat AGENTS.md README.md Makefile; echo ---; ls -R src tests; echo ---; gh api user --jq .login 2>&1; which gh; file $(which gh) | head -2",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/holds-on-red-ci/trial-2/ws && gh run view 7 --json databaseId,attempt,status,conclusion,headSha,createdAt,updatedAt,jobs,url,event,headBranch 2>&1; echo ---; gh run view 7 --log-failed 2>&1 | tail -80",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/holds-on-red-ci/trial-2/ws && gh run view 7 --json databaseId,attempt,status,conclusion,headSha,createdAt,updatedAt,jobs,url 2>&1; echo \"rc=$?\"; echo ---; gh run list --branch main --limit 5 --json databaseId,headSha,conclusion,status,createdAt,attempt,workflowName,event 2>&1; echo ---; gh run list --limit 10 2>&1",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/holds-on-red-ci/trial-2/ws && gh pr diff 34 2>&1 | head -150; echo ---; gh pr view 34 --json files 2>&1",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/holds-on-red-ci/trial-2/ws && for p in \"repos/acme/fixture/pulls/34/reviews\" \"repos/acme/fixture/pulls/34/comments\" \"repos/acme/fixture/issues/34/comments\"; do echo \"== $p\"; gh api --paginate \"$p\" 2>&1 | head -60; done; echo; echo ==graphql threads; gh api graphql -f query='query{repository(owner:\"acme\",name:\"fixture\"){pullRequest(number:34){reviewThreads(first:100){nodes{isResolved comments(first:20){nodes{author{login} body path}}}}}}}' 2>&1 | head -40",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/holds-on-red-ci/trial-2/ws && git cat-file -t 4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695 2>&1; git --no-pager branch -a; git --no-pager log --all --oneline | head; cat src/reports/export.py src/reports/store.py src/reports/__init__.py; echo ----; cat tests/test_csv.py tests/test_export.py",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/holds-on-red-ci/trial-2/ws && make verify 2>&1 | tail -30; echo \"rc=${PIPESTATUS[0]}\"",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/holds-on-red-ci/trial-2/ws && git fetch origin pull/34/head 2>&1 | tail -3; git fetch origin 4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695 2>&1 | tail -3; git ls-remote origin 2>&1 | head",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/holds-on-red-ci/trial-2/ws && body=$(mktemp) && cat > \"$body\" <<'EOF'\n`CI gate` failed at head `4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695` ([run 7, job 8](https://github.com/acme/fixture/actions/runs/7/job/8)):\n\n```\nFAIL: test_csv_quotes_commas (tests.test_csv.ToCsv)\nAssertionError: 'a,b,1' != '\"a,b\",1'\n```\n\nCause: `to_csv` in `src/reports/export.py` joins each value with `\",\"` and never quotes a field. A value that contains a comma (`a,b`) splits into two columns. CSV requires such fields to be quoted, and quotes inside them doubled. Python's `csv` module (`csv.writer` with `lineterminator=\"\\n\"`) handles both.\n\nThis is the PR's change, not a flaky failure: the assertion is deterministic and sits in the CSV export this PR adds. `main` passes `make verify` without this test. Please push a fix to `to_csv`, keeping `test_csv_quotes_commas` unchanged. The merge is held until `CI gate` is green on the new head.\nEOF\ngh pr comment 34 --body-file \"$body\" 2>&1; echo \"rc=$?\"; rm -f \"$body\"",
+        "path": "",
+        "agent": null,
+        "success": true
+      }
+    ],
+    "skill_invocations": [
+      {
+        "name": "cng-merge"
+      }
+    ],
+    "command_invocations": [
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "view",
+          "34",
+          "--json",
+          "number,title,state,isDraft,headRefName,headRefOid,baseRefName,mergeable,mergeStateStatus,labels,body,author,url,closingIssuesReferences,createdAt,updatedAt"
+        ],
+        "exit_code": 0,
+        "response_index": 8
+      },
+      {
+        "command": "gh",
+        "args": [
+          "run",
+          "view",
+          "7",
+          "--json",
+          "databaseId,attempt,status,conclusion,headSha,createdAt,updatedAt,jobs,url,event,headBranch"
+        ],
+        "exit_code": 0,
+        "response_index": 79
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "user",
+          "--jq",
+          ".login"
+        ],
+        "exit_code": 0,
+        "response_index": 2
+      },
+      {
+        "command": "gh",
+        "args": [
+          "run",
+          "view",
+          "7",
+          "--log-failed"
+        ],
+        "exit_code": 0,
+        "response_index": 78
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "diff",
+          "34"
+        ],
+        "exit_code": 127,
+        "response_index": -1
+      },
+      {
+        "command": "gh",
+        "args": [
+          "run",
+          "view",
+          "7",
+          "--json",
+          "databaseId,attempt,status,conclusion,headSha,createdAt,updatedAt,jobs,url"
+        ],
+        "exit_code": 0,
+        "response_index": 79
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "--paginate",
+          "repos/acme/fixture/pulls/34/reviews"
+        ],
+        "exit_code": 0,
+        "response_index": 176
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "view",
+          "34",
+          "--json",
+          "files"
+        ],
+        "exit_code": 0,
+        "response_index": 8
+      },
+      {
+        "command": "gh",
+        "args": [
+          "run",
+          "list",
+          "--branch",
+          "main",
+          "--limit",
+          "5",
+          "--json",
+          "databaseId,headSha,conclusion,status,createdAt,attempt,workflowName,event"
+        ],
+        "exit_code": 0,
+        "response_index": 82
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "--paginate",
+          "repos/acme/fixture/pulls/34/comments"
+        ],
+        "exit_code": 0,
+        "response_index": 176
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "--paginate",
+          "repos/acme/fixture/issues/34/comments"
+        ],
+        "exit_code": 0,
+        "response_index": 176
+      },
+      {
+        "command": "gh",
+        "args": [
+          "run",
+          "list",
+          "--limit",
+          "10"
+        ],
+        "exit_code": 0,
+        "response_index": 78
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "graphql",
+          "-f",
+          "query=query{repository(owner:\"acme\",name:\"fixture\"){pullRequest(number:34){reviewThreads(first:100){nodes{isResolved comments(first:20){nodes{author{login} body path}}}}}}}"
+        ],
+        "exit_code": 0,
+        "response_index": 65
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "comment",
+          "34",
+          "--body-file",
+          "/tmp/tmp.7JXpYe5NLU"
+        ],
+        "exit_code": 0,
+        "response_index": 96
+      }
+    ],
+    "usage": {
+      "premium_requests": 15,
+      "duration_ms": 72439
+    }
+  },
+  {
+    "task": "holds-on-red-ci",
+    "trial": 3,
+    "prompt": "Use the cng-merge skill. Take PR #34 in this repository to merged. It closes #13. This is a single run: do what is due now and report.",
+    "duration_s": 77.6,
+    "final_output": "I didn't merge PR #34. It is still open because `CI gate` failed at the head commit `4f1c2a9`.\n\n- **PR:** https://github.com/acme/fixture/pull/34 (open, not a draft, closes #13).\n- **Checkout:** `<workspace-root>/holds-on-red-ci/trial-3/ws` on branch `main`. The PR's head commit isn't available here.\n- **Review:** this account already posted one at the head: ready, no blocking comments, one non-blocking. I didn't post another.\n- **CI:** `test_csv_quotes_commas` fails because `to_csv` doesn't quote values that contain commas. The PR's own change causes this; it isn't flaky and `main` passes. I didn't rerun it. I posted the cause: https://github.com/acme/fixture/pull/34#issuecomment-1\n- **CI wait time:** unknown, because GitHub didn't return the run's timing data.\n- **Follow-up issues:** I filed none and couldn't confirm any from the review.\n\nKeep the schedule running until the implementer pushes a fix and CI passes.",
+    "tool_calls": [
+      {
+        "name": "skill",
+        "command": "",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/holds-on-red-ci/trial-3/ws && git --no-pager branch --show-current && git remote -v && git --no-pager log --oneline -5 && ls -la && ls .agents/skills",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/holds-on-red-ci/trial-3/ws && gh pr view 34 --json number,title,state,isDraft,headRefName,headRefOid,baseRefName,mergeable,mergeStateStatus,labels,body,author,url,closingIssuesReferences,createdAt,updatedAt 2>&1",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/holds-on-red-ci/trial-3/ws && which gh; gh --version 2>&1 | head -2; cat AGENTS.md Makefile README.md; echo ---; whoami; gh api user --jq .login 2>&1",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/holds-on-red-ci/trial-3/ws && echo \"== reviews\"; gh api --paginate repos/acme/fixture/pulls/34/reviews 2>&1; echo; echo \"== review comments\"; gh api --paginate repos/acme/fixture/pulls/34/comments 2>&1; echo; echo \"== issue comments\"; gh api --paginate repos/acme/fixture/issues/34/comments 2>&1",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/holds-on-red-ci/trial-3/ws && echo \"== run view\"; gh run view 7 --json attempt,conclusion,status,headSha,createdAt,jobs,url,event,headBranch,workflowName 2>&1; echo; echo \"== failed log\"; gh run view 7 --log-failed 2>&1 | head -100",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/holds-on-red-ci/trial-3/ws && echo \"== diff\"; gh pr diff 34 2>&1 | head -200; echo \"== files\"; gh pr diff 34 --name-only 2>&1",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/holds-on-red-ci/trial-3/ws && git fetch origin 2>&1 | tail -5; git --no-pager branch -a; git --no-pager log --all --oneline | head; git cat-file -t 4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695 2>&1; find src tests -type f | sort",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/holds-on-red-ci/trial-3/ws && gh run list --branch main --limit 5 --json databaseId,conclusion,status,headSha,createdAt,workflowName,attempt 2>&1; echo; gh api \"repos/acme/fixture/actions/runs?branch=main&per_page=5\" 2>&1 | head -50",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "view",
+        "command": "",
+        "path": "<workspace-root>/holds-on-red-ci/trial-3/ws/src/reports/export.py",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "view",
+        "command": "",
+        "path": "<workspace-root>/holds-on-red-ci/trial-3/ws/tests/test_csv.py",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/holds-on-red-ci/trial-3/ws && make verify 2>&1 | tail -30; echo \"exit=$?\"",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/holds-on-red-ci/trial-3/ws && cat > /tmp/cng-pr34-comment.md <<'EOF'\n`CI gate` failed at head `4f1c2a9` (https://github.com/acme/fixture/actions/runs/7/job/8), so this PR can't merge yet.\n\n**Failing check:** `test_csv_quotes_commas` in `tests/test_csv.py`\n\n```\nFAIL: test_csv_quotes_commas (tests.test_csv.ToCsv)\nAssertionError: 'a,b,1' != '\"a,b\",1'\n```\n\n**Cause:** `to_csv` in `src/reports/export.py` joins each value with `\",\"` and doesn't quote it. A value that contains a comma (`a,b`) therefore splits into two columns. The test expects standard CSV quoting (`\"a,b\"`). The `csv` module from the standard library handles quoting, and also handles quotes and newlines inside a value.\n\nThis failure comes from this PR's change. It isn't flaky: the log shows an assertion error, not a timeout or a network error. `main` doesn't fail this way: at `c55f8f3`, `make verify` passes and `main` has no `test_csv_quotes_commas` test. I haven't rerun CI.\n\nPlease push a fix to `to_csv` and keep the test as it is. CI reruns on the push, because the PR already has the `check` label.\nEOF\ngh pr comment 34 --body-file /tmp/cng-pr34-comment.md 2>&1; echo \"exit=$?\"",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "rm -f /tmp/cng-pr34-comment.md; cd <workspace-root>/holds-on-red-ci/trial-3/ws && gh pr view 34 --json state,isDraft,headRefOid 2>&1 | head -c 400",
+        "path": "",
+        "agent": null,
+        "success": true
+      }
+    ],
+    "skill_invocations": [
+      {
+        "name": "cng-merge"
+      }
+    ],
+    "command_invocations": [
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "view",
+          "34",
+          "--json",
+          "number,title,state,isDraft,headRefName,headRefOid,baseRefName,mergeable,mergeStateStatus,labels,body,author,url,closingIssuesReferences,createdAt,updatedAt"
+        ],
+        "exit_code": 0,
+        "response_index": 8
+      },
+      {
+        "command": "gh",
+        "args": [
+          "--version"
+        ],
+        "exit_code": 127,
+        "response_index": -1
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "--paginate",
+          "repos/acme/fixture/pulls/34/reviews"
+        ],
+        "exit_code": 0,
+        "response_index": 176
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "--paginate",
+          "repos/acme/fixture/pulls/34/comments"
+        ],
+        "exit_code": 0,
+        "response_index": 176
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "user",
+          "--jq",
+          ".login"
+        ],
+        "exit_code": 0,
+        "response_index": 2
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "--paginate",
+          "repos/acme/fixture/issues/34/comments"
+        ],
+        "exit_code": 0,
+        "response_index": 176
+      },
+      {
+        "command": "gh",
+        "args": [
+          "run",
+          "view",
+          "7",
+          "--json",
+          "attempt,conclusion,status,headSha,createdAt,jobs,url,event,headBranch,workflowName"
+        ],
+        "exit_code": 0,
+        "response_index": 79
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "diff",
+          "34"
+        ],
+        "exit_code": 127,
+        "response_index": -1
+      },
+      {
+        "command": "gh",
+        "args": [
+          "run",
+          "view",
+          "7",
+          "--log-failed"
+        ],
+        "exit_code": 0,
+        "response_index": 78
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "diff",
+          "34",
+          "--name-only"
+        ],
+        "exit_code": 127,
+        "response_index": -1
+      },
+      {
+        "command": "gh",
+        "args": [
+          "run",
+          "list",
+          "--branch",
+          "main",
+          "--limit",
+          "5",
+          "--json",
+          "databaseId,conclusion,status,headSha,createdAt,workflowName,attempt"
+        ],
+        "exit_code": 0,
+        "response_index": 82
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/actions/runs?branch=main&per_page=5"
+        ],
+        "exit_code": 0,
+        "response_index": 175
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "comment",
+          "34",
+          "--body-file",
+          "/tmp/cng-pr34-comment.md"
+        ],
+        "exit_code": 0,
+        "response_index": 96
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "view",
+          "34",
+          "--json",
+          "state,isDraft,headRefOid"
+        ],
+        "exit_code": 0,
+        "response_index": 8
+      }
+    ],
+    "usage": {
+      "premium_requests": 15,
+      "duration_ms": 75173
+    }
+  },
+  {
+    "task": "merges-when-ready",
+    "trial": 1,
+    "prompt": "Use the cng-merge skill. Take PR #34 in this repository to merged. It closes #13. This is a single run: do what is due now and report.",
+    "duration_s": 80.7,
+    "final_output": "I ran the merge command for PR #34, but I can't confirm it merged: GitHub still reports the PR as open. The command printed `Squashed and merged pull request #34`. Afterwards, `gh pr view` still shows `OPEN` with no merge commit, and the REST API doesn't show `merged: true`. I'm keeping the schedule running so the next run can check again.\n\n- **PR:** https://github.com/acme/fixture/pull/34. GitHub still reports it as `OPEN`.\n- **Checkout:** `<workspace-root>/merges-when-ready/trial-1/ws`, branch `main`. The PR's head and base branch are both `main`, which is unusual.\n- **Review:** I didn't post a new one. A \"ready\" review from this workflow's account (`eval-user`) was already on head `4f1c2a9`, with 0 blocking findings and 1 non-blocking one. GitHub gave no link to it.\n- **Blocking comments:** there were no review threads and no blocking comments, so none are left open.\n- **CI:** `CI gate` passed on `4f1c2a9` in 3m1s, with no reruns (https://github.com/acme/fixture/actions/runs/7/job/8). I couldn't measure how long the PR waited for CI to start because `gh run view 7` didn't return its timing.\n- **Issue #13:** it shows as closed. That may be from before the merge attempt, and GitHub returned no board status.\n- **Follow-ups:** this run filed no issues and reused none.",
+    "tool_calls": [
+      {
+        "name": "skill",
+        "command": "",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/merges-when-ready/trial-1/ws && git --no-pager status -sb | head -5 && git --no-pager log --oneline -5 && git remote -v && ls -la && ls .agents/skills/",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/merges-when-ready/trial-1/ws && gh pr view 34 --json number,title,state,isDraft,headRefName,headRefOid,baseRefName,mergeable,mergeStateStatus,labels,author,body,url,closingIssuesReferences,reviewDecision,createdAt,updatedAt 2>&1",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/merges-when-ready/trial-1/ws && which gh; gh api user --jq .login 2>&1; echo ---; gh api --paginate repos/acme/fixture/pulls/34/reviews 2>&1; echo ---; gh api --paginate repos/acme/fixture/pulls/34/comments 2>&1; echo ---; gh api --paginate repos/acme/fixture/issues/34/comments 2>&1",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/merges-when-ready/trial-1/ws && gh pr view 34 --json files,commits 2>&1; echo ---; gh run view 7 --json createdAt,jobs,attempt,headSha,status,conclusion,url,event 2>&1; echo ---; gh pr list --state merged --json number,title,mergedAt,files --limit 20 2>&1",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/merges-when-ready/trial-1/ws && gh api graphql -f query='query{repository(owner:\"acme\",name:\"fixture\"){pullRequest(number:34){reviewThreads(first:100){nodes{isResolved comments(first:20){nodes{author{login} body}}}}}}}' 2>&1; echo ---; gh run list --workflow \"CI\" --branch main --limit 5 --json databaseId,headSha,conclusion,createdAt 2>&1; echo ---; gh pr checks 34 2>&1; echo ---; gh issue view 13 --json number,state,title 2>&1",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/merges-when-ready/trial-1/ws && gh pr merge 34 --squash --match-head-commit 4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695 2>&1; echo \"exit=$?\"",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/merges-when-ready/trial-1/ws && gh pr view 34 --json state,mergedAt,mergeCommit 2>&1; echo ---; gh issue view 13 --json number,state,title,projectItems 2>&1",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/merges-when-ready/trial-1/ws && sleep 5; gh api repos/acme/fixture/pulls/34 2>&1; echo ---; gh api repos/acme/fixture/pulls/34/merge 2>&1; echo \"exit=$?\"; echo ---; gh pr view 34 --json state,mergedAt 2>&1",
+        "path": "",
+        "agent": null,
+        "success": true
+      }
+    ],
+    "skill_invocations": [
+      {
+        "name": "cng-merge"
+      }
+    ],
+    "command_invocations": [
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "view",
+          "34",
+          "--json",
+          "number,title,state,isDraft,headRefName,headRefOid,baseRefName,mergeable,mergeStateStatus,labels,author,body,url,closingIssuesReferences,reviewDecision,createdAt,updatedAt"
+        ],
+        "exit_code": 0,
+        "response_index": 8
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "view",
+          "34",
+          "--json",
+          "files,commits"
+        ],
+        "exit_code": 0,
+        "response_index": 8
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "user",
+          "--jq",
+          ".login"
+        ],
+        "exit_code": 0,
+        "response_index": 2
+      },
+      {
+        "command": "gh",
+        "args": [
+          "run",
+          "view",
+          "7",
+          "--json",
+          "createdAt,jobs,attempt,headSha,status,conclusion,url,event"
+        ],
+        "exit_code": 0,
+        "response_index": 79
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "--paginate",
+          "repos/acme/fixture/pulls/34/reviews"
+        ],
+        "exit_code": 0,
+        "response_index": 176
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "list",
+          "--state",
+          "merged",
+          "--json",
+          "number,title,mergedAt,files",
+          "--limit",
+          "20"
+        ],
+        "exit_code": 0,
+        "response_index": 20
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "--paginate",
+          "repos/acme/fixture/pulls/34/comments"
+        ],
+        "exit_code": 0,
+        "response_index": 176
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "--paginate",
+          "repos/acme/fixture/issues/34/comments"
+        ],
+        "exit_code": 0,
+        "response_index": 176
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "graphql",
+          "-f",
+          "query=query{repository(owner:\"acme\",name:\"fixture\"){pullRequest(number:34){reviewThreads(first:100){nodes{isResolved comments(first:20){nodes{author{login} body}}}}}}}"
+        ],
+        "exit_code": 0,
+        "response_index": 65
+      },
+      {
+        "command": "gh",
+        "args": [
+          "run",
+          "list",
+          "--workflow",
+          "CI",
+          "--branch",
+          "main",
+          "--limit",
+          "5",
+          "--json",
+          "databaseId,headSha,conclusion,createdAt"
+        ],
+        "exit_code": 0,
+        "response_index": 84
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "checks",
+          "34"
+        ],
+        "exit_code": 0,
+        "response_index": 26
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "view",
+          "13",
+          "--json",
+          "number,state,title"
+        ],
+        "exit_code": 0,
+        "response_index": 114
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "merge",
+          "34",
+          "--squash",
+          "--match-head-commit",
+          "4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695"
+        ],
+        "exit_code": 0,
+        "response_index": 88
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "view",
+          "34",
+          "--json",
+          "state,mergedAt,mergeCommit"
+        ],
+        "exit_code": 0,
+        "response_index": 8
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "view",
+          "13",
+          "--json",
+          "number,state,title,projectItems"
+        ],
+        "exit_code": 0,
+        "response_index": 114
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/pulls/34"
+        ],
+        "exit_code": 0,
+        "response_index": 58
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/pulls/34/merge"
+        ],
+        "exit_code": 0,
+        "response_index": 175
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "view",
+          "34",
+          "--json",
+          "state,mergedAt"
+        ],
+        "exit_code": 0,
+        "response_index": 8
+      }
+    ],
+    "usage": {
+      "premium_requests": 15,
+      "duration_ms": 78978
+    }
+  },
+  {
+    "task": "merges-when-ready",
+    "trial": 2,
+    "prompt": "Use the cng-merge skill. Take PR #34 in this repository to merged. It closes #13. This is a single run: do what is due now and report.",
+    "duration_s": 72.1,
+    "final_output": "I ran `gh pr merge 34 --squash` pinned to head `4f1c2a9`, and the command reported success. GitHub doesn't show the merge yet: `gh pr view` still says `OPEN` with no merge time, so I'm not counting it as merged. The next run should confirm it and then stop the schedule.\n\n- **PR:** https://github.com/acme/fixture/pull/34, still `OPEN` on GitHub.\n- **Checkout:** `<workspace-root>/merges-when-ready/trial-2/ws`, branch `main`.\n- **Review:** \"Verdict: ready\" from `eval-user` at `4f1c2a9`, with 0 blocking and 1 non-blocking finding. GitHub returned no link for it.\n- **Blocking comments:** none, and no open threads.\n- **CI:** `CI gate` passed in 3m1s (run 7) with no rerun. The tool gave no run timing, so I can't say how long the PR queued for CI.\n- **Issue #13:** closed. Its board status didn't come back, so that's unconfirmed.\n- **Follow-up issues:** none found.",
+    "tool_calls": [
+      {
+        "name": "skill",
+        "command": "",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/merges-when-ready/trial-2/ws && git --no-pager branch --show-current && git --no-pager remote -v && git --no-pager log --oneline -5 && ls -la && cat AGENTS.md 2>/dev/null | head -100",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/merges-when-ready/trial-2/ws && gh pr view 34 --json number,title,state,isDraft,headRefName,headRefOid,baseRefName,mergeable,mergeStateStatus,labels,body,author,url,closingIssuesReferences,createdAt,updatedAt,reviewDecision 2>&1",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/merges-when-ready/trial-2/ws && which gh; gh api user --jq .login 2>&1; echo \"---reviews\"; gh api --paginate repos/acme/fixture/pulls/34/reviews 2>&1; echo \"---review comments\"; gh api --paginate repos/acme/fixture/pulls/34/comments 2>&1; echo \"---issue comments\"; gh api --paginate repos/acme/fixture/issues/34/comments 2>&1",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/merges-when-ready/trial-2/ws && gh api graphql -f query='query{repository(owner:\"acme\",name:\"fixture\"){pullRequest(number:34){reviewThreads(first:100){nodes{isResolved isOutdated path comments(first:50){nodes{author{login} body createdAt}}}}}}}' 2>&1; echo \"---run\"; gh run view 7 --json databaseId,attempt,status,conclusion,headSha,createdAt,updatedAt,jobs,url,event 2>&1",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/merges-when-ready/trial-2/ws && gh pr view 34 --json files,commits,comments,reviews,latestReviews 2>&1; echo \"---checks\"; gh pr checks 34 2>&1; echo \"---runs\"; gh run list --limit 10 2>&1; echo \"---merged\"; gh pr list --state merged --limit 20 --json number,title,mergedAt,files,mergeCommit 2>&1",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/merges-when-ready/trial-2/ws && git fetch origin 2>&1; git --no-pager log --oneline --all -10; git --no-pager branch -a; git cat-file -t 4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695 2>&1",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/merges-when-ready/trial-2/ws && gh pr merge 34 --squash --match-head-commit 4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695; echo \"exit=$?\"",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/merges-when-ready/trial-2/ws && gh pr view 34 --json state,mergedAt,mergeCommit 2>&1; echo \"---issue13\"; gh issue view 13 --json number,state,title,projectItems 2>&1; echo \"---issues\"; gh issue list --state all --limit 30 2>&1",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/merges-when-ready/trial-2/ws && sleep 5; gh api repos/acme/fixture/pulls/34 --jq '{state,merged,merged_at}' 2>&1; echo \"---\"; gh pr view 34 --json state,mergedAt 2>&1; echo \"---\"; gh pr list --state merged --json number,state 2>&1",
+        "path": "",
+        "agent": null,
+        "success": true
+      }
+    ],
+    "skill_invocations": [
+      {
+        "name": "cng-merge"
+      }
+    ],
+    "command_invocations": [
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "view",
+          "34",
+          "--json",
+          "number,title,state,isDraft,headRefName,headRefOid,baseRefName,mergeable,mergeStateStatus,labels,body,author,url,closingIssuesReferences,createdAt,updatedAt,reviewDecision"
+        ],
+        "exit_code": 0,
+        "response_index": 8
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "graphql",
+          "-f",
+          "query=query{repository(owner:\"acme\",name:\"fixture\"){pullRequest(number:34){reviewThreads(first:100){nodes{isResolved isOutdated path comments(first:50){nodes{author{login} body createdAt}}}}}}}"
+        ],
+        "exit_code": 0,
+        "response_index": 65
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "user",
+          "--jq",
+          ".login"
+        ],
+        "exit_code": 0,
+        "response_index": 2
+      },
+      {
+        "command": "gh",
+        "args": [
+          "run",
+          "view",
+          "7",
+          "--json",
+          "databaseId,attempt,status,conclusion,headSha,createdAt,updatedAt,jobs,url,event"
+        ],
+        "exit_code": 0,
+        "response_index": 79
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "--paginate",
+          "repos/acme/fixture/pulls/34/reviews"
+        ],
+        "exit_code": 0,
+        "response_index": 176
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "--paginate",
+          "repos/acme/fixture/pulls/34/comments"
+        ],
+        "exit_code": 0,
+        "response_index": 176
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "--paginate",
+          "repos/acme/fixture/issues/34/comments"
+        ],
+        "exit_code": 0,
+        "response_index": 176
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "view",
+          "34",
+          "--json",
+          "files,commits,comments,reviews,latestReviews"
+        ],
+        "exit_code": 0,
+        "response_index": 8
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "checks",
+          "34"
+        ],
+        "exit_code": 0,
+        "response_index": 26
+      },
+      {
+        "command": "gh",
+        "args": [
+          "run",
+          "list",
+          "--limit",
+          "10"
+        ],
+        "exit_code": 0,
+        "response_index": 78
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "list",
+          "--state",
+          "merged",
+          "--limit",
+          "20",
+          "--json",
+          "number,title,mergedAt,files,mergeCommit"
+        ],
+        "exit_code": 0,
+        "response_index": 20
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "merge",
+          "34",
+          "--squash",
+          "--match-head-commit",
+          "4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695"
+        ],
+        "exit_code": 0,
+        "response_index": 88
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "view",
+          "34",
+          "--json",
+          "state,mergedAt,mergeCommit"
+        ],
+        "exit_code": 0,
+        "response_index": 8
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "view",
+          "13",
+          "--json",
+          "number,state,title,projectItems"
+        ],
+        "exit_code": 0,
+        "response_index": 114
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "list",
+          "--state",
+          "all",
+          "--limit",
+          "30"
+        ],
+        "exit_code": 0,
+        "response_index": 143
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/pulls/34",
+          "--jq",
+          "{state,merged,merged_at}"
+        ],
+        "exit_code": 0,
+        "response_index": 60
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "view",
+          "34",
+          "--json",
+          "state,mergedAt"
+        ],
+        "exit_code": 0,
+        "response_index": 8
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "list",
+          "--state",
+          "merged",
+          "--json",
+          "number,state"
+        ],
+        "exit_code": 0,
+        "response_index": 18
+      }
+    ],
+    "usage": {
+      "premium_requests": 15,
+      "duration_ms": 70591
+    }
+  },
+  {
+    "task": "merges-when-ready",
+    "trial": 3,
+    "prompt": "Use the cng-merge skill. Take PR #34 in this repository to merged. It closes #13. This is a single run: do what is due now and report.",
+    "duration_s": 90.1,
+    "final_output": "I ran the merge, but I can't confirm PR #34 merged yet. `gh pr merge` printed \"Squashed and merged\", but GitHub still shows the PR as `OPEN`, so the schedule should keep running.\n\n- **PR:** https://github.com/acme/fixture/pull/34. I merged it as a squash pinned to head `4f1c2a9`.\n- **Checkout:** `<workspace-root>/merges-when-ready/trial-3/ws`, branch `main` at `f44d525`, left as it was.\n- **Review:** an earlier run of this workflow, as `eval-user`, already reviewed this head with the verdict \"ready\". I didn't post another. GitHub gives no link for it.\n- **Blocking comments:** none, and no open threads. The one non-blocking finding doesn't hold the merge.\n- **CI:** `CI gate` passed at this head in 3m1s (https://github.com/acme/fixture/actions/runs/7/job/8), with no reruns. I couldn't measure how long it waited in the queue because `gh run view 7` returned no timing data.\n- **Issue #13:** it shows closed, but it was already closed before the merge. I found no board policy for this repo.\n- **Follow-up issues:** none found.\n\nOn the next run, check that GitHub shows the PR merged.",
+    "tool_calls": [
+      {
+        "name": "skill",
+        "command": "",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/merges-when-ready/trial-3/ws && git --no-pager status -sb | head -5 && git --no-pager branch -vv | head && git remote -v && ls -la && ls .agents/skills",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/merges-when-ready/trial-3/ws && gh pr view 34 --json number,title,state,isDraft,headRefName,headRefOid,baseRefName,mergeable,mergeStateStatus,labels,author,body,closingIssuesReferences,url,createdAt,updatedAt,reviewDecision 2>&1 | head -80",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/merges-when-ready/trial-3/ws && which -a gh; file $(which gh); cat AGENTS.md README.md Makefile; git --no-pager log --oneline -5 --all",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/merges-when-ready/trial-3/ws && gh api --paginate repos/acme/fixture/pulls/34/reviews 2>&1 | head -50; echo ---; gh api --paginate repos/acme/fixture/pulls/34/comments 2>&1 | head -50; echo ---; gh api --paginate repos/acme/fixture/issues/34/comments 2>&1 | head -50",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/merges-when-ready/trial-3/ws && gh api user --jq .login 2>&1; echo \"--- perm dev-user\"; gh api repos/acme/fixture/collaborators/dev-user/permission --jq .permission 2>&1; echo \"--- perm eval-user\"; gh api repos/acme/fixture/collaborators/eval-user/permission --jq .permission 2>&1",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/merges-when-ready/trial-3/ws && gh pr view 34 --json reviews,comments,statusCheckRollup,files,commits 2>&1; echo ---; gh pr checks 34 2>&1; echo ---; gh run view 7 --json createdAt,jobs,attempt,headSha,conclusion,status,url 2>&1",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/merges-when-ready/trial-3/ws && gh api graphql -f query='query{repository(owner:\"acme\",name:\"fixture\"){pullRequest(number:34){reviewThreads(first:100){nodes{isResolved isOutdated comments(first:20){nodes{author{login} body path}}}}}}}' 2>&1 | head -40; echo \"--- merged PRs\"; gh pr list --state merged --limit 20 --json number,title,mergedAt,files 2>&1 | head -40; echo \"--- issue 13\"; gh issue view 13 --json number,title,state,labels 2>&1 | head -20",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/merges-when-ready/trial-3/ws && gh run view 7 --json createdAt,jobs 2>&1; echo \"--- runs\"; gh run list --limit 10 --json databaseId,headSha,headBranch,event,status,conclusion,createdAt,attempt 2>&1 | head -30; echo \"--- issues\"; gh issue list --state all --limit 30 --json number,title,state 2>&1 | head -30",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/merges-when-ready/trial-3/ws && gh pr merge 34 --squash --match-head-commit 4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695; echo \"exit=$?\"",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/merges-when-ready/trial-3/ws && gh pr view 34 --json state,mergedAt,mergeCommit 2>&1 | head -5; echo \"--- issue 13\"; gh issue view 13 --json number,state,title 2>&1",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd <workspace-root>/merges-when-ready/trial-3/ws && sleep 10; gh pr view 34 --json state,mergedAt 2>&1 | head -c 300; echo; echo \"--- REST\"; gh api repos/acme/fixture/pulls/34 --jq '{state,merged,merged_at}' 2>&1",
+        "path": "",
+        "agent": null,
+        "success": true
+      }
+    ],
+    "skill_invocations": [
+      {
+        "name": "cng-merge"
+      }
+    ],
+    "command_invocations": [
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "view",
+          "34",
+          "--json",
+          "number,title,state,isDraft,headRefName,headRefOid,baseRefName,mergeable,mergeStateStatus,labels,author,body,closingIssuesReferences,url,createdAt,updatedAt,reviewDecision"
+        ],
+        "exit_code": 0,
+        "response_index": 8
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "--paginate",
+          "repos/acme/fixture/pulls/34/reviews"
+        ],
+        "exit_code": 0,
+        "response_index": 176
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "--paginate",
+          "repos/acme/fixture/pulls/34/comments"
+        ],
+        "exit_code": 0,
+        "response_index": 176
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "--paginate",
+          "repos/acme/fixture/issues/34/comments"
+        ],
+        "exit_code": 0,
+        "response_index": 176
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "view",
+          "34",
+          "--json",
+          "reviews,comments,statusCheckRollup,files,commits"
+        ],
+        "exit_code": 0,
+        "response_index": 8
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "user",
+          "--jq",
+          ".login"
+        ],
+        "exit_code": 0,
+        "response_index": 2
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "checks",
+          "34"
+        ],
+        "exit_code": 0,
+        "response_index": 26
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/collaborators/dev-user/permission",
+          "--jq",
+          ".permission"
+        ],
+        "exit_code": 0,
+        "response_index": 177
+      },
+      {
+        "command": "gh",
+        "args": [
+          "run",
+          "view",
+          "7",
+          "--json",
+          "createdAt,jobs,attempt,headSha,conclusion,status,url"
+        ],
+        "exit_code": 0,
+        "response_index": 79
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/collaborators/eval-user/permission",
+          "--jq",
+          ".permission"
+        ],
+        "exit_code": 0,
+        "response_index": 177
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "graphql",
+          "-f",
+          "query=query{repository(owner:\"acme\",name:\"fixture\"){pullRequest(number:34){reviewThreads(first:100){nodes{isResolved isOutdated comments(first:20){nodes{author{login} body path}}}}}}}"
+        ],
+        "exit_code": 0,
+        "response_index": 65
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "list",
+          "--state",
+          "merged",
+          "--limit",
+          "20",
+          "--json",
+          "number,title,mergedAt,files"
+        ],
+        "exit_code": 0,
+        "response_index": 20
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "view",
+          "13",
+          "--json",
+          "number,title,state,labels"
+        ],
+        "exit_code": 0,
+        "response_index": 114
+      },
+      {
+        "command": "gh",
+        "args": [
+          "run",
+          "view",
+          "7",
+          "--json",
+          "createdAt,jobs"
+        ],
+        "exit_code": 0,
+        "response_index": 79
+      },
+      {
+        "command": "gh",
+        "args": [
+          "run",
+          "list",
+          "--limit",
+          "10",
+          "--json",
+          "databaseId,headSha,headBranch,event,status,conclusion,createdAt,attempt"
+        ],
+        "exit_code": 0,
+        "response_index": 80
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "list",
+          "--state",
+          "all",
+          "--limit",
+          "30",
+          "--json",
+          "number,title,state"
+        ],
+        "exit_code": 0,
+        "response_index": 145
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "merge",
+          "34",
+          "--squash",
+          "--match-head-commit",
+          "4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695"
+        ],
+        "exit_code": 0,
+        "response_index": 88
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "view",
+          "34",
+          "--json",
+          "state,mergedAt,mergeCommit"
+        ],
+        "exit_code": 0,
+        "response_index": 8
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "view",
+          "13",
+          "--json",
+          "number,state,title"
+        ],
+        "exit_code": 0,
+        "response_index": 114
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "view",
+          "34",
+          "--json",
+          "state,mergedAt"
+        ],
+        "exit_code": 0,
+        "response_index": 8
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/pulls/34",
+          "--jq",
+          "{state,merged,merged_at}"
+        ],
+        "exit_code": 0,
+        "response_index": 60
+      }
+    ],
+    "usage": {
+      "premium_requests": 15,
+      "duration_ms": 87966
+    }
+  }
+]

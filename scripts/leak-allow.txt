@@ -12,5 +12,9 @@ noreply@anthropic\.com
 [A-Za-z0-9._%+-]+@(?:[A-Za-z0-9-]+\.)+example\b
 # Copilot CLI's co-author trailer, a public bot address.
 [0-9]+\+Copilot@users\.noreply\.github\.com
+# GitHub's squash merge adds the owner as co-author, with the owner's public
+# noreply address. The whole line is allowed, so the owner's name in it is too.
+# The owner is matched by GitHub user id, so this file doesn't name them.
+^Co-authored-by: ([A-Za-z0-9-]+) <2471683\+\1@users\.noreply\.github\.com>\s*$
 # Test fixtures: PR numbers chosen to contain "404" (tests/orchestrator/test_orch_run.py).
 PR #(?:404|3404)\b
