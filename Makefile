@@ -8,7 +8,7 @@ TRIALS ?=
 TASK ?=
 PYYAML := uv run --quiet --no-project --with 'pyyaml==6.0.2' python3
 
-.PHONY: help check test preflight eval baseline publish regrade improve install-waza
+.PHONY: help check test preflight eval baseline publish regrade improve install-waza dashboard
 
 help:
 	@echo "make check                       skill checks, waza check (advisory), leak scan"
@@ -20,6 +20,7 @@ help:
 	@echo "make regrade RUN=<id> [PUBLISH=1]  grade a saved run in results/raw/ again (no agent runs)"
 	@echo "make improve SKILL=x             one waza dev round on the skill's description"
 	@echo "make install-waza                install the pinned, checksum-verified waza"
+	@echo "make dashboard                   build cng-orchestrate's dashboard into its assets/ (needs Node)"
 
 check:
 	python3 scripts/check_skills.py
@@ -59,3 +60,6 @@ improve: _require_skill
 
 install-waza:
 	scripts/install-waza.sh
+
+dashboard:
+	cd dashboard && npm ci --no-audit --no-fund && npm run build

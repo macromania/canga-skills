@@ -89,6 +89,11 @@ message into the session that needs it. Every session still runs in its multiple
   user's yes to `allow_merge_without_ci`, the proof is the merge step's own run of `merge.verify_commands` on
   the head merged with `main`, in a fresh worktree, instead of `CI gate`; `references/mechanics.md` has the
   rules.
+- **The dashboard.** `loop run` writes the run dashboard's snapshot after every round. With
+  `"dashboard": {"serve": "loop"}` it also serves the page on 127.0.0.1, in a thread of its own process, so the
+  page and the loop live and stop together; `loop start` and `loop status` print its address. On demand (the
+  default), `loop start` prints the command the user runs instead. `references/mechanics.md`, "The progress table
+  and the dashboard", has the rest.
 - **Rules moved into the script:** holding `[reporter]` issues, filing `HUMAN:` questions on the
   checklist, asking a worker to rebase away a merge commit, restarting a worker that drifted to another
   model, removing `check` from a PR the merge step isn't running, lowering `max_active` after 20 minutes

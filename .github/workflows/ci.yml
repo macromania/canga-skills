@@ -26,3 +26,16 @@ jobs:
         run: python3 scripts/leak_scan.py --history
       - name: Unit tests
         run: python3 -m unittest discover -s tests -t . -v
+      # In this required job, so a page whose committed build is older than its source can't merge.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+      - name: Build the dashboard
+        run: make dashboard
+      - name: The committed dashboard build matches its source
+        run: |
+          git status --porcelain -- skills/cng-orchestrate/assets/dashboard
+          test -z "$(git status --porcelain -- skills/cng-orchestrate/assets/dashboard)" || {
+            echo "Rebuild with 'make dashboard' and commit skills/cng-orchestrate/assets/dashboard/"; exit 1; }

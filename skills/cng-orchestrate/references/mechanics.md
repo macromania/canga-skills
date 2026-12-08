@@ -59,7 +59,8 @@ Under Claude Code, which gives a session no folder, make one such as
 ├── rex-session.json   # under Rex: the run's session, by id, whatever an agent renamed it to
 ├── health-state.json, denials-state.json  # nudges and restarts; how far each Claude Code log was read for denials
 ├── verify/             # with allow_merge_without_ci: each local verification's log and result
-└── logs/               # orch.log; with the loop, tick-latest.txt, wake-latest.txt, ticks.log
+├── dashboard/          # snapshot.json (each round), history.ndjson, server.json with the address (all 0600)
+└── logs/               # orch.log; tick-latest.txt, local-latest.txt, ticks.log; with the loop, wake-latest.txt
 ```
 
 The top of `config.json` names the run: `repo`, `main_checkout`,
@@ -126,6 +127,7 @@ optional keys:
 | `loop` | `tick_minutes` (10), `min_gap_seconds` between local rounds (90), `repeat_minutes` before the same wake again (120), `rate_floor` REST requests below which the GitHub sweep waits (500), `fail_wake` failed rounds before `LOOP_FAILING` (3) |
 | `machine` | `load_max` (30), `min_free_pct` (10), `hot_minutes` (20); `enabled: false` turns the cap changes off |
 | `model_check` | `false` stops restarting workers that answer on another model |
+| `dashboard` | `serve`: `"loop"`, where the loop serves the run dashboard for the whole run (with `events`), or `"on-demand"` (the default), where nothing listens until the user runs the command `progress` prints. Preflight step 10 asks which. `port` (`0`): the port, where `0` takes any free one. `configure` refuses any other value, and `set` won't write one. The loop follows a change to `serve` after its next round |
 
 Without `worker_model` and `worker_reasoning_effort`, Copilot's managed
 organization settings switch a new session to their default model a second after
@@ -334,6 +336,8 @@ The other commands:
 | `rerender` | rewrites the active workers' briefs after a rule or config change |
 | `set <key> <value>`, `rule add <text>`, `rule list` | changes the config without hand-editing JSON, and records a trust key it changes |
 | `report [--json]` | the finish summary: items, PRs, lines, decisions, hours, AI credits and dollars; with `forge: bitbucket`, the observed merge-queue wait and build times; and each worktree under `worktree_root` that no item names, with its branch. It ends within five minutes: a read that takes longer is named on a `REPORT_TIMEOUT` line, left out of the numbers, and the command exits 1 |
+| `progress [--json]` | the table every report starts with: stories, remaining, in progress, PRs merged, PRs in review, AI spend and ETA. It ends with the dashboard's address, or, when nothing serves it, the command that does, for the user to run; never run it yourself, not even in the background. It reads the run folder and the spend, never GitHub, Jira or Bitbucket |
+| `dashboard [url]`, `dashboard serve [--port N]` | the run dashboard's address (or, when nothing serves it, the command that does), or serve it from this terminal until Ctrl-C. `serve` is for the user's own terminal, not the orchestrator's |
 | `loop start`, `loop run [--once] [--dry-run]`, `loop status`, `loop stop` | with `events`: starts the loop from the orchestrator's workspace, runs it (or one round), checks it, or ends it |
 | `merge-retry <pr>` | lets the merge step run CI, or its local verification, again on a head that failed or got stuck, and stops comments from other accounts until now from holding the merge. With `forge: bitbucket`, a PR that left the queue joins it again at the same head; one still on its way into the queue, or in it, does that if it leaves at that head |
 | `verify-run <pr> <head> --job <id>` | the local verification of one PR head; the merge step starts it, so you don't |
@@ -588,3 +592,77 @@ Bitbucket:
   calls the same value `uuid`, and its page argument is a string.
 - `bb_api` has no rerun call. A queue build runs again when the PR joins the
   queue again (`merge-retry`, `merge-classify`), or from the build's web page.
+
+## The progress table and the dashboard
+
+After every tick and every local round, `orch.py` writes `dashboard/snapshot.json`
+from the run folder alone. It reads no GitHub, Jira or Bitbucket, so it can run
+every round. It
+also adds a point to `dashboard/history.ndjson` every five minutes, or at once
+when a number moves. `progress` and the dashboard read the same numbers:
+
+- **Stories** are the run's items: the config's, the queued ones, and the ones
+  the tick found under the parents. Items closed before a worker started are
+  counted apart.
+- **Remaining** are the stories not done: running, parked, queued, held, and to
+  triage.
+- **In progress** is the running workers, plus the parked ones whose PR waits in
+  Bitbucket's merge queue.
+- **PRs merged** and **PRs in review** are the run's PRs as the loop last
+  recorded them. Each open PR's stage comes from the review jobs, the merge
+  step, Bitbucket's merge-queue records (`merge-queue.json`), and the review
+  verdicts. The stages are: waiting on a person, waiting for review, reviewing,
+  changes asked, failed, in CI, verifying, in the merge queue, or ready. At the
+  finish, `report` counts merges on the forge.
+- **AI spend** is the last tick's reading. `progress` reads it fresh.
+- **ETA** covers the stories left that don't wait for a person, and says how
+  many held ones it leaves out. From the third
+  closed story on, it divides them by the run's pace: closed stories per hour
+  since the first worker started. Before that, it multiplies the average
+  story's time from start to close by the waves of `max_active` left. Until a
+  story closes, there is no ETA.
+
+The dashboard shows the snapshot as a single read-only page in five dashboard
+types the user switches between: executive, gamified, SaaS admin, matrix and
+intelligence. Keys 1 to 5 switch it, and the page remembers the choice. Every
+type leads with the seven numbers, then what waits on the orchestrator. Below
+that it shows the workers, the PRs by stage, the plan, the agents, the spend,
+the activity and the machine. Items and PRs link to the run's tracker and forge (GitHub, or Jira and
+Bitbucket). Jira keys show as they are, numbers as `#n`, and a Jira run with no
+`jira.site` shows keys with no link. The page reads the snapshot every five
+seconds while its tab is open. It says so when the loop stops or can't be
+reached.
+
+How it runs is the user's answer to preflight step 10's seventh item.
+
+- **`"dashboard": {"serve": "loop"}`** (with `events: true`): `loop run`
+  serves it in a thread of its own process. `loop start` and `loop status` print
+  its address.
+- **`"on-demand"`** (the default): nothing listens. `progress`, `loop start` and
+  `dashboard url` print the command that serves it:
+  `python3 <orch.py> --dir <run folder> dashboard serve`. The user runs it in a
+  terminal of their own and stops it with Ctrl-C. The orchestrator never runs it,
+  not even in the background.
+
+Set `dashboard.serve` during a run, and the loop starts or stops serving after
+its next round. A server counts as running while its process lives and its port
+answers.
+
+Either way, the ticks and rounds keep the snapshot current.
+
+The server is in `scripts/dashboard.py`, and it is guarded:
+
+- it binds 127.0.0.1 only;
+- it answers only under a secret path, `/<token>/`, and only to a loopback
+  Host header. The token is new each time the server starts, so an address
+  caught while the server was down opens nothing afterwards. `orch.py
+  dashboard` prints the current one. After six failed reads in a row, an open
+  page stops asking and says so;
+- it serves only GET and HEAD, the built files in `assets/dashboard/`, and the
+  snapshot;
+- its content security policy allows only the page's own scripts, styles and
+  requests.
+
+Nothing on the page acts on the run, so a person can't change the run from a
+browser tab. The page's source is `dashboard/` at the repository's root. Its
+README says how to build it.

@@ -81,6 +81,10 @@
     "file": "/Users/you/.copilot/orch/human-checklist.md",
     "title": "Example epic: human checklist"
   },
+  "dashboard": {
+    "serve": "on-demand",
+    "port": 0
+  },
   "items": [
     {
       "n": "ACME-12",

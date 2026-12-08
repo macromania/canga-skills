@@ -90,6 +90,15 @@ npx skills add macromania/canga-skills -g \
    markdown log. Anything only a person can do goes on one human checklist.
    Apart from the first question, only a conflict with a hard limit waits for
    you.
+7. **Progress.** Every report starts with a table of the stories, the remaining
+   stories, those in progress, PRs merged, PRs in review, AI spend and the ETA
+   (`orch.py progress`). There is also a read-only dashboard on 127.0.0.1. It
+   shows the same numbers, the plan, the workers, each PR's stage, the Reviewers
+   and the activity, in five dashboard types you switch between: executive,
+   gamified, SaaS admin, matrix and intelligence (see [Dashboard](#dashboard)).
+   Preflight asks whether the loop serves it for the whole run, or only on
+   demand. On demand, every report ends with the command that starts it, which
+   you paste into a terminal of your own.
 
 At the end it reports:
 
@@ -98,6 +107,43 @@ At the end it reports:
 - the decisions, for you to review;
 - the human checklist;
 - hours, lines changed, and AI spend.
+
+## Dashboard
+
+A read-only page on your own machine shows the run as the loop last recorded it:
+
+- the seven numbers;
+- what waits on the orchestrator;
+- the workers and their phases;
+- each PR's stage;
+- the plan;
+- the Reviewers;
+- the spend by model;
+- the activity.
+
+It answers only on 127.0.0.1, at a private address that changes each time it starts. You pick one of five dashboard types, or press 1 to 5. Each one leads with how far along the run is and when it should finish.
+
+The screenshots show a synthetic run made by [`dashboard/demo/make_demo.py`](../../dashboard/demo/make_demo.py).
+
+**Executive.** The finish time in a sentence, and a burn-up chart projected to it:
+
+![Executive dashboard: 14 of 24 stories left, the finish time, a burn-up chart and the seven figures](../../dashboard/screenshots/executive.png)
+
+**SaaS admin.** A side rail, the seven figures as tiles, and the PR pipeline:
+
+![SaaS admin dashboard: figure tiles, a stories-done chart and the PR pipeline](../../dashboard/screenshots/saas.png)
+
+**Gamified.** Each story is one segment of an experience bar, and the workers are the party:
+
+![Gamified dashboard: level 10 of 24, an experience bar with a segment per story, and the party of workers](../../dashboard/screenshots/gamified.png)
+
+**Matrix.** A terminal readout over code rain that runs faster with more workers:
+
+![Matrix dashboard: green terminal readout of the seven figures over falling code](../../dashboard/screenshots/matrix.png)
+
+**Intelligence.** A situation report beside a link chart of stories, PRs and what waits on what:
+
+![Intelligence dashboard: a situation report and a link chart of the epic, its parents, stories and PRs](../../dashboard/screenshots/intel.png)
 
 ## What it needs
 
@@ -125,6 +171,7 @@ At the end it reports:
   has them built in. On Claude Code, install them under `~/.claude/agents/`.
 - **A run folder** outside any checkout, with a `config.json` started from
   `assets/config.example.json`.
+- **A browser** on the same machine, if you want the dashboard.
 
 ## What's in the folder
 
@@ -143,6 +190,8 @@ At the end it reports:
 | `scripts/orch_hook.py` | The hook orchestrated sessions run, to report events |
 | `scripts/mux.py` | The cmux, tmux, herdr and Rex adapters, their safety guards, and the live probe |
 | `scripts/platform_probe.py` | Processes, load, memory and lock commands on macOS and Linux |
+| `scripts/dashboard.py` | The run dashboard's server, on 127.0.0.1 only, behind a per-run secret path |
+| `assets/dashboard/` | The dashboard page, prebuilt from [`dashboard/`](../../dashboard/), so an install needs no Node |
 | `assets/mux_template.py` | The skeleton for an adapter to a multiplexer with none |
 | `assets/config.example.json` | A starting config |
 | `assets/config.jira-bitbucket.example.json` | A starting config for Jira issues and Bitbucket PRs |
@@ -160,7 +209,7 @@ covers preflight only. It checks that the orchestrator asks for missing parents
 and an epic, and that it stops instead of starting workers when no multiplexer
 answers or the companion skills are missing.
 
-The orchestration loop and the adapters are covered by 524 unit tests in
+The orchestration loop, the adapters and the dashboard are covered by 556 unit tests in
 [`tests/orchestrator/`](../../tests/orchestrator/):
 
 - one contract suite runs against every adapter;
@@ -180,6 +229,10 @@ A full run needs a disposable repository and remains a manual pilot.
   `events: true` mode exists to keep each session's context small.
 - **Seven-day schedules:** a Claude Code recurring task deletes itself after
   seven days, so recreate the tick's schedule before then.
+- **The dashboard only reads.** Every action stays with the orchestrator. The
+  dashboard shows what the loop last wrote, so it lags the run by up to one
+  round. Its PR stages come from the loop's own records, not a fresh read of
+  the forge. Without `events: true` it runs only on demand.
 - **Merging without CI trusts this machine.** The local run uses your
   operating system, tool versions and `copy_files`, not CI's runner, services
   or secrets. It can't stand in for checks that need those. If `main` runs no

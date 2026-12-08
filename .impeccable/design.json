@@ -1,0 +1,238 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-08T17:00:34Z",
+  "title": "Design System: cng-orchestrate run dashboard",
+  "extensions": {
+    "colorMeta": {
+      "executive-bg":{"role":"neutral","displayName":"Executive Ground","tonalRamp":["oklch(15% 0.002 258)","oklch(26% 0.003 258)","oklch(38% 0.004 258)","oklch(49% 0.005 258)","oklch(61% 0.005 258)","oklch(72% 0.004 258)","oklch(84% 0.002 258)","oklch(95% 0.001 258)"]},
+      "executive-surface":{"role":"neutral","displayName":"Executive Panel","tonalRamp":["oklch(15% 0.000 0)","oklch(26% 0.000 0)","oklch(38% 0.000 0)","oklch(49% 0.000 0)","oklch(61% 0.000 0)","oklch(72% 0.000 0)","oklch(84% 0.000 0)","oklch(95% 0.000 0)"]},
+      "executive-surface-2":{"role":"neutral","displayName":"Executive Inset","tonalRamp":["oklch(15% 0.003 261)","oklch(26% 0.005 261)","oklch(38% 0.007 261)","oklch(49% 0.007 261)","oklch(61% 0.007 261)","oklch(72% 0.007 261)","oklch(84% 0.004 261)","oklch(95% 0.001 261)"]},
+      "executive-ink":{"role":"neutral","displayName":"Executive Primary ink","tonalRamp":["oklch(15% 0.012 262)","oklch(26% 0.022 262)","oklch(38% 0.031 262)","oklch(49% 0.033 262)","oklch(61% 0.033 262)","oklch(72% 0.031 262)","oklch(84% 0.018 262)","oklch(95% 0.006 262)"]},
+      "executive-ink-2":{"role":"neutral","displayName":"Executive Secondary ink","tonalRamp":["oklch(15% 0.014 261)","oklch(26% 0.025 261)","oklch(38% 0.036 261)","oklch(49% 0.038 261)","oklch(61% 0.038 261)","oklch(72% 0.035 261)","oklch(84% 0.020 261)","oklch(95% 0.006 261)"]},
+      "executive-ink-3":{"role":"neutral","displayName":"Executive Muted ink","tonalRamp":["oklch(15% 0.012 260)","oklch(26% 0.021 260)","oklch(38% 0.030 260)","oklch(49% 0.032 260)","oklch(61% 0.032 260)","oklch(72% 0.030 260)","oklch(84% 0.017 260)","oklch(95% 0.005 260)"]},
+      "executive-line":{"role":"neutral","displayName":"Executive Divider","tonalRamp":["oklch(15% 0.005 260)","oklch(26% 0.008 260)","oklch(38% 0.012 260)","oklch(49% 0.012 260)","oklch(61% 0.012 260)","oklch(72% 0.011 260)","oklch(84% 0.006 260)","oklch(95% 0.002 260)"]},
+      "executive-accent":{"role":"primary","displayName":"Executive Cobalt Report Ink","tonalRamp":["oklch(15% 0.045 264)","oklch(26% 0.078 264)","oklch(38% 0.114 264)","oklch(49% 0.120 264)","oklch(61% 0.120 264)","oklch(72% 0.112 264)","oklch(84% 0.064 264)","oklch(95% 0.020 264)"]},
+      "executive-accent-ink":{"role":"primary","displayName":"Executive Accent text","tonalRamp":["oklch(15% 0.045 265)","oklch(26% 0.078 265)","oklch(38% 0.114 265)","oklch(49% 0.120 265)","oklch(61% 0.120 265)","oklch(72% 0.112 265)","oklch(84% 0.064 265)","oklch(95% 0.020 265)"]},
+      "executive-on-accent":{"role":"neutral","displayName":"Executive Inverse text","tonalRamp":["oklch(15% 0.000 0)","oklch(26% 0.000 0)","oklch(38% 0.000 0)","oklch(49% 0.000 0)","oklch(61% 0.000 0)","oklch(72% 0.000 0)","oklch(84% 0.000 0)","oklch(95% 0.000 0)"]},
+      "executive-positive":{"role":"secondary","displayName":"Executive Positive","tonalRamp":["oklch(15% 0.041 159)","oklch(26% 0.071 159)","oklch(38% 0.104 159)","oklch(49% 0.110 159)","oklch(61% 0.110 159)","oklch(72% 0.103 159)","oklch(84% 0.059 159)","oklch(95% 0.018 159)"]},
+      "executive-warning":{"role":"secondary","displayName":"Executive Warning","tonalRamp":["oklch(15% 0.045 57)","oklch(26% 0.078 57)","oklch(38% 0.114 57)","oklch(49% 0.120 57)","oklch(61% 0.120 57)","oklch(72% 0.112 57)","oklch(84% 0.064 57)","oklch(95% 0.020 57)"]},
+      "executive-critical":{"role":"secondary","displayName":"Executive Critical","tonalRamp":["oklch(15% 0.045 30)","oklch(26% 0.078 30)","oklch(38% 0.114 30)","oklch(49% 0.120 30)","oklch(61% 0.120 30)","oklch(72% 0.112 30)","oklch(84% 0.064 30)","oklch(95% 0.020 30)"]},
+      "saas-bg":{"role":"neutral","displayName":"SaaS Ground","tonalRamp":["oklch(15% 0.001 265)","oklch(26% 0.002 265)","oklch(38% 0.003 265)","oklch(49% 0.003 265)","oklch(61% 0.003 265)","oklch(72% 0.003 265)","oklch(84% 0.002 265)","oklch(95% 0.000 265)"]},
+      "saas-surface":{"role":"neutral","displayName":"SaaS Panel","tonalRamp":["oklch(15% 0.000 0)","oklch(26% 0.000 0)","oklch(38% 0.000 0)","oklch(49% 0.000 0)","oklch(61% 0.000 0)","oklch(72% 0.000 0)","oklch(84% 0.000 0)","oklch(95% 0.000 0)"]},
+      "saas-surface-2":{"role":"neutral","displayName":"SaaS Inset","tonalRamp":["oklch(15% 0.002 258)","oklch(26% 0.003 258)","oklch(38% 0.004 258)","oklch(49% 0.005 258)","oklch(61% 0.005 258)","oklch(72% 0.004 258)","oklch(84% 0.002 258)","oklch(95% 0.001 258)"]},
+      "saas-ink":{"role":"neutral","displayName":"SaaS Primary ink","tonalRamp":["oklch(15% 0.013 263)","oklch(26% 0.022 263)","oklch(38% 0.032 263)","oklch(49% 0.034 263)","oklch(61% 0.034 263)","oklch(72% 0.032 263)","oklch(84% 0.018 263)","oklch(95% 0.006 263)"]},
+      "saas-ink-2":{"role":"neutral","displayName":"SaaS Secondary ink","tonalRamp":["oklch(15% 0.014 261)","oklch(26% 0.025 261)","oklch(38% 0.036 261)","oklch(49% 0.038 261)","oklch(61% 0.038 261)","oklch(72% 0.036 261)","oklch(84% 0.020 261)","oklch(95% 0.006 261)"]},
+      "saas-ink-3":{"role":"neutral","displayName":"SaaS Muted ink","tonalRamp":["oklch(15% 0.013 260)","oklch(26% 0.022 260)","oklch(38% 0.032 260)","oklch(49% 0.034 260)","oklch(61% 0.034 260)","oklch(72% 0.032 260)","oklch(84% 0.018 260)","oklch(95% 0.006 260)"]},
+      "saas-line":{"role":"neutral","displayName":"SaaS Divider","tonalRamp":["oklch(15% 0.003 261)","oklch(26% 0.005 261)","oklch(38% 0.007 261)","oklch(49% 0.007 261)","oklch(61% 0.007 261)","oklch(72% 0.007 261)","oklch(84% 0.004 261)","oklch(95% 0.001 261)"]},
+      "saas-accent":{"role":"primary","displayName":"SaaS Indigo Workspace","tonalRamp":["oklch(15% 0.045 277)","oklch(26% 0.078 277)","oklch(38% 0.114 277)","oklch(49% 0.120 277)","oklch(61% 0.120 277)","oklch(72% 0.112 277)","oklch(84% 0.064 277)","oklch(95% 0.020 277)"]},
+      "saas-accent-ink":{"role":"primary","displayName":"SaaS Accent text","tonalRamp":["oklch(15% 0.045 277)","oklch(26% 0.078 277)","oklch(38% 0.114 277)","oklch(49% 0.120 277)","oklch(61% 0.120 277)","oklch(72% 0.112 277)","oklch(84% 0.064 277)","oklch(95% 0.020 277)"]},
+      "saas-on-accent":{"role":"neutral","displayName":"SaaS Inverse text","tonalRamp":["oklch(15% 0.000 0)","oklch(26% 0.000 0)","oklch(38% 0.000 0)","oklch(49% 0.000 0)","oklch(61% 0.000 0)","oklch(72% 0.000 0)","oklch(84% 0.000 0)","oklch(95% 0.000 0)"]},
+      "saas-positive":{"role":"secondary","displayName":"SaaS Positive","tonalRamp":["oklch(15% 0.044 157)","oklch(26% 0.076 157)","oklch(38% 0.111 157)","oklch(49% 0.117 157)","oklch(61% 0.117 157)","oklch(72% 0.109 157)","oklch(84% 0.062 157)","oklch(95% 0.019 157)"]},
+      "saas-warning":{"role":"secondary","displayName":"SaaS Warning","tonalRamp":["oklch(15% 0.045 43)","oklch(26% 0.078 43)","oklch(38% 0.114 43)","oklch(49% 0.120 43)","oklch(61% 0.120 43)","oklch(72% 0.112 43)","oklch(84% 0.064 43)","oklch(95% 0.020 43)"]},
+      "saas-critical":{"role":"secondary","displayName":"SaaS Critical","tonalRamp":["oklch(15% 0.045 12)","oklch(26% 0.078 12)","oklch(38% 0.114 12)","oklch(49% 0.120 12)","oklch(61% 0.120 12)","oklch(72% 0.112 12)","oklch(84% 0.064 12)","oklch(95% 0.020 12)"]},
+      "saas-rail":{"role":"neutral","displayName":"SaaS Rail ground","tonalRamp":["oklch(15% 0.032 281)","oklch(26% 0.056 281)","oklch(38% 0.082 281)","oklch(49% 0.086 281)","oklch(61% 0.086 281)","oklch(72% 0.080 281)","oklch(84% 0.046 281)","oklch(95% 0.014 281)"]},
+      "saas-rail-link":{"role":"neutral","displayName":"SaaS Rail link","tonalRamp":["oklch(15% 0.023 274)","oklch(26% 0.040 274)","oklch(38% 0.059 274)","oklch(49% 0.062 274)","oklch(61% 0.062 274)","oklch(72% 0.058 274)","oklch(84% 0.033 274)","oklch(95% 0.010 274)"]},
+      "saas-rail-focus":{"role":"neutral","displayName":"SaaS Rail focus","tonalRamp":["oklch(15% 0.039 275)","oklch(26% 0.068 275)","oklch(38% 0.099 275)","oklch(49% 0.104 275)","oklch(61% 0.104 275)","oklch(72% 0.097 275)","oklch(84% 0.056 275)","oklch(95% 0.017 275)"]},
+      "gamified-bg":{"role":"neutral","displayName":"Gamified Ground","tonalRamp":["oklch(15% 0.022 271)","oklch(26% 0.038 271)","oklch(38% 0.055 271)","oklch(49% 0.058 271)","oklch(61% 0.058 271)","oklch(72% 0.054 271)","oklch(84% 0.031 271)","oklch(95% 0.010 271)"]},
+      "gamified-surface":{"role":"neutral","displayName":"Gamified Panel","tonalRamp":["oklch(15% 0.045 269)","oklch(26% 0.078 269)","oklch(38% 0.114 269)","oklch(49% 0.120 269)","oklch(61% 0.120 269)","oklch(72% 0.112 269)","oklch(84% 0.064 269)","oklch(95% 0.020 269)"]},
+      "gamified-surface-2":{"role":"neutral","displayName":"Gamified Inset","tonalRamp":["oklch(15% 0.030 269)","oklch(26% 0.051 269)","oklch(38% 0.075 269)","oklch(49% 0.079 269)","oklch(61% 0.079 269)","oklch(72% 0.074 269)","oklch(84% 0.042 269)","oklch(95% 0.013 269)"]},
+      "gamified-ink":{"role":"neutral","displayName":"Gamified Primary ink","tonalRamp":["oklch(15% 0.000 0)","oklch(26% 0.000 0)","oklch(38% 0.000 0)","oklch(49% 0.000 0)","oklch(61% 0.000 0)","oklch(72% 0.000 0)","oklch(84% 0.000 0)","oklch(95% 0.000 0)"]},
+      "gamified-ink-2":{"role":"neutral","displayName":"Gamified Secondary ink","tonalRamp":["oklch(15% 0.011 274)","oklch(26% 0.020 274)","oklch(38% 0.029 274)","oklch(49% 0.030 274)","oklch(61% 0.030 274)","oklch(72% 0.028 274)","oklch(84% 0.016 274)","oklch(95% 0.005 274)"]},
+      "gamified-ink-3":{"role":"neutral","displayName":"Gamified Muted ink","tonalRamp":["oklch(15% 0.025 274)","oklch(26% 0.043 274)","oklch(38% 0.063 274)","oklch(49% 0.066 274)","oklch(61% 0.066 274)","oklch(72% 0.061 274)","oklch(84% 0.035 274)","oklch(95% 0.011 274)"]},
+      "gamified-line":{"role":"neutral","displayName":"Gamified Divider","tonalRamp":["oklch(15% 0.000 0)","oklch(26% 0.000 0)","oklch(38% 0.000 0)","oklch(49% 0.000 0)","oklch(61% 0.000 0)","oklch(72% 0.000 0)","oklch(84% 0.000 0)","oklch(95% 0.000 0)"]},
+      "gamified-accent":{"role":"primary","displayName":"Gamified Quest Gold","tonalRamp":["oklch(15% 0.045 90)","oklch(26% 0.078 90)","oklch(38% 0.114 90)","oklch(49% 0.120 90)","oklch(61% 0.120 90)","oklch(72% 0.112 90)","oklch(84% 0.064 90)","oklch(95% 0.020 90)"]},
+      "gamified-accent-ink":{"role":"primary","displayName":"Gamified Accent text","tonalRamp":["oklch(15% 0.045 93)","oklch(26% 0.078 93)","oklch(38% 0.114 93)","oklch(49% 0.120 93)","oklch(61% 0.120 93)","oklch(72% 0.112 93)","oklch(84% 0.064 93)","oklch(95% 0.020 93)"]},
+      "gamified-on-accent":{"role":"neutral","displayName":"Gamified Inverse text","tonalRamp":["oklch(15% 0.019 83)","oklch(26% 0.032 83)","oklch(38% 0.047 83)","oklch(49% 0.050 83)","oklch(61% 0.050 83)","oklch(72% 0.046 83)","oklch(84% 0.027 83)","oklch(95% 0.008 83)"]},
+      "gamified-positive":{"role":"secondary","displayName":"Gamified Positive","tonalRamp":["oklch(15% 0.045 153)","oklch(26% 0.078 153)","oklch(38% 0.114 153)","oklch(49% 0.120 153)","oklch(61% 0.120 153)","oklch(72% 0.112 153)","oklch(84% 0.064 153)","oklch(95% 0.020 153)"]},
+      "gamified-warning":{"role":"secondary","displayName":"Gamified Warning","tonalRamp":["oklch(15% 0.045 75)","oklch(26% 0.078 75)","oklch(38% 0.114 75)","oklch(49% 0.120 75)","oklch(61% 0.120 75)","oklch(72% 0.112 75)","oklch(84% 0.064 75)","oklch(95% 0.020 75)"]},
+      "gamified-critical":{"role":"secondary","displayName":"Gamified Critical","tonalRamp":["oklch(15% 0.045 12)","oklch(26% 0.078 12)","oklch(38% 0.114 12)","oklch(49% 0.120 12)","oklch(61% 0.120 12)","oklch(72% 0.112 12)","oklch(84% 0.064 12)","oklch(95% 0.020 12)"]},
+      "gamified-info":{"role":"secondary","displayName":"Gamified Information","tonalRamp":["oklch(15% 0.038 215)","oklch(26% 0.066 215)","oklch(38% 0.097 215)","oklch(49% 0.102 215)","oklch(61% 0.102 215)","oklch(72% 0.095 215)","oklch(84% 0.054 215)","oklch(95% 0.017 215)"]},
+      "gamified-neutral":{"role":"neutral","displayName":"Gamified Neutral status","tonalRamp":["oklch(15% 0.021 274)","oklch(26% 0.037 274)","oklch(38% 0.054 274)","oklch(49% 0.057 274)","oklch(61% 0.057 274)","oklch(72% 0.053 274)","oklch(84% 0.030 274)","oklch(95% 0.009 274)"]},
+      "gamified-frame":{"role":"neutral","displayName":"Gamified Window frame","tonalRamp":["oklch(15% 0.007 276)","oklch(26% 0.012 276)","oklch(38% 0.018 276)","oklch(49% 0.019 276)","oklch(61% 0.019 276)","oklch(72% 0.018 276)","oklch(84% 0.010 276)","oklch(95% 0.003 276)"]},
+      "matrix-bg":{"role":"neutral","displayName":"Matrix Ground","tonalRamp":["oklch(15% 0.000 0)","oklch(26% 0.000 0)","oklch(38% 0.000 0)","oklch(49% 0.000 0)","oklch(61% 0.000 0)","oklch(72% 0.000 0)","oklch(84% 0.000 0)","oklch(95% 0.000 0)"]},
+      "matrix-surface":{"role":"neutral","displayName":"Matrix Panel","tonalRamp":["oklch(15% 0.011 143)","oklch(26% 0.019 143)","oklch(38% 0.028 143)","oklch(49% 0.030 143)","oklch(61% 0.030 143)","oklch(72% 0.028 143)","oklch(84% 0.016 143)","oklch(95% 0.005 143)"]},
+      "matrix-surface-2":{"role":"neutral","displayName":"Matrix Inset","tonalRamp":["oklch(15% 0.018 150)","oklch(26% 0.031 150)","oklch(38% 0.046 150)","oklch(49% 0.048 150)","oklch(61% 0.048 150)","oklch(72% 0.045 150)","oklch(84% 0.026 150)","oklch(95% 0.008 150)"]},
+      "matrix-ink":{"role":"neutral","displayName":"Matrix Primary ink","tonalRamp":["oklch(15% 0.032 152)","oklch(26% 0.055 152)","oklch(38% 0.081 152)","oklch(49% 0.085 152)","oklch(61% 0.085 152)","oklch(72% 0.079 152)","oklch(84% 0.045 152)","oklch(95% 0.014 152)"]},
+      "matrix-ink-2":{"role":"neutral","displayName":"Matrix Secondary ink","tonalRamp":["oklch(15% 0.045 149)","oklch(26% 0.078 149)","oklch(38% 0.114 149)","oklch(49% 0.120 149)","oklch(61% 0.120 149)","oklch(72% 0.112 149)","oklch(84% 0.064 149)","oklch(95% 0.020 149)"]},
+      "matrix-ink-3":{"role":"neutral","displayName":"Matrix Muted ink","tonalRamp":["oklch(15% 0.045 149)","oklch(26% 0.078 149)","oklch(38% 0.114 149)","oklch(49% 0.120 149)","oklch(61% 0.120 149)","oklch(72% 0.112 149)","oklch(84% 0.064 149)","oklch(95% 0.020 149)"]},
+      "matrix-line":{"role":"neutral","displayName":"Matrix Divider","tonalRamp":["oklch(15% 0.036 147)","oklch(26% 0.063 147)","oklch(38% 0.092 147)","oklch(49% 0.096 147)","oklch(61% 0.096 147)","oklch(72% 0.090 147)","oklch(84% 0.051 147)","oklch(95% 0.016 147)"]},
+      "matrix-accent":{"role":"primary","displayName":"Matrix Phosphor Green","tonalRamp":["oklch(15% 0.045 144)","oklch(26% 0.078 144)","oklch(38% 0.114 144)","oklch(49% 0.120 144)","oklch(61% 0.120 144)","oklch(72% 0.112 144)","oklch(84% 0.064 144)","oklch(95% 0.020 144)"]},
+      "matrix-accent-ink":{"role":"primary","displayName":"Matrix Accent text","tonalRamp":["oklch(15% 0.045 148)","oklch(26% 0.078 148)","oklch(38% 0.114 148)","oklch(49% 0.120 148)","oklch(61% 0.120 148)","oklch(72% 0.112 148)","oklch(84% 0.064 148)","oklch(95% 0.020 148)"]},
+      "matrix-warning":{"role":"secondary","displayName":"Matrix Warning","tonalRamp":["oklch(15% 0.045 91)","oklch(26% 0.078 91)","oklch(38% 0.114 91)","oklch(49% 0.120 91)","oklch(61% 0.120 91)","oklch(72% 0.112 91)","oklch(84% 0.064 91)","oklch(95% 0.020 91)"]},
+      "matrix-critical":{"role":"secondary","displayName":"Matrix Critical","tonalRamp":["oklch(15% 0.045 25)","oklch(26% 0.078 25)","oklch(38% 0.114 25)","oklch(49% 0.120 25)","oklch(61% 0.120 25)","oklch(72% 0.112 25)","oklch(84% 0.064 25)","oklch(95% 0.020 25)"]},
+      "intel-bg":{"role":"neutral","displayName":"Intelligence Ground","tonalRamp":["oklch(15% 0.007 253)","oklch(26% 0.011 253)","oklch(38% 0.017 253)","oklch(49% 0.017 253)","oklch(61% 0.017 253)","oklch(72% 0.016 253)","oklch(84% 0.009 253)","oklch(95% 0.003 253)"]},
+      "intel-surface":{"role":"neutral","displayName":"Intelligence Panel","tonalRamp":["oklch(15% 0.009 252)","oklch(26% 0.016 252)","oklch(38% 0.023 252)","oklch(49% 0.024 252)","oklch(61% 0.024 252)","oklch(72% 0.022 252)","oklch(84% 0.013 252)","oklch(95% 0.004 252)"]},
+      "intel-surface-2":{"role":"neutral","displayName":"Intelligence Inset","tonalRamp":["oklch(15% 0.011 249)","oklch(26% 0.019 249)","oklch(38% 0.027 249)","oklch(49% 0.029 249)","oklch(61% 0.029 249)","oklch(72% 0.027 249)","oklch(84% 0.015 249)","oklch(95% 0.005 249)"]},
+      "intel-ink":{"role":"neutral","displayName":"Intelligence Primary ink","tonalRamp":["oklch(15% 0.005 248)","oklch(26% 0.009 248)","oklch(38% 0.013 248)","oklch(49% 0.014 248)","oklch(61% 0.014 248)","oklch(72% 0.013 248)","oklch(84% 0.007 248)","oklch(95% 0.002 248)"]},
+      "intel-ink-2":{"role":"neutral","displayName":"Intelligence Secondary ink","tonalRamp":["oklch(15% 0.010 250)","oklch(26% 0.017 250)","oklch(38% 0.025 250)","oklch(49% 0.026 250)","oklch(61% 0.026 250)","oklch(72% 0.025 250)","oklch(84% 0.014 250)","oklch(95% 0.004 250)"]},
+      "intel-ink-3":{"role":"neutral","displayName":"Intelligence Muted ink","tonalRamp":["oklch(15% 0.013 250)","oklch(26% 0.023 250)","oklch(38% 0.033 250)","oklch(49% 0.035 250)","oklch(61% 0.035 250)","oklch(72% 0.033 250)","oklch(84% 0.019 250)","oklch(95% 0.006 250)"]},
+      "intel-line":{"role":"neutral","displayName":"Intelligence Divider","tonalRamp":["oklch(15% 0.014 252)","oklch(26% 0.024 252)","oklch(38% 0.035 252)","oklch(49% 0.037 252)","oklch(61% 0.037 252)","oklch(72% 0.034 252)","oklch(84% 0.020 252)","oklch(95% 0.006 252)"]},
+      "intel-accent":{"role":"primary","displayName":"Intelligence Signal Amber","tonalRamp":["oklch(15% 0.045 78)","oklch(26% 0.078 78)","oklch(38% 0.114 78)","oklch(49% 0.120 78)","oklch(61% 0.120 78)","oklch(72% 0.112 78)","oklch(84% 0.064 78)","oklch(95% 0.020 78)"]},
+      "intel-accent-ink":{"role":"primary","displayName":"Intelligence Accent text","tonalRamp":["oklch(15% 0.045 83)","oklch(26% 0.078 83)","oklch(38% 0.114 83)","oklch(49% 0.120 83)","oklch(61% 0.120 83)","oklch(72% 0.112 83)","oklch(84% 0.064 83)","oklch(95% 0.020 83)"]},
+      "intel-on-accent":{"role":"neutral","displayName":"Intelligence Inverse text","tonalRamp":["oklch(15% 0.015 90)","oklch(26% 0.025 90)","oklch(38% 0.037 90)","oklch(49% 0.039 90)","oklch(61% 0.039 90)","oklch(72% 0.037 90)","oklch(84% 0.021 90)","oklch(95% 0.007 90)"]},
+      "intel-positive":{"role":"secondary","displayName":"Intelligence Positive","tonalRamp":["oklch(15% 0.045 163)","oklch(26% 0.078 163)","oklch(38% 0.114 163)","oklch(49% 0.120 163)","oklch(61% 0.120 163)","oklch(72% 0.112 163)","oklch(84% 0.064 163)","oklch(95% 0.020 163)"]},
+      "intel-critical":{"role":"secondary","displayName":"Intelligence Critical","tonalRamp":["oklch(15% 0.045 22)","oklch(26% 0.078 22)","oklch(38% 0.114 22)","oklch(49% 0.120 22)","oklch(61% 0.120 22)","oklch(72% 0.112 22)","oklch(84% 0.064 22)","oklch(95% 0.020 22)"]},
+      "intel-info":{"role":"secondary","displayName":"Intelligence Information","tonalRamp":["oklch(15% 0.040 229)","oklch(26% 0.069 229)","oklch(38% 0.101 229)","oklch(49% 0.106 229)","oklch(61% 0.106 229)","oklch(72% 0.099 229)","oklch(84% 0.057 229)","oklch(95% 0.018 229)"]},
+      "intel-done":{"role":"secondary","displayName":"Intelligence Completed story","tonalRamp":["oklch(15% 0.021 248)","oklch(26% 0.037 248)","oklch(38% 0.054 248)","oklch(49% 0.056 248)","oklch(61% 0.056 248)","oklch(72% 0.053 248)","oklch(84% 0.030 248)","oklch(95% 0.009 248)"]}
+    },
+    "typographyMeta": {
+      "body": {"displayName":"Shared body","purpose":"Executive and SaaS text; theme body roles replace the family and, where declared, size."},
+      "title": {"displayName":"Shared panel title","purpose":"Base panel and run identity hierarchy; theme-specific title roles override it."},
+      "executive-title": {"displayName":"Executive report title","purpose":"Hanken Grotesk panel headings."},
+      "executive-display": {"displayName":"Executive verdict","purpose":"Light Hanken Grotesk sentence with heavier remaining count and finish time."},
+      "executive-metric": {"displayName":"Executive report figure","purpose":"Light, right-aligned measurements in the progress table."},
+      "label": {"displayName":"Control label","purpose":"Theme options and compact control labels; not the table-heading style."},
+      "data": {"displayName":"Shared telemetry","purpose":"Monospace model names; the same family also appears in timestamps and references at their component sizes."},
+      "saas-headline": {"displayName":"SaaS page heading","purpose":"Run identity above the metric cards."},
+      "saas-metric": {"displayName":"SaaS metric","purpose":"Prominent metric-card values."},
+      "gamified-body": {"displayName":"Gamified text","purpose":"Self-hosted rounded Fredoka; the declared face range ends at 700."},
+      "gamified-title": {"displayName":"Gamified panel title","purpose":"Bold gold menu-window headings within the supplied Fredoka range."},
+      "gamified-display": {"displayName":"Gamified level","purpose":"Completed-story count; the narrow layout reduces its size."},
+      "gamified-metric": {"displayName":"Gamified statistic","purpose":"Compact values inside the quest statistics."},
+      "matrix-body": {"displayName":"Matrix terminal text","purpose":"Fixed-width readout, labels and table content."},
+      "matrix-title": {"displayName":"Matrix section title","purpose":"Bracketed terminal section headings."},
+      "matrix-metric": {"displayName":"Matrix measurement","purpose":"Readout values and countdown."},
+      "intel-body": {"displayName":"Intelligence text","purpose":"Self-hosted Barlow Condensed for dense situation content."},
+      "intel-title": {"displayName":"Intelligence heading","purpose":"Uppercase amber panel headings with wider tracking."},
+      "intel-metric": {"displayName":"Intelligence measurement","purpose":"Monospace, right-aligned values in the briefing table."}
+    },
+    "shadows": [
+      {"name":"saas-panel","value":"0 1px 2px rgb(16 24 40 / 0.06), 0 1px 3px rgb(16 24 40 / 0.04)","purpose":"Low ambient lift on SaaS panels and metric cards."},
+      {"name":"selected-theme","value":"0 1px 2px rgb(0 0 0 / 0.12)","purpose":"Selected dashboard-type option; Matrix removes this shadow."},
+      {"name":"gamified-window","value":"inset 0 0 0 2px #0a1158, 0 8px 22px rgb(0 0 0 / 0.45)","purpose":"Dark inner keyline and soft cast shadow on framed blue windows."},
+      {"name":"gamified-inset","value":"inset 0 0 0 1px rgb(255 255 255 / 0.16)","purpose":"Fine boundary on worker cards, statistics and pipeline cells."},
+      {"name":"phase-outline","value":"inset 0 0 0 1px var(--line)","purpose":"Boundary of an uncompleted shared phase segment; not elevation."}
+    ],
+    "motion": [
+      {"name":"theme-option","value":"background-color 160ms ease-out, color 160ms ease-out","purpose":"Hover and selection treatment of the type selector."},
+      {"name":"rail-link","value":"background-color 150ms ease-out, color 150ms ease-out","purpose":"SaaS section-navigation hover treatment."},
+      {"name":"meter-width","value":"width 400ms cubic-bezier(0.16, 1, 0.3, 1)","purpose":"Updates to the bounded measurement fill."},
+      {"name":"live-pulse","value":"pulse 2.4s ease-out infinite","purpose":"Live loop health; a status text remains visible."},
+      {"name":"active-halo","value":"halo 2.4s ease-out infinite","purpose":"Active story nodes in the Intelligence link graph."},
+      {"name":"xp-active","value":"xp-ready 1.6s ease-in-out infinite alternate","purpose":"Active XP segment opacity alternates from 1 to 0.45."},
+      {"name":"xp-levelup","value":"levelup 1.2s cubic-bezier(0.16, 1, 0.3, 1)","purpose":"Once per increased completed-story count; the accompanying status stays for 1600ms."},
+      {"name":"xp-toast","value":"toast-in 300ms cubic-bezier(0.16, 1, 0.3, 1)","purpose":"Short translation, scale and opacity for the level-up message."},
+      {"name":"reduced-motion","value":"@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }","purpose":"Shared motion opt-out; component code also makes rain still and suppresses level-up effects."}
+    ],
+    "breakpoints": [
+      {"name":"narrow-max","value":"720px"},
+      {"name":"saas-rail-max","value":"900px"},
+      {"name":"stack-max","value":"1100px"},
+      {"name":"saas-seven-metrics-min","value":"1400px"}
+    ]
+  },
+  "components": [
+    {
+      "name": "Retry button",
+      "kind": "button",
+      "refersTo": "button-retry",
+      "description": "A local polling recovery control, not an action on the run. Uses inherited theme colors.",
+      "html": "<button type='button' class='ds-retry'>Try this address again</button>",
+      "css": ".ds-retry { display: inline-flex; align-items: center; min-height: 34px; padding: 6px 14px; border: 1px solid currentColor; border-radius: var(--radius-sm, 6px); background: transparent; color: var(--ink, #0b1322); font: 600 14px/1.45 var(--font-ui, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif); cursor: pointer; } .ds-retry:hover { background: color-mix(in srgb, currentColor 12%, transparent); } .ds-retry:focus-visible { outline: 2px solid var(--accent, #1d4ed8); outline-offset: 2px; border-radius: 2px; }"
+    },
+    {
+      "name": "Disclosure button",
+      "kind": "button",
+      "refersTo": "button-disclosure",
+      "description": "Underlined local display control for finished PRs and expanded activity. The source has no distinct hover fill.",
+      "html": "<button type='button' class='ds-disclosure' aria-pressed='false'>Show finished</button>",
+      "css": ".ds-disclosure, .ds-disclosure:hover { padding: 2px 0; border: 0; background: none; color: var(--accent-ink, #1a44bf); font: 400 12.5px/1.45 var(--font-ui, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif); cursor: pointer; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; } .ds-disclosure:focus-visible { outline: 2px solid var(--accent, #1d4ed8); outline-offset: 2px; border-radius: 2px; }"
+    },
+    {
+      "name": "Dashboard type radios",
+      "kind": "nav",
+      "refersTo": "theme-option",
+      "description": "Native single-choice theme group. This preview uses checked-state CSS; the application supplies the theme change and narrow-screen replacement.",
+      "html": "<fieldset class='ds-theme-switch'><legend class='ds-hidden'>Dashboard type</legend><label class='ds-theme-option'><input type='radio' name='ds-theme' value='executive' checked><span>Executive</span></label><label class='ds-theme-option'><input type='radio' name='ds-theme' value='gamified'><span>Gamified</span></label><label class='ds-theme-option'><input type='radio' name='ds-theme' value='saas'><span>SaaS admin</span></label><label class='ds-theme-option'><input type='radio' name='ds-theme' value='matrix'><span>Matrix</span></label><label class='ds-theme-option'><input type='radio' name='ds-theme' value='intel'><span>Intelligence</span></label></fieldset>",
+      "css": ".ds-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } .ds-theme-switch { display: flex; margin: 0; padding: 3px; border: 1px solid var(--line, #dbe0e8); border-radius: calc(var(--radius-sm, 6px) + 3px); background: var(--surface-2, #edf0f5); font-family: var(--font-ui, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif); } .ds-theme-option { position: relative; padding: 5px 11px; border-radius: var(--radius-sm, 6px); font-size: 12.5px; font-weight: 550; line-height: 1.45; color: var(--ink-2, rgb(54 66 86)); cursor: pointer; white-space: nowrap; transition: background-color 160ms ease-out, color 160ms ease-out; } .ds-theme-option input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; } .ds-theme-option:hover { color: var(--ink, #0b1322); } .ds-theme-option:has(input:checked) { background: var(--surface, #fff); color: var(--ink, #0b1322); box-shadow: 0 1px 2px rgb(0 0 0 / 0.12); } .ds-theme-option:has(input:focus-visible) { outline: 2px solid var(--accent, #1d4ed8); outline-offset: 1px; } :host-context([data-theme='gamified']) .ds-theme-switch { background: rgb(0 0 0 / 0.35); border-color: rgb(255 255 255 / 0.25); } :host-context([data-theme='matrix']) .ds-theme-switch { background: rgb(0 0 0); } :host-context([data-theme='matrix']) .ds-theme-option { color: var(--ink-3); } :host-context([data-theme='intel']) .ds-theme-switch { background: #0c141d; } :host-context([data-theme='intel']) .ds-theme-option { text-transform: uppercase; letter-spacing: 0.06em; font-size: 12px; } :host-context([data-theme='gamified']) .ds-theme-option:has(input:checked), :host-context([data-theme='matrix']) .ds-theme-option:has(input:checked), :host-context([data-theme='intel']) .ds-theme-option:has(input:checked) { background: var(--accent); color: var(--on-accent); } :host-context([data-theme='matrix']) .ds-theme-option:has(input:checked) { box-shadow: none; } @media (prefers-reduced-motion: reduce) { .ds-theme-option { transition: none; } }"
+    },
+    {
+      "name": "Narrow dashboard type select",
+      "kind": "input",
+      "refersTo": "theme-select",
+      "description": "The labeled native select that replaces the desktop theme group on narrow screens. No text field is implied.",
+      "html": "<label class='ds-theme-select'><span>Dashboard type</span><select><option>Executive</option><option>Gamified</option><option>SaaS admin</option><option>Matrix</option><option>Intelligence</option></select></label>",
+      "css": ".ds-theme-select { display: flex; align-items: center; gap: 10px; font: 400 13px/1.45 var(--font-ui, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif); color: var(--ink-2, rgb(54 66 86)); } .ds-theme-select select, .ds-theme-select select:hover { min-height: 36px; padding: 6px 30px 6px 10px; border: 1px solid var(--line, #dbe0e8); border-radius: var(--radius-sm, 6px); background: var(--surface-2, #edf0f5); color: var(--ink, #0b1322); font: inherit; font-weight: 600; } .ds-theme-select select:focus-visible { outline: 2px solid var(--accent, #1d4ed8); outline-offset: 2px; border-radius: 2px; }"
+    },
+    {
+      "name": "Story filter tabs",
+      "kind": "nav",
+      "refersTo": "story-tab",
+      "description": "Static filter-state specimens with counts. The application adds filtering and Left/Right roving focus.",
+      "html": "<div class='ds-tabs' role='tablist' aria-label='Show stories'><button type='button' role='tab' aria-selected='true' class='ds-tab'>All <span class='ds-tab-count'>0</span></button><button type='button' role='tab' aria-selected='false' tabindex='-1' class='ds-tab'>Running <span class='ds-tab-count'>0</span></button><button type='button' role='tab' aria-selected='false' tabindex='-1' class='ds-tab'>Queued <span class='ds-tab-count'>0</span></button><button type='button' role='tab' aria-selected='false' tabindex='-1' class='ds-tab'>Done <span class='ds-tab-count'>0</span></button><button type='button' role='tab' aria-selected='false' tabindex='-1' class='ds-tab'>Held <span class='ds-tab-count'>0</span></button></div>",
+      "css": ".ds-tabs { display: flex; gap: 4px; margin-bottom: 10px; border-bottom: 1px solid var(--line, #dbe0e8); } .ds-tab { display: inline-flex; align-items: center; gap: 6px; margin-bottom: -1px; padding: 7px 10px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--ink-3, #5a6577); font: 550 13px/1.45 var(--font-ui, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif); cursor: pointer; } .ds-tab:hover { color: var(--ink, #0b1322); } .ds-tab[aria-selected='true'] { color: var(--ink, #0b1322); border-bottom-color: var(--accent, #1d4ed8); } .ds-tab:focus-visible { outline: 2px solid var(--accent, #1d4ed8); outline-offset: 2px; border-radius: 2px; } .ds-tab-count { font-size: 11.5px; color: var(--ink-3, #5a6577); } :host-context([data-theme='gamified']) .ds-tab[aria-selected='true'] { color: var(--accent-ink); } :host-context([data-theme='matrix']) .ds-tab[aria-selected='true'] { color: var(--accent); }"
+    },
+    {
+      "name": "Warning status badge",
+      "kind": "chip",
+      "refersTo": "status-badge",
+      "description": "A passive, named status. The shared pill has Matrix and Intelligence shape overrides and bold Gamified text within the supplied Fredoka range.",
+      "html": "<span class='ds-badge'>held</span>",
+      "css": ".ds-badge { display: inline-flex; align-items: center; padding: 1px 8px; border-radius: 999px; font: 550 11.5px/18px var(--font-ui, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif); white-space: nowrap; color: var(--warning, #9a5205); background: color-mix(in srgb, var(--warning, #9a5205) var(--tint, 14%), transparent); } :host-context([data-theme='matrix']) .ds-badge { border-radius: 0; padding: 0 6px; background: transparent; box-shadow: inset 0 0 0 1px var(--warning); text-transform: uppercase; font-size: 11px; letter-spacing: 0.06em; } :host-context([data-theme='intel']) .ds-badge { border-radius: 1px; text-transform: uppercase; letter-spacing: 0.06em; font-size: 11px; } :host-context([data-theme='gamified']) .ds-badge { font-weight: 700; color: color-mix(in srgb, var(--warning) 55%, #fff); background: color-mix(in srgb, var(--warning) 20%, rgb(4 8 48 / 0.6)); }"
+    },
+    {
+      "name": "Executive panel",
+      "kind": "card",
+      "refersTo": "panel-executive",
+      "description": "A named section with a heading, quiet count and empty-state copy. Executive specimen; the other lenses retain their own framing.",
+      "html": "<section class='ds-panel' aria-labelledby='ds-panel-title'><header class='ds-panel-head'><h2 id='ds-panel-title'>Activity</h2><span class='ds-count'>0</span></header><p class='ds-empty'>No events yet.</p></section>",
+      "css": ".ds-panel { min-width: 0; padding: var(--pad, 22px); background: var(--surface, #ffffff); color: var(--ink, #0b1322); border: 1px solid var(--line, #dbe0e8); border-radius: var(--radius, 6px); box-shadow: var(--shadow, none); font: 400 14px/1.45 var(--font-ui, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif); } .ds-panel-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 14px; } .ds-panel-head h2 { margin: 0; font-family: var(--font-display, 'Hanken Grotesk', system-ui, sans-serif); font-size: 18px; font-weight: 600; letter-spacing: -0.01em; } .ds-count { font-size: 12.5px; color: var(--ink-3, #5a6577); } .ds-empty { margin: 0; padding: 18px 0 6px; color: var(--ink-3, #5a6577); max-width: 60ch; } @media (max-width: 720px) { .ds-panel { padding: 16px; } }"
+    },
+    {
+      "name": "SaaS section navigation",
+      "kind": "nav",
+      "refersTo": "navigation-saas",
+      "description": "Dark section-navigation rail with no invented active-item state. The application controls scrolling, sticky height and the narrow horizontal arrangement.",
+      "html": "<nav class='ds-rail' aria-label='Sections'><p class='ds-rail-brand'><span class='ds-brand-mark' aria-hidden='true'></span>Orchestrate</p><ul class='ds-rail-list'><li><a href='#overview'>Overview</a></li><li><a href='#workers'>Workers</a></li><li><a href='#prs'>Pull requests</a></li><li><a href='#plan'>Plan</a></li><li><a href='#agents'>Agents</a></li><li><a href='#spend'>Spend</a></li><li><a href='#activity'>Activity</a></li><li><a href='#machine'>System</a></li></ul></nav>",
+      "css": ".ds-rail { width: 208px; padding: 20px 14px; background: #1e1b4b; color: #e0e7ff; font: 400 14px/1.45 var(--font-ui, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif); } .ds-rail-brand { display: flex; align-items: center; gap: 10px; margin: 0; padding: 2px 10px 22px; font-size: 15px; font-weight: 650; color: #fff; } .ds-brand-mark { width: 22px; height: 22px; border-radius: 6px; background: #818cf8; box-shadow: inset 0 0 0 5px #4f46e5; } .ds-rail-list { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; } .ds-rail a { display: block; padding: 8px 10px; border-radius: 8px; color: #c7d2fe; font-weight: 500; text-decoration: none; transition: background-color 150ms ease-out, color 150ms ease-out; } .ds-rail a:hover { background: rgb(255 255 255 / 0.08); color: #fff; } .ds-rail a:focus-visible { outline: 2px solid #a5b4fc; outline-offset: 2px; border-radius: 2px; } @media (prefers-reduced-motion: reduce) { .ds-rail a { transition: none; } }"
+    },
+    {
+      "name": "Offline status strip",
+      "kind": "custom",
+      "refersTo": "offline-strip",
+      "description": "A critical tint behind normal theme ink, with a critical bottom border. Matrix retains its black strip, critical text and thinner border.",
+      "html": "<div class='ds-offline' role='status'><p>Can't reach the loop. Showing the last snapshot.</p></div>",
+      "css": ".ds-offline { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 10px 32px; background: color-mix(in srgb, var(--critical, #b42318) 14%, var(--surface, #ffffff)); color: var(--ink, #0b1322); border-bottom: 2px solid var(--critical, #b42318); font: 550 14px/1.45 var(--font-ui, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif); } .ds-offline p { margin: 0; } :host-context([data-theme='matrix']) .ds-offline { background: rgb(0 0 0); color: var(--critical, #ff4d4d); border-bottom: 1px solid var(--critical, #ff4d4d); font-size: 13px; letter-spacing: 0.01em; } :host-context([data-theme='intel']) .ds-offline { font-size: 15px; }"
+    },
+    {
+      "name": "Worker phase track",
+      "kind": "custom",
+      "refersTo": "phase-step",
+      "description": "Five phase cells with the current phase also written in text. This specimen shows Planning; theme-specific geometry stays attached to its lens.",
+      "html": "<span class='ds-phase-track' aria-label='Phase: Planning'><span class='ds-phase-steps' aria-hidden='true'><span class='ds-phase-step ds-phase-past'></span><span class='ds-phase-step ds-phase-now'></span><span class='ds-phase-step'></span><span class='ds-phase-step'></span><span class='ds-phase-step'></span></span><span class='ds-phase-label'>Planning</span></span>",
+      "css": ".ds-phase-track { display: inline-flex; align-items: center; gap: 8px; color: var(--ink, #0b1322); font-family: var(--font-ui, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif); } .ds-phase-steps { display: inline-flex; gap: 3px; } .ds-phase-step { width: 14px; height: 5px; border-radius: 2px; background: var(--surface-2, #edf0f5); box-shadow: inset 0 0 0 1px var(--line, #dbe0e8); } .ds-phase-past { background: color-mix(in srgb, var(--accent, #1d4ed8) 45%, var(--surface-2, #edf0f5)); box-shadow: none; } .ds-phase-now { background: var(--accent, #1d4ed8); box-shadow: none; } .ds-phase-label { font-size: 13px; font-weight: 550; line-height: 1.45; } :host-context([data-theme='gamified']) .ds-phase-step { width: 18px; height: 8px; border-radius: 4px; background: #050a33; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.4); } :host-context([data-theme='gamified']) .ds-phase-past { background: #c79a1c; } :host-context([data-theme='gamified']) .ds-phase-now { background: var(--accent); } :host-context([data-theme='matrix']) .ds-phase-step { width: 10px; height: 10px; border-radius: 0; background: rgb(0 0 0); box-shadow: inset 0 0 0 1px var(--line); } :host-context([data-theme='matrix']) .ds-phase-past { background: var(--ink-3); } :host-context([data-theme='matrix']) .ds-phase-now { background: var(--accent); } :host-context([data-theme='intel']) .ds-phase-step { border-radius: 0; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Five-Lens Observatory",
+    "overview": "The dashboard combines a stable vocabulary of run identity, status, measurements and evidence with five intentionally different visual treatments. Executive is a restrained paper report; SaaS admin is a rounded application workspace; Gamified is a blue menu-window world; Matrix is a green terminal instrument; Intelligence is an amber-accented situation display. They are complete alternatives, not an assortment of interchangeable decorative presets.\n\nThe common character is precise, dense and inspectable. Numbers retain their units, uncertainty remains visible, and thematic language is paired with ordinary task language where it could obscure meaning. This system covers the dashboard, not the repository's documentation or an unrelated marketing site. The visual description is derived from the implementation and supplied captures, rather than a separate brand-language interview.",
+    "keyCharacteristics": [
+      "Five coordinated palettes and geometries, selected as a whole.",
+      "Shared status, table, phase and navigation primitives.",
+      "Tabular measurements with visible units and contextual notes.",
+      "Theme-specific diagrams and progress displays grounded in run data.",
+      "Native controls, visible keyboard focus and reduced-motion behavior."
+    ],
+    "rules": [
+      {"name":"The Whole Lens Rule","body":"Change palette, typography and shape together through the selected theme; do not transplant one theme's status colors onto another theme's surfaces.","section":"colors"},
+      {"name":"The Named State Rule","body":"Keep status words, phase labels and chart legends beside color encodings; color is reinforcement, not the only explanation. The XP legend names all five states: Done, In play, Waiting, To triage and Held.","section":"colors"},
+      {"name":"The Measured Type Rule","body":"Keep tabular numerals, units and textual qualifications with measurements; use monospace for references and telemetry without turning ordinary labels into fabricated code.","section":"typography"},
+      {"name":"The Common Frame Rule","body":"Reuse the shell, control semantics and measurement vocabulary; allow each lens its own density and lead composition rather than forcing identical card grids.","section":"layout"},
+      {"name":"The Lens-Bound Depth Rule","body":"Keep flat report/terminal/situation surfaces flat; reserve window framing for Gamified and ambient card lift for SaaS.","section":"elevation"}
+    ],
+    "dos": [
+      "**Do** choose a complete theme and use its semantic foreground, surface and status roles together.",
+      "**Do** keep units, plain-language qualifications and unknown-data messages visible with the measurements.",
+      "**Do** retain labels, legends and geometry alongside color, especially in the themed visualizations.",
+      "**Do** use the native theme controls, visible keyboard focus and reduced-motion paths already implemented.",
+      "**Do** preserve each theme's own borders, depth and responsive composition."
+    ],
+    "donts": [
+      "**Don't** treat palette-preview ramps as new production colors.",
+      "**Don't** flatten the five themes into one generic card treatment or ban Gamified's native window gradients.",
+      "**Don't** add run-changing actions, invented precision or a success fill for missing readings.",
+      "**Don't** turn observed defects or unprovided font weights into defaults for new components.",
+      "**Don't** use decorative eyebrow labels, glyph substitutes for authored icons, or unsupported system display choices to extend this system."
+    ]
+  }
+}

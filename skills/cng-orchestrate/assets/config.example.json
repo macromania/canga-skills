@@ -139,6 +139,10 @@
     "path": "/System/Volumes/Data",
     "low_gb": 20
   },
+  "dashboard": {
+    "serve": "on-demand",
+    "port": 0
+  },
   "items": [
     {"n": 21, "kind": "pr", "parent": 12, "lane": "code", "title": "Finish the listing page", "branch": "agent/issue-21/finish-listing", "worktree": "/Users/you/work/repo.worktrees/agent-issue-21", "skip_plan": true, "extra": "An earlier session stopped on this PR. Push its unpushed commits first, then finish what its plan lists."},
 

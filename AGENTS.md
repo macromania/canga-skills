@@ -11,7 +11,9 @@ here exists to check, grade or explain those folders.
 | `skills/<name>/` | One skill: `SKILL.md` (for agents), `README.md` (for people on GitHub), `LICENSE.txt`, optional `references/`, `scripts/`, `assets/` |
 | `evals/<name>/` | The skill's waza eval: `eval.yaml`, `tasks/*.yaml`, fixtures, `graders/`, and published `results/` |
 | `scripts/` | Repo tooling: `check_skills.py`, `leak_scan.py`, `install-waza.sh`, and the eval runner in `scripts/evals/` |
-| `tests/` | Unit tests for `scripts/` |
+| `tests/` | Unit tests for `scripts/` and the skills' scripts |
+| `dashboard/` | Source of `cng-orchestrate`'s run dashboard (Vite, Preact, TypeScript). `make dashboard` builds it into `skills/cng-orchestrate/assets/dashboard/`, which is committed so an install needs no Node |
+| `PRODUCT.md`, `.impeccable/` | Product and design context for the dashboard, kept by the impeccable design skill |
 | `skills.sh.json` | How [skills.sh](https://skills.sh/macromania/canga-skills) groups the skills on the repository page; every skill sits in exactly one group |
 
 Everything in a skill folder is copied to every person who installs it. Tests,
@@ -58,6 +60,14 @@ fixtures and eval files never go there; `check_skills.py` enforces this.
 
 `make check` runs `scripts/check_skills.py`, which enforces these rules, plus
 `waza check` as an advisory and the leak scan.
+
+## The dashboard
+
+Change the page in `dashboard/src`, then run `make dashboard` and commit the
+rebuilt `skills/cng-orchestrate/assets/dashboard/` with the source. CI builds it
+again and fails when the two differ. The snapshot it reads is built by `orch.py`
+(`build_snapshot`); `dashboard/src/types.ts` mirrors its shape, so change both
+together.
 
 ## Private data
 
