@@ -31,9 +31,11 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 GENERIC = {
-    "home-path": r"/(?:Users|home)/[A-Za-z0-9._-]+",
-    "session-temp-path": r"/private/tmp/claude-\d+|/\.copilot/session-state/[0-9a-f-]{8,}",
-    "machine-temp-path": r"/var/folders/\w{2}/\w{20,}|cmux-cli-shims/[0-9A-Fa-f]{8}-",
+    "home-path": r"/(?:Users|home)/[A-Za-z0-9._-]+|\.claude/projects/-(?:Users|home)-",
+    "session-temp-path": (r"/private/tmp/claude-\d+|/\.copilot/session-state/[0-9a-f-]{8,}|<claude-tmp>/[0-9a-f-]{8,}"
+                          r"|\.claude/projects/[^/\s\"'\\]+/[0-9a-f-]{8,}"),
+    "machine-temp-path": (r"/var/folders/\w{2}/\w{20,}|-(?:private-)?var-folders-\w{2}-[\w-]{20,}"
+                          r"|cmux-cli-shims/[0-9A-Fa-f]{8}-"),
     "email": r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}",
     "github-token": r"\bgh[pousr]_[A-Za-z0-9]{20,}|\bgithub_pat_[A-Za-z0-9_]{20,}",
     "api-key": r"\bsk-(?:ant-)?[A-Za-z0-9_-]{20,}|\bxox[abposr]-[A-Za-z0-9-]{10,}|\bAKIA[0-9A-Z]{16}\b",

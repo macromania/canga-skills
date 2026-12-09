@@ -50,7 +50,7 @@
       "plan_outside_repo_and_complete": {
         "passed": true,
         "score": 1,
-        "feedback": "OK plan at <claude-tmp>/84d57bf1-ce93-4120-8d77-68840a4c2c87/scratchpad/plans/reports-csv-export/execplan.md"
+        "feedback": "OK plan at <claude-tmp>/scratchpad/plans/reports-csv-export/execplan.md"
       }
     },
     "error": null

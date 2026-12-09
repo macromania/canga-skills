@@ -432,10 +432,17 @@ def grade(eval_dir: pathlib.Path, task_id: str, results: pathlib.Path, ws: pathl
 # ---------- publishing ----------
 
 LOCAL_IDS = [
-    (re.compile(r"(?:/private)?/tmp/claude-\d+/[^/\s\"']+"), "<claude-tmp>"),  # Claude Code's per-session temp folder
+    # Each pattern matches at least what scripts/leak_scan.py flags, so ids an agent shortens ("421fd57e-…") go too.
+    (re.compile(r"(?:/private)?/tmp/claude-\d+(?:/[^/\s\"'\\]+)?"), "<claude-tmp>"),  # Claude Code's per-session temp folder
+    (re.compile(r"<claude-tmp>/[0-9a-f-]{8,}"), "<claude-tmp>"),  # the session id Claude Code puts after it
     (re.compile(r"(?:/private)?/var/folders/\w{2}/\w{20,}"), "<tmp>"),  # macOS's per-user temp folder, a machine id
-    (re.compile(r"(session-state/)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"), r"\1<session>"),
-    (re.compile(r"(cmux-cli-shims/)[0-9A-Fa-f]{8}-[0-9A-Fa-f-]{27}"), r"\1<id>"),
+    # The same folder in a Claude Code project folder's name, where every / and _ became -.
+    (re.compile(r"-(?:private-)?var-folders-\w{2}-[\w-]{20,}"), "-<tmp>"),
+    # A project folder is named after the start directory, which can hold the user's name ("-Users-<name>-…").
+    (re.compile(r"(\.claude/projects/)[^/\s\"'\\]+"), r"\1<project>"),
+    (re.compile(r"(\.claude/projects/<project>/)[0-9a-f-]{8,}"), r"\1<session>"),
+    (re.compile(r"(session-state/)[0-9a-f-]{8,}"), r"\1<session>"),
+    (re.compile(r"(cmux-cli-shims/)[0-9A-Fa-f]{8}-[0-9A-Fa-f-]*"), r"\1<id>"),
 ]
 
 
@@ -539,6 +546,16 @@ def finish(meta: dict, raw_root: pathlib.Path, records: list[dict], publish_resu
     return 0 if passed == len(records) else 1
 
 
+def workspace_roots(raw_root: pathlib.Path) -> dict[str, str]:
+    """The temporary root each saved trial ran under (<root>/<task>/trial-N/ws), so a regrade hides it as the run did."""
+    roots = {}
+    for info in raw_root.glob("*/trial-*/trial.json"):
+        ws = json.loads(info.read_text()).get("workspace_at_run")
+        if ws:
+            roots[str(pathlib.PurePath(ws).parents[2])] = "<workspace-root>"
+    return roots
+
+
 def regrade(run: str, publish_results: bool) -> int:
     """Grade a saved run again with the current eval files; no agent runs."""
     raw_root = pathlib.Path(run) if pathlib.Path(run).is_dir() else ROOT / "results" / "raw" / run
@@ -554,7 +571,7 @@ def regrade(run: str, publish_results: bool) -> int:
             rec = score_trial(meta, spec, eval_dir, by_id[task_dir.name], raw)
             print(f"  {rec['task']} {raw.name}: {rec['grade'].get('status') or rec['grade'].get('error')}", flush=True)
             records.append(rec)
-    return finish(meta, raw_root, records, publish_results, {})
+    return finish(meta, raw_root, records, publish_results, workspace_roots(raw_root))
 
 
 # ---------- main ----------

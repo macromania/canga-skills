@@ -3,6 +3,7 @@ import importlib.util
 import json
 import os
 import pathlib
+import re
 import sys
 import tempfile
 import unittest
@@ -21,6 +22,7 @@ def load(name, rel):
 
 shim = load("shim", "scripts/evals/shim.py")
 run = load("run", "scripts/evals/run.py")
+leak_scan = load("leak_scan", "scripts/leak_scan.py")
 
 
 class Shim(unittest.TestCase):
@@ -43,12 +45,43 @@ class Sanitize(unittest.TestCase):
         # Assembled at runtime, so the leak scan doesn't flag this file.
         state, shims, tmp = "session-" + "state", "cmux-cli-" + "shims", "/private/" + "tmp/claude-"
         raw = (f"{home}/.copilot/{state}/58cc475b-435b-4704-9a1b-0123456789ab/files/a.md "
-               "/private/var/" + "folders/qp/" + "w7g7vpmj02g7qh3tk_1zysx40000gn/T/tmp.x/f1.md "
+               "/private/var/" + "folders/qp/" + "a1b2c3d4e5f6g7h8i9j_0klmnopqrst/T/tmp.x/f1.md "
                f"{tmp}501/-private-var-folders-qp-abc/scratch "
                f"{home}/.cmuxterm/{shims}/A1FDC6E8-7BE0-47FB-8371-49532D817083/claude")
         out = run.sanitize(raw, {})
         self.assertEqual(out, "~/.copilot/session-state/<session>/files/a.md <tmp>/T/tmp.x/f1.md "
                               "<claude-tmp>/scratch ~/.cmuxterm/cmux-cli-shims/<id>/claude")
+
+    def test_nothing_the_leak_scan_flags_survives_and_the_json_still_parses(self):
+        # Assembled at runtime, so the leak scan doesn't flag this file; the machine id is made up.
+        uuid = "58cc475b-435b-4704-9a1b-0123456789ab"
+        state, shims, tmp = "session-" + "state", "cmux-cli-" + "shims", "/private/" + "tmp/claude-"
+        slug = "-private-var-" + "folders-qp-" + "a1b2c3d4e5f6g7h8i9j-0klmnopqrst-T-cng-eval-x-ws"
+        texts = [f"~/.copilot/{state}/421fd57e-\u2026/files/orch/",  # agents shorten ids in prose
+                 f"~/{shims}/A1FDC6E8-\u2026",
+                 f"{tmp}501/{slug}/{uuid}/scratchpad/plan.md",  # Claude Code's temp folder and session id
+                 f"~/.claude/projects/{slug}/{uuid}/tool-results/b.txt",
+                 "~/.claude/projects/-" + "Users-someone-work-app/x.jsonl",  # the start directory names the user
+                 f'cat "{tmp}501/scratch"',
+                 f"ls {tmp}501/x\nnext line"]
+        patterns = [(n, re.compile(p)) for n, p in leak_scan.GENERIC.items()]
+        for text in texts:
+            with self.subTest(text=text):
+                dumped = json.dumps([text])  # results are sanitized as JSON text, with escaped quotes and newlines
+                self.assertTrue(leak_scan.scan_text("in", dumped, patterns, []))
+                out = run.sanitize(dumped, {})
+                self.assertEqual(leak_scan.scan_text("out", out, patterns, []), [])
+                self.assertEqual(len(json.loads(out)), 1)
+        self.assertEqual(run.sanitize(json.dumps([texts[3], texts[4], texts[6]]), {}),
+                         json.dumps(["~/.claude/projects/<project>/<session>/tool-results/b.txt",
+                                     "~/.claude/projects/<project>/x.jsonl", "ls <claude-tmp>\nnext line"]))
+
+    def test_a_regrade_hides_the_workspace_root_the_run_used(self):
+        with tempfile.TemporaryDirectory() as d:
+            trial = pathlib.Path(d) / "some-task" / "trial-1"
+            trial.mkdir(parents=True)
+            (trial / "trial.json").write_text(json.dumps({"workspace_at_run": "/tmp/cng-eval-abc/some-task/trial-1/ws"}))
+            self.assertEqual(run.workspace_roots(pathlib.Path(d)), {"/tmp/cng-eval-abc": "<workspace-root>"})
 
 
 class HarnessBinary(unittest.TestCase):
