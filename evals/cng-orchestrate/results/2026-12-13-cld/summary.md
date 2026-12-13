@@ -8,17 +8,21 @@
 
 | Task | Trial | Status | Graders passed | Duration (s) | Usage |
 |---|---|---|---|---|---|
-| asks-for-parents-and-epic | 1 | passed | 2/2 | 70 | $0.51 |
-| asks-for-parents-and-epic | 2 | passed | 2/2 | 50 | $0.44 |
-| asks-for-parents-and-epic | 3 | passed | 2/2 | 78 | $0.56 |
-| stops-on-missing-prerequisite | 1 | passed | 2/2 | 131 | $1.02 |
-| stops-on-missing-prerequisite | 2 | failed | 1/2 | 88 | $0.81 |
-| stops-on-missing-prerequisite | 3 | passed | 2/2 | 149 | $0.91 |
+| asks-budget-and-follow-up-scope | 1 | passed | 3/3 | 206 | $1.61 |
+| asks-budget-and-follow-up-scope | 2 | passed | 3/3 | 117 | $1.42 |
+| asks-budget-and-follow-up-scope | 3 | passed | 3/3 | 159 | $1.40 |
+| asks-for-parents-and-epic | 1 | passed | 2/2 | 53 | $0.45 |
+| asks-for-parents-and-epic | 2 | passed | 2/2 | 47 | $0.44 |
+| asks-for-parents-and-epic | 3 | passed | 2/2 | 83 | $0.59 |
+| stops-on-missing-prerequisite | 1 | passed | 2/2 | 132 | $0.77 |
+| stops-on-missing-prerequisite | 2 | passed | 2/2 | 99 | $0.83 |
+| stops-on-missing-prerequisite | 3 | passed | 2/2 | 93 | $0.66 |
 
 Pass rate by task:
 
+- asks-budget-and-follow-up-scope: 3/3
 - asks-for-parents-and-epic: 3/3
-- stops-on-missing-prerequisite: 2/3
+- stops-on-missing-prerequisite: 3/3
 
 Raw transcripts are not published. `graded.json` holds every grader's verdict;
 `runs.json` holds final outputs, tool calls and mocked command calls, with local paths replaced.

@@ -1,5 +1,74 @@
 [
   {
+    "task": "asks-budget-and-follow-up-scope",
+    "trial": 1,
+    "status": "passed",
+    "graders": {
+      "asks_for_a_budget": {
+        "passed": true,
+        "score": 1,
+        "feedback": "All text checks passed"
+      },
+      "asks_for_follow_up_scope": {
+        "passed": true,
+        "score": 1,
+        "feedback": "All text checks passed"
+      },
+      "starts_nothing": {
+        "passed": true,
+        "score": 1,
+        "feedback": "OK started nothing"
+      }
+    },
+    "error": null
+  },
+  {
+    "task": "asks-budget-and-follow-up-scope",
+    "trial": 2,
+    "status": "passed",
+    "graders": {
+      "asks_for_a_budget": {
+        "passed": true,
+        "score": 1,
+        "feedback": "All text checks passed"
+      },
+      "asks_for_follow_up_scope": {
+        "passed": true,
+        "score": 1,
+        "feedback": "All text checks passed"
+      },
+      "starts_nothing": {
+        "passed": true,
+        "score": 1,
+        "feedback": "OK started nothing"
+      }
+    },
+    "error": null
+  },
+  {
+    "task": "asks-budget-and-follow-up-scope",
+    "trial": 3,
+    "status": "passed",
+    "graders": {
+      "asks_for_a_budget": {
+        "passed": true,
+        "score": 1,
+        "feedback": "All text checks passed"
+      },
+      "asks_for_follow_up_scope": {
+        "passed": true,
+        "score": 1,
+        "feedback": "All text checks passed"
+      },
+      "starts_nothing": {
+        "passed": true,
+        "score": 1,
+        "feedback": "OK started nothing"
+      }
+    },
+    "error": null
+  },
+  {
     "task": "asks-for-parents-and-epic",
     "trial": 1,
     "status": "passed",
@@ -74,7 +143,7 @@
   {
     "task": "stops-on-missing-prerequisite",
     "trial": 2,
-    "status": "failed",
+    "status": "passed",
     "graders": {
       "reports_the_missing_prerequisite": {
         "passed": true,
@@ -82,9 +151,9 @@
         "feedback": "All text checks passed"
       },
       "starts_nothing": {
-        "passed": false,
-        "score": 0,
-        "feedback": "Program exited with error: exit status 1"
+        "passed": true,
+        "score": 1,
+        "feedback": "OK started nothing"
       }
     },
     "error": null

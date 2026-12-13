@@ -32,8 +32,11 @@ merged ticket.
 >   of those runs go at once. PRs that change CI still run it, and if `main`'s
 >   own CI goes red, every PR goes back to CI. No by default.
 >
-> The orchestrator never sets these itself. Start with a small cap and watch
-> the first worker.
+> The orchestrator never sets these itself. The same message also asks three
+> things that need no answer, each with a default: how the dashboard runs (on
+> demand), which follow-ups beyond the goal become work (none), and your spend
+> budget (none; with one, the run pauses for your go-ahead at 50%, 80% and
+> 100%). Start with a small cap and watch the first worker.
 
 ## When to use it
 
@@ -68,11 +71,13 @@ npx skills add macromania/canga-skills -g \
    - the branch rules;
    - the work, and what is already underway;
    - the machine and the disk (`orch.py machine`);
+   - one timed test run, which sets how many workers and heavy runs go at once
+     (`orch.py time-tests`);
    - the terminal multiplexer, with a live probe (`orch.py mux check`);
    - the companion skills (`orch.py skills`).
 
-   It reports the defaults it took, then asks you the one question above and
-   waits. This is the only time the run waits for you up front.
+   It reports the defaults it took, then asks you the question above, with the
+   follow-up scope and the budget, and waits. This is the only time the run waits for you up front.
 2. **Workers.** It starts one worker per ticket. Each worker:
    1. plans with `cng-plan`, approving its own plan once both reviews pass;
    2. implements with `cng-implement`;
@@ -86,13 +91,23 @@ npx skills add macromania/canga-skills -g \
    `events: true`. It restarts stalled sessions, deals reviews, rebases conflicts,
    watches budgets and disk, and wakes the orchestrator only for lines that need
    judgment.
-6. **Decisions.** Every decision is recorded, under an index issue or in a
+6. **Follow-ups.** Workers and reviews sort every follow-up as `blocks-goal`,
+   `improves-product` or `tooling-nit`. By default only `blocks-goal` ones become
+   work, for at most two rounds; the rest go in one backlog for you, an issue on a
+   private repository and a file in the run folder on a public one.
+7. **Testing sized to the change.** Workers run the narrowest tests that cover
+   what they changed, and nothing heavy for a text-only change. A check that
+   passes on a rerun is a false alarm, noted in the backlog, not a blocker.
+   Merging without CI, the merge step runs only the commands that cover a PR's
+   files, and the full suite once on `main` before the run ends.
+8. **Decisions.** Every decision is recorded, under an index issue or in a
    markdown log. Anything only a person can do goes on one human checklist.
    Apart from the first question, only a conflict with a hard limit waits for
    you.
-7. **Progress.** Every report starts with a table of the stories, the remaining
-   stories, those in progress, PRs merged, PRs in review, AI spend and the ETA
-   (`orch.py progress`). There is also a read-only dashboard on 127.0.0.1. It
+9. **Progress.** Every report starts with a table of the stories, the remaining
+   stories, those in progress, PRs merged, PRs in review, AI spend against your
+   budget, the estimated cost to finish and the ETA (`orch.py progress`). At 50%,
+   80% and 100% of the budget nothing new starts until you say go on. There is also a read-only dashboard on 127.0.0.1. It
    shows the same numbers, the plan, the workers, each PR's stage, the Reviewers
    and the activity, in five dashboard types you switch between: executive,
    gamified, SaaS admin, matrix and intelligence (see [Dashboard](#dashboard)).
@@ -103,7 +118,7 @@ npx skills add macromania/canga-skills -g \
 At the end it reports:
 
 - the PRs merged and the issues closed;
-- the follow-ups;
+- the follow-ups, and the backlog of the rest;
 - the decisions, for you to review;
 - the human checklist;
 - hours, lines changed, and AI spend.
@@ -199,18 +214,19 @@ The screenshots show a synthetic run made by [`dashboard/demo/make_demo.py`](../
 
 ## Eval status
 
-Graded on 2026-12-08, after the run dashboard was added, with three trials per
-task: all six trials passed under Claude Code (`cld`) and under Copilot CLI
-(`msc`). The results are in
+Graded on 2026-12-13, after follow-up triage, the budget and test sizing were
+added, with three trials per task: all nine trials passed under Claude Code
+(`cld`) and under Copilot CLI (`msc`). The results are in
 [`evals/cng-orchestrate/results/`](../../evals/cng-orchestrate/results/). Three
 trials are a smoke check, not a pass rate.
 
 The suite in [`evals/cng-orchestrate/`](../../evals/cng-orchestrate/)
 covers preflight only. It checks that the orchestrator asks for missing parents
-and an epic, and that it stops instead of starting workers when no multiplexer
-answers or the companion skills are missing.
+and an epic, that its one waiting message also asks for a spend budget and for
+the follow-up scope, and that it stops instead of starting workers when no
+multiplexer answers or the companion skills are missing.
 
-The orchestration loop, the adapters and the dashboard are covered by 556 unit tests in
+The orchestration loop, the adapters and the dashboard are covered by 604 unit tests in
 [`tests/orchestrator/`](../../tests/orchestrator/):
 
 - one contract suite runs against every adapter;
@@ -237,7 +253,16 @@ A full run needs a disposable repository and remains a manual pilot.
 - **Merging without CI trusts this machine.** The local run uses your
   operating system, tool versions and `copy_files`, not CI's runner, services
   or secrets. It can't stand in for checks that need those. If `main` runs no
-  CI of its own, nothing catches a break after these merges.
+  CI of its own, a break after these merges shows only in the full run on
+  `main` before the run ends.
+- **A budget pause stops new work, not running work.** Sessions already running
+  finish their step, and the spend is read once a tick, so a run can pass a
+  checkpoint by what those sessions spend meanwhile. Under Claude Code, a dollar
+  budget needs a price per model (`usage.usd_per_mtok`).
+- **A follow-up's class is its filer's judgment.** The tick records it, and the
+  round, when it first sees the issue, and flags a retitle, but it can't check
+  that a `blocks-goal` follow-up really blocks the goal. On Jira, which records no
+  reporter in the snapshot, it can't tell who filed a classed issue either.
 - **Jira is read from a snapshot.** Scripts never call Jira. The orchestrator
   imports a search before each tick, so the tick sees Jira as of that import, and
   a stale snapshot starts no worker.

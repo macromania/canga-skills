@@ -107,9 +107,10 @@ that. Before the first session starts, ask the question in
 on a public repository, `copy_files`, `allow_unchecked_removals` under Claude
 Code, and `allow_merge_without_ci` with the scripted merge), and wait for the answer. Never set
 those keys yourself, not even when `orch.py` refuses a start and names the key.
-The same message asks one more thing that carries no risk: whether the loop
-serves the run dashboard for the whole run, or only on demand. That answer may
-default to on demand.
+The same message asks three more things that carry no risk: whether the loop
+serves the run dashboard for the whole run or only on demand, which follow-ups
+beyond the goal become work, and the run's spend budget. Each answer may
+default: on demand, goal only, and no budget.
 
 Don't rely on `ask_user` (`AskUserQuestion` in Claude Code) for anything the run needs: it reported the user
 unavailable while the user was at the keyboard. When the user must act now, such
@@ -121,7 +122,8 @@ the exact steps.
 Before starting a worker, run every check in `references/preflight.md`, in
 order, and report each result: the Reviewer and Merger, the branch rules, the
 work and what is already underway, the issue groups, the owner's records, the
-machine and the multiplexer, the disk, and the companion skills. Then ask the one question that
+machine, a timed test run that sets the caps, the multiplexer, the disk, and
+the companion skills. Then ask the one question that
 waits for the user, accepting the risks (step 10), and start nothing until the
 user answers.
 
@@ -178,20 +180,39 @@ level under the parents, below the decision records too.
 - **The epic in `parents` is enough**: the tick reads every level under it, the tickets' follow-ups
   included.
 - **One worker per ticket's follow-ups**, with `light_plan`, so related fixes share one PR.
-- **Rounds.** A follow-up PR's review files more follow-ups. Fix in that PR only what blocks it or
-  fails its own CI; queue the rest as the next round's item, `after` the current one. Each round finds
-  fewer and smaller problems. Adding them to the PR under review restarts its CI on every push, and on
-  one run a PR merged before its author pushed them, so those fixes needed a new branch.
+- **Only what the goal needs becomes work.** Every review used to be free to file more follow-ups,
+  each one a new PR, review and test run, so a run grew far past what was asked. Now each brief says
+  to sort every follow-up: `blocks-goal` (the ticket's acceptance or the goal fails without it),
+  `improves-product`, or `tooling-nit`. Only the classes the user chose at preflight
+  (`followups.queue`, by default `blocks-goal` alone) are filed as issues, tagged
+  `[blocks-goal from #12]`; the rest go as one line each into the backlog, which the tick keeps in
+  one issue for the user (a file in the run folder on a public repository).
+- **Rounds stop.** A follow-up PR's review files more follow-ups. Fix in that PR only what blocks it or
+  fails its own CI; queue the rest as the next round's item, `after` the current one. The tick records
+  each follow-up's round at first sight, and past `followups.rounds` (2) everything goes to the
+  backlog; a worker in the last round files none. Adding follow-ups to the PR under review restarts its
+  CI on every push, and on one run a PR merged before its author pushed them, so those fixes needed a
+  new branch.
 - **Check every listed issue closed** when a follow-up PR merges, and queue any it missed.
 
 ## Keep it moving
 
-Every check stays: `CI gate` on every PR, and every release's full verification.
-What goes is waiting that buys nothing. The one exception is the user's yes to
+Every check stays, sized to the change: `CI gate` on every PR, the narrowest local
+tests that cover a PR's files, and the full suite once, at each release or on
+`main`. What goes is waiting and testing that buy nothing. The one exception is the user's yes to
 `allow_merge_without_ci`: then the merge step runs `merge.verify_commands` on
 each PR's head merged with `main`, in a fresh worktree, in place of `CI gate`
 (`references/mechanics.md`). PRs that change CI still run it.
 
+- **Size testing to the change and the machine.** Preflight times one test run
+  (`orch.py time-tests`) and sets `max_active`, the heavy-run slots and the
+  verification's time from it; an overloaded machine fails tests that would pass,
+  and each false failure became another follow-up. A change to documentation or
+  text runs no simulator, device or browser suite. A check that fails and then
+  passes when rerun with nothing changed is a false alarm: a `tooling-nit`
+  follow-up, never a blocker. Without CI, the merge step runs only the commands
+  that cover a PR's files, nothing (and no slot) for a text-only one, and the
+  full suite once on `main` before the run ends.
 - **Review and CI run together.** The Merger may add `check` while a full review
   is still running, and merges when `CI gate` passes and no blocking finding is
   open. A full review at the pre-rebase head still counts when the PR's
@@ -263,10 +284,13 @@ again.
 ## Report progress
 
 From the first worker on, every report starts with the table that
-`orch.py --dir <run folder> progress` prints, pasted as it is. It has seven rows:
-stories, remaining, in progress, PRs merged, PRs in review, AI spend, and the
-ETA. It tells the user, at a glance, how far along the run is and when it should
-finish.
+`orch.py --dir <run folder> progress` prints, pasted as it is. It has eight rows:
+stories, remaining, in progress, PRs merged, PRs in review, AI spend against the
+budget, the estimated cost to finish, and the ETA, each from the run's own measured
+rates. It tells the user, at a glance, how far along the run is, what finishing
+should cost, and when. At 50%, 80% and 100% of the budget the run pauses
+(`BUDGET_PAUSE`): nothing new starts until the user says go on, and only their own
+word lifts it (`orch.py budget-ok`; past 100%, a larger budget).
 
 The run also has a read-only dashboard: the same numbers, plus the plan, the workers,
 each PR's stage, the Reviewers and the activity, in five dashboard types the user
@@ -304,7 +328,7 @@ nothing changed for three ticks, so a run that can't finish yet ticks less often
    minutes; a `REPORT_TIMEOUT` line names a read that didn't answer, which its
    numbers leave out, so get that part another way:
    - the PRs merged and the issues closed, with links;
-   - the follow-up issues the workers and reviewers filed;
+   - the follow-up issues the workers and reviewers filed, and the backlog of the rest;
    - anything held, and what each item needs from the user;
    - the decisions recorded, with the index issues or the decision log to review;
    - the human checklist issue;

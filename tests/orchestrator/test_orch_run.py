@@ -1149,6 +1149,36 @@ class TickSafety(RunDir):
         orch.issue_view = lambda n: {"title": "Five", "state": "OPEN"}
         orch.open_pr_closers = lambda: {}
 
+    def test_the_tick_that_crosses_a_budget_checkpoint_starts_no_worker(self):
+        self.stub_tick()
+        orch.CFG["budget"] = {"usd": 10}
+        for name, fake in (("usage_by_model", lambda ids: {"m": {"credits": 600.0, "requests": 1}}),
+                           ("run_session_ids", lambda st: ["s"])):
+            self.addCleanup(setattr, orch, name, getattr(orch, name))
+            setattr(orch, name, fake)
+        orch.spawn = lambda it, rt: self.fail("no worker starts at a budget pause")
+        orch.end_of_tick_checks = lambda *a: None
+        with contextlib.redirect_stdout(io.StringIO()):
+            lines = orch.tick()
+        self.assertTrue(any(x.startswith("BUDGET_PAUSE: the first checkpoint, 50% of the $10.00 budget") for x in lines))
+        self.assertEqual(json.loads((orch.DIR / "state.json").read_text())["items"]["5"]["status"], "queued")
+
+    def test_the_budget_is_judged_and_kept_before_a_tracker_read_can_fail(self):
+        self.stub_tick()
+        orch.CFG["budget"] = {"usd": 10}
+        for name, fake in (("usage_by_model", lambda ids: {"m": {"credits": 600.0, "requests": 1}}),
+                           ("run_session_ids", lambda st: ["s"])):
+            self.addCleanup(setattr, orch, name, getattr(orch, name))
+            setattr(orch, name, fake)
+
+        def down():
+            raise RuntimeError("gh api -> 502")
+
+        orch.fetch_tree = down
+        with self.assertRaises(RuntimeError):
+            orch.tick()
+        self.assertEqual(json.loads((orch.DIR / "state.json").read_text())["budget"]["pause"]["pct"], 50)
+
     def test_state_is_saved_before_the_slower_checks(self):
         self.stub_tick()
         seen = {}
