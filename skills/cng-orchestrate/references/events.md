@@ -83,7 +83,8 @@ message into the session that needs it. Every session still runs in its multiple
   follow-up jobs only. `orch.py rereview <pr> --reason <text>` deals a new job at the PR's head even when a
   review covers it, with its own job id, result file and review, and the reason in its brief as data; the
   merge holds the PR until GitHub shows the review its result names, submitted after the request. A job
-  result's `blocking` is a count; a list counts as its length, so an empty one is 0. A job
+  result's `blocking` is a count; a list counts as its length, so an empty one is 0. While the run is
+  paused at a budget checkpoint no review job starts (`REVIEW_PAUSED`); one already running finishes. A job
   result that says `blocking` with no blocking finding prints `ATTENTION review` and counts as `not-ready`.
 - **The scripted merge** (`merge.enabled`). The tick gives the oldest ready run PR the `check` label,
   `merge.ci_slots` (1) at a time, counts only a `CI gate` that started after it, and squash-merges with
@@ -94,8 +95,10 @@ message into the session that needs it. Every session still runs in its multiple
   A gate whose jobs GitHub refused to start for billing frees the slot too (`CI_REFUSED`), and the PR takes CI
   again once Actions runs (`ACTIONS_BLOCKED`). With the
   user's yes to `allow_merge_without_ci`, the proof is the merge step's own run of `merge.verify_commands` on
-  the head merged with `main`, in a fresh worktree, instead of `CI gate`; `references/mechanics.md` has the
-  rules.
+  the head merged with `main`, in a fresh worktree, instead of `CI gate`: only the commands that cover the
+  PR's files (every one when a file is neither text nor covered), none for a text-only PR, a failed command
+  rerun once (`VERIFY_FLAKY`), and the full suite once on `main` before `ALL_DONE`;
+  `references/mechanics.md` has the rules.
 - **The dashboard.** `loop run` writes the run dashboard's snapshot after every round. With
   `"dashboard": {"serve": "loop"}` it also serves the page on 127.0.0.1, in a thread of its own process, so the
   page and the loop live and stop together; `loop start` and `loop status` print its address. On demand (the

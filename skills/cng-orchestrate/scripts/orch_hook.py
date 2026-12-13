@@ -295,8 +295,6 @@ def notify_programs(cfg):
 
 def bitbucket_text_refusal(command, merge_names, may_review=False):
     """With `forge: bitbucket`: refusals read from the command's text, which a quote or a variable can't hide."""
-    if SESSION_VARS.search(command):
-        return NO_SESSION_VARS
     if REVIEW_COMMAND_TEXT.search(command) and not may_review:
         return NO_REVIEW_POST
     if "api.bitbucket.org" in command and BB_RISKY_API.search(command):
@@ -343,6 +341,8 @@ def refusal(command, target, depth=0, bitbucket=None, run_dir="", notify=frozens
     merge_names = {os.path.basename(str(c)) for c in (bitbucket or {}).get("merge_commands") or [] if c}
     may_review = bitbucket is not None and holds_review_job(run_dir, target)
     allowed = session_commands(target, bitbucket is not None)
+    if SESSION_VARS.search(command):
+        return NO_SESSION_VARS  # in every run: dropping ORCH_TARGET in a child would make orch.py take it for the orchestrator
     if bitbucket is not None:
         reason = bitbucket_text_refusal(command, merge_names, may_review)
         if reason:

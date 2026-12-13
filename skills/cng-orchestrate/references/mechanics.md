@@ -45,6 +45,10 @@ Under Claude Code, which gives a session no folder, make one such as
 ├── tasks/<n>.md        # a test-only item's task, copied by `queue --kind test`
 ├── rules.md            # with `worker_rules_file`: the worker rules, which each tick writes from `worker_rules`
 ├── docs-notes/<n>.md   # with `docs_owner`: what each other item says should change in the docs
+├── backlog/<n>.md      # follow-ups beyond the goal, one line each, from worker n (`pr-<n>.md`: a review job;
+│                       # `verify.md`: the merge step's flaky checks)
+├── backlog.md, backlog.json  # the backlog the tick collects from them; its issue, digests and dropped lines
+├── test-timing.json    # `time-tests`: one measured test run and the counts it suggests
 ├── launch/<target>.sh  # the last command that started each session; `orch.py` types `sh <file>`
 ├── prompts/<n>-loop.md # with `events`: the review-loop brief a fresh session starts from
 ├── questions/<n>.md    # written by a worker: HUMAN items, hard-limit conflicts
@@ -82,7 +86,7 @@ optional keys:
 | `bootstrap`, `worker_rules`, `hard_limits` | lines in each worker's brief |
 | `worker_rules_file` | `true` puts `worker_rules` in `rules.md` in the run folder instead of in each brief. Each brief names the file and its SHA-256, and says to read it before starting and after every compaction. Each tick writes the file from `worker_rules` again, and says `ATTENTION rules` when someone else changed it. Off by default |
 | `docs_owner`, `docs_paths` | the item that owns the documentation, and the globs of that documentation. Every other worker's brief says not to edit those paths and to write what should change in `docs-notes/<its item>.md`; each review job's brief says the same for a documentation finding. The owner waits on every other item but test-only ones, and its brief lists the notes, which are data. Once it reports `done`, the tick names each note its status `notes` list leaves out (`ATTENTION docs`). Off by default |
-| `followups` | a cap on follow-up issues, stated in every worker's and review job's brief: `max` per ticket, `kinds` (the kinds that may have one, as words), and `overflow_parent` (an issue where each other follow-up goes as one list item; without it, they go in the PR description or the review body). Off by default |
+| `followups` | how follow-ups become work. Every worker's and review job's brief says to sort each one as `blocks-goal`, `improves-product` or `tooling-nit`, to file one of a class in `queue` (`["blocks-goal"]`; preflight step 10 asks) with its class and ticket first in the title (`[blocks-goal from #12] ...`), and to write each other one as a line in `backlog/`. `rounds` (2): how many rounds of follow-ups the run takes; a worker in the last round files none. `backlog_issue`: whether the backlog is also an issue (by default yes, unless the repository is public). `max` and `kinds` cap the issues per ticket; the rest go to `overflow_parent` as one list item each, or to the backlog |
 | `harness` | `copilot` (the default) or `claude`: the CLI every worker and role runs in |
 | `multiplexer` | `cmux` (the default), `tmux`, `herdr`, `rex`, or an approved adapter file in the run folder such as `mux/zellij.py`: where every session runs (`references/multiplexers.md`) |
 | `multiplexer_sha256` | the SHA-256 of an adapter file, written only after the user approves it in `references/preflight.md` step 10; a file that no longer matches fails with `MUX_NOT_APPROVED` |
@@ -112,7 +116,8 @@ optional keys:
 | `health` | `worker_minutes` (20) and `role_minutes` (15) idle before a nudge, `nudge_gap_minutes` (20) |
 | `goals` | URLs that must answer: `name`, `url`, `ok` (status codes) |
 | `actions_budget` | `org` and `near_dollars` for the Actions budget check |
-| `credits` | `budget` in AI credits, and `usd_per_credit` (0.01) |
+| `credits` | `budget` in AI credits (`CREDITS_NEAR_LIMIT` at 90%), and `usd_per_credit` (0.01) |
+| `budget` | `usd`, the run's spend budget in US dollars (preflight step 10 asks), `checkpoints` in percent (`[50, 80, 100]`), and `grace_minutes` (30) a worker gets to stop at a safe point once the budget is spent. Under Claude Code the dollars need `usage.usd_per_mtok`. Change it only with `set` or `budget-ok --usd` |
 | `disk` | `path` and `low_gb` (20) |
 | `ci_label`, `orchestrator_merge_label`, `aggregate_jobs` | `check`, `orchestrator-merge`, and the jobs that only summarize others (`CI gate`) |
 | `events` | `true` drives the run by the loop, the hooks, and wakes instead of schedules (see `references/events.md`) |
@@ -123,7 +128,7 @@ optional keys:
 | `notify.command` | an argv list, such as `["/path/to/send-to-me", "--channel", "run"]`, that sends the user a message: `orch.py notify` runs it without a shell, with the message on standard input and its id in `ORCH_NOTIFY_ID`, for at most 30 seconds. Delivery is at least once (a crash right after a send repeats it), so the program should drop an id it has seen. Name a program of its own, not a shell or a tool such as `curl`: the hook refuses it in every session the run starts. Off by default |
 | `notify.replies_command`, `notify.reply_from` | an argv list that prints the user's replies as JSON lines `{"id", "text", "from"}`, and the account the user's own replies come from. Each tick runs it; only a reply whose `from` is `notify.reply_from` counts, once per id. The hook refuses its program too. Off by default |
 | `reviewers.mode`, `reviewers.job_minutes`, `reviewers.idle_minutes`, `reviewers.result_grace_seconds`, `reviewers.start_grace_seconds`, `reviewers.followup_effort` | with `events`: `jobs` (the default) or `session`; how long a review job may run before `SLOW` (120); how long one may sit idle with no result before it's stopped (10), counting its background agents' work as activity; how long a session that wrote its result may take to end its turn before the slot frees anyway (20); how long a new job's process has to show before it counts as stopped (180); the effort for a follow-up review job (the role's own) |
-| `merge` | `enabled` (`false`), `ci_slots` (1), `ci_minutes` before `CI_STUCK` (90), `stall_minutes` before `MERGE_STALLED` (60); needs `events`, review jobs, and `gh_user`. With `allow_merge_without_ci`: `verify_commands` (the shell commands, in order, from the user's answer; the first is usually the install step), `verify_slots`, how many runs go at once (1, or the user's answer), `verify_minutes` for one whole run, lock waits included (60), `ci_paths` (`.github/workflows/*`, `.github/actions/*`), `verify_status` (`local verification`), and `main_check`, the check that reports on `main` (`CI gate`) |
+| `merge` | `enabled` (`false`), `ci_slots` (1), `ci_minutes` before `CI_STUCK` (90), `stall_minutes` before `MERGE_STALLED` (60); needs `events`, review jobs, and `gh_user`. With `allow_merge_without_ci`: `verify_commands` (the shell commands, in order, from the user's answer; the first is usually the install step), `verify_slots`, how many runs go at once (1, or the user's answer), `verify_minutes` for one whole run, lock waits included (60), `ci_paths` (`.github/workflows/*`, `.github/actions/*`), `verify_status` (`local verification`), and `main_check`, the check that reports on `main` (`CI gate`). Sized to the change: `verify_setup`, commands such as the install step, run first and only when a command runs; a `verify_commands` entry may be `{"run": <command>, "paths": [<glob>, ...]}`, which runs only when the change touches one of those paths (`*` stays in one path segment, `**` spans any, and a glob without `/` matches a name at any depth); `text_files` (`.md`, `.rst`, `.adoc`, `LICENSE`, `LICENSE.md`, `LICENSE.txt`), the names a change may touch and run no command; `retry_failed` (1), a failed command rerun once on the same clean tree |
 | `loop` | `tick_minutes` (10), `min_gap_seconds` between local rounds (90), `repeat_minutes` before the same wake again (120), `rate_floor` REST requests below which the GitHub sweep waits (500), `fail_wake` failed rounds before `LOOP_FAILING` (3) |
 | `machine` | `load_max` (30), `min_free_pct` (10), `hot_minutes` (20); `enabled: false` turns the cap changes off |
 | `model_check` | `false` stops restarting workers that answer on another model |
@@ -160,8 +165,14 @@ Each `tick`:
 1. Reads the parents' sub-issue trees over REST, at every depth. Every session
    can share one account, and GraphQL reads compete with the workers for its
    budget. Reports an open sub-issue missing from the config as `NEW`, then as
-   `TRIAGE` on every tick until it's queued or held. A decision index or the
-   human checklist is held at once, with a `HELD` line. Their own sub-issues
+   `TRIAGE` on every tick until it's queued or held. A follow-up records its
+   class and round once, here: one of a class `followups.queue` takes, within
+   `followups.rounds`, is `NEW` with its class and round; any other goes to the
+   backlog (`BACKLOG`, a status outside the run's stories that counts as settled),
+   and one that may block the goal past the round cap also raises `ATTENTION`. A
+   classed issue another account filed is held with `ATTENTION`, and a later change
+   to an item's class raises `ATTENTION` and changes nothing. A decision index,
+   the human checklist or the backlog issue is held at once, with a `HELD` line. Their own sub-issues
    are the owner's records, and the tick skips them, but it reads below each
    record: a PR that carries out a decision has the decision as its ticket,
    and its review files follow-ups there.
@@ -212,7 +223,23 @@ Each `tick`:
      once no process in the worktree has the slot's lock file open.
    - Shows the worker's phase on its workspace: the cmux sidebar, the tmux pane
      option `@cng_status`, or the herdr or Rex pane label.
-4. Marks an item folded into another (`fold`) complete once that one is, and
+4. Before anything else in the tick, even the tracker read, it reads the spend against
+   `budget.usd` (a local round does too), and saves what it found. At
+   each checkpoint not yet passed the run pauses: `BUDGET_PAUSE`, on every tick
+   until `orch.py budget-ok`, with the spend, the estimated cost to finish and
+   the total. While paused no queued or released item starts, no review job or
+   Reviewer starts, and the waiting counts as waiting, not as slow work; a parked
+   worker whose PR came back still resumes, and merges go on. Once the budget is
+   spent, each running worker is told to stop at a safe point and is stopped
+   `budget.grace_minutes` later (`BUDGET_STOPPING`, `BUDGET_STOPPED`); the
+   health check doesn't restart it until the go-ahead (`BUDGET_HELD`). The
+   spend never counts below its highest reading. A budget or price key changed
+   outside `orch.py set` holds the pause too, and so does a spend it can't read or
+   price. A budget changed with `set` never lifts a pause, only `budget-ok` does;
+   a raise counts the checkpoints below it as passed, and a lower budget keeps a
+   spent one paused. No session switch or model restart brings back a worker
+   the budget stopped.
+   Then it marks an item folded into another (`fold`) complete once that one is, and
    asks for its ticket's close: with `tracker: jira` a `JIRA_TRANSITION` line
    until the snapshot shows it Done, on GitHub an `ATTENTION` line until it
    closes; either keeps the run from `ALL_DONE`. Then it starts queued items
@@ -250,6 +277,12 @@ Each `tick`:
      keeps the Reviewer it was given; new ones go to the least-loaded Reviewer.
      The waiting PRs are the workers' PRs, the still-open PRs of finished or held
      items, and any PR sent with `orch.py review`.
+   - Collects the backlog (`BACKLOG_UPDATED`): the lines sessions wrote in `backlog/`, and every item with the
+     backlog status, into `backlog.md`, and into one issue of the run's own, under no parent, when
+     `followups.backlog_issue` allows. Only regular files with an item's name are read, never through a link; each
+     line is cut short, with local paths redacted, and shown as code, so a mention, a reference or a link in it
+     stays text. A line that looks like a secret is left out for good (`ATTENTION backlog`). With Jira,
+     `JIRA_SYNC` asks you to mirror the file.
    - Reads the Actions spend, the AI credits (under Claude Code, the tokens) the run's sessions used, and free
      disk (`BUDGET`, `ACTIONS_NEAR_LIMIT`, `ACTIONS_BLOCKED`, `CREDITS_NEAR_LIMIT`,
      `DISK_LOW`, `DISK_DROP`). Each part runs on its own, so a billing API refusal
@@ -258,7 +291,11 @@ Each `tick`:
      or until a CI run starts after it. When Actions comes back after a block, it tells the
      workers and the Merger once.
 10. Prints `SUMMARY`, one line per active worker, the event lines, and `ALL_DONE`
-   when nothing is left, or `ONLY_HELD` when only held items remain. With
+   when nothing is left (after a merge that ran fewer than every verification
+   command, once every command passed on `main`'s tip: `FULL_VERIFY_START`,
+   `FULL_VERIFY_PASSED`, `FULL_VERIFY_FAILED`; it waits while a verification key
+   differs from its record, and a run past `merge.verify_minutes` is stopped and
+   started again. `ONLY_HELD` waits for it too), or `ONLY_HELD` when only held items remain. With
    `ONLY_HELD`, no PR on its way through the merge queue, no review job running,
    no Jira move or `JIRA_TODO` line owed, and no held item with an open PR, a
    third tick in a row whose lines are the same (the `SUMMARY`, `MACHINE` and
@@ -277,7 +314,13 @@ starts the same item twice.
 The trust keys decide who and what the run trusts: `allow_unattended_workers`,
 `worker_rules`, `reviewers.rules`, `bitbucket.trusted_accounts`, `merge.enabled`,
 `merge.title_prefix`, `merge.skip_prs`, `merge.flaky_signatures`, `notify.command`,
-`notify.replies_command` and `notify.reply_from`. `set` and `rule add` record what
+`notify.replies_command`, `notify.reply_from`, the budget and price keys (`budget`,
+`credits.budget`, `credits.usd_per_credit`, `usage.usd_per_mtok`), the keys that
+decide a PR's proof without CI (`allow_merge_without_ci`, `merge.verify_commands`,
+`merge.verify_setup`, `merge.text_files`, `merge.retry_failed`, `merge.ci_paths`),
+and `followups.queue`, `followups.rounds` and `followups.backlog_issue`. While a
+budget or price key differs from its record the run stays paused, and while a
+verification key does every PR takes CI. `set` and `rule add` record what
 they write in `trust-keys.json`. The first tick records them all, and a tick after
 an upgrade records the keys the file lacks; each says so once in an
 `ATTENTION config` line. Any other change, by hand or by a session, shows as
@@ -287,12 +330,12 @@ recorded.
 Sessions the run starts with its hooks on (`events`, or `hooks`) carry
 `ORCH_TARGET`: an item, or a Reviewer or Merger slot. Such a session may run only
 the commands its brief names; `orch.py` exits with `REFUSED: <command> is the
-orchestrator's` for any other. On Linux it also reads `ORCH_TARGET` from the start
-environment of every parent process, so `env -i` or `env -u ORCH_TARGET` doesn't
+orchestrator's` for any other. It also reads `ORCH_TARGET` from the environment of
+every parent process (on Linux from `/proc`, on macOS with `ps -wwE`), so `env -i` or `env -u ORCH_TARGET` doesn't
 hide a session: `bb-reply`, `bb-resolve` and `bb-review` check what each of those
 sessions may post on, not only the command's own environment. The hook
-refuses the same commands by subcommand, and `env -i`, `env -` and
-`env --ignore-environment`. Neither the orchestrator's own session nor the loop
+refuses the same commands by subcommand, `env -i`, `env -` and
+`env --ignore-environment`, and any command that names the session variables. Neither the orchestrator's own session nor the loop
 carries `ORCH_TARGET`. Options are never abbreviated: `--decided` is no
 `--decided-by`. Every session runs as the same user, so this stops a session's
 direct commands, not a script it writes and runs.
@@ -319,6 +362,9 @@ The other commands:
 | `edit <n> [--light-plan/--no-light-plan] [--after <n>...] [--add-after <n>...] [--note <text>] [--lane <l>] [--early/--no-early]` | changes a tracked item: `--after` replaces what it waits on, `--add-after` adds to it, and an empty `--note` removes the note. It prints the item as it now loads, and rewrites an active worker's brief when the change moves it; tell the worker with `say`. With `tracker: jira`, a `Blocks` link still counts as a wait |
 | `fold <n> --into <m>` | holds `n` as `folded into <m>`: `m` does its work. Once `m` is complete, `n` is too, and the tick asks for `n`'s close. Refused while `n` has a worker or an open PR, for `n` itself, and for a fold that makes a cycle. `hold` or `release` undoes a fold |
 | `rereview <pr> --reason <text>`, `rereview <pr> --cancel` | asks for a new review of a run PR at its head, on new evidence: a new review job with its own job id (`<job>-rr<n>`), result file and marker, whose brief holds the reason (one line, at most 300 characters) as data, the earlier review of that head, and the order to check each earlier blocking finding again. The merge holds the PR (`MERGE_HOLD #<pr>: re-review requested`) until that job's own review checks out: on Bitbucket its record's summary comment stands as posted, on GitHub the review its result names is a full review submitted after the request. A result file alone closes nothing, and the line says so while the review doesn't check out. Once the request closes, no review older than it passes the Bitbucket merge gate. One open request per PR; refused for a PR that isn't the run's, and with `forge: bitbucket` for one on its way through the merge queue. A job that can't review the PR leaves the request open, dealt no more, until you ask again or `--cancel` it |
+| `backlog [<n> --class <c> [--reason <text>]]` | moves an item to the owner's backlog (class `blocks-goal`, `improves-product`, `tooling-nit` or `unsorted`), and names every item that waited on it, whose wait is over; without `n`, says where the backlog is |
+| `budget-ok [--usd <dollars>] [--reply <id>]` | the user's go-ahead at a `BUDGET_PAUSE`: the checkpoints up to it count as passed. Once the budget is spent, only a larger one (`--usd`) lifts it. With `notify.replies_command`, `--reply` names the user's reply that gave it. Only on the user's own word |
+| `time-tests [--minutes N] [-- <command>]` | times one test run in a fresh detached worktree of `main` (hooks off, `CI=true`, the port lock held): the command after `--`, run without a shell, or `merge.verify_setup` and every `merge.verify_commands` entry. Prints the time, the CPU it used and its peak memory, the `heavy_slots`, `max_active` and `merge.verify_minutes` it suggests, and the `set` lines that apply them; writes `test-timing.json`. It applies nothing |
 | `hold <n> <reason>`, `release <n>` | keeps an item out of the queue, and frees its slot; or puts it back in the queue, where a worker that was held carries on in its workspace once the caps give it a slot |
 | `unblock <n> [--after <n>...] [--early]` | changes what an item waits on, in `config.json` or `state.json`, over any `edit` of the same field |
 | `nudge <n> <text>`, `say <target> <text>` | types a message to worker `n`, a role, `workers`, `roles`, or `all` |
@@ -338,11 +384,11 @@ The other commands:
 | `rerender` | rewrites the active workers' briefs after a rule or config change |
 | `set <key> <value>`, `rule add <text>`, `rule list` | changes the config without hand-editing JSON, and records a trust key it changes |
 | `report [--json]` | the finish summary: items, PRs, lines, decisions, hours, AI credits and dollars; with `forge: bitbucket`, the observed merge-queue wait and build times; and each worktree under `worktree_root` that no item names, with its branch. It ends within five minutes: a read that takes longer is named on a `REPORT_TIMEOUT` line, left out of the numbers, and the command exits 1 |
-| `progress [--json]` | the table every report starts with: stories, remaining, in progress, PRs merged, PRs in review, AI spend and ETA. It ends with the dashboard's address, or, when nothing serves it, the command that does, for the user to run; never run it yourself, not even in the background. It reads the run folder and the spend, never GitHub, Jira or Bitbucket |
+| `progress [--json]` | the table every report starts with: stories, remaining, in progress, PRs merged, PRs in review, AI spend (against the budget), the estimated cost to finish, and the ETA. It ends with the dashboard's address, or, when nothing serves it, the command that does, for the user to run; never run it yourself, not even in the background. It reads the run folder and the spend, never GitHub, Jira or Bitbucket |
 | `dashboard [url]`, `dashboard serve [--port N]` | the run dashboard's address (or, when nothing serves it, the command that does), or serve it from this terminal until Ctrl-C. `serve` is for the user's own terminal, not the orchestrator's |
 | `loop start`, `loop run [--once] [--dry-run]`, `loop status`, `loop stop` | with `events`: starts the loop from the orchestrator's workspace, runs it (or one round), checks it (`LOOP_OK`, `LOOP_STALLED` with the commands a long round waits on, or `LOOP_STOPPED`), or ends it |
 | `merge-retry <pr>` | lets the merge step run CI, or its local verification, again on a head that failed or got stuck, and stops comments from other accounts until now from holding the merge. With `forge: bitbucket`, a PR that left the queue joins it again at the same head; one still on its way into the queue, or in it, does that if it leaves at that head |
-| `verify-run <pr> <head> --job <id>` | the local verification of one PR head; the merge step starts it, so you don't |
+| `verify-run <pr> <head> --job <id> [--full] [--no-retry]` | the local verification of one PR head, or with `main` of main's tip (`--full`: every command); the merge step starts it, so you don't |
 
 Run `tick --dry-run` once before the first real tick. After `rule add` or `set`,
 run `rerender`, then `say workers` to tell them to re-read their brief.
@@ -604,8 +650,8 @@ also adds a point to `dashboard/history.ndjson` every five minutes, or at once
 when a number moves. `progress` and the dashboard read the same numbers:
 
 - **Stories** are the run's items: the config's, the queued ones, and the ones
-  the tick found under the parents. Items closed before a worker started are
-  counted apart.
+  the tick found under the parents. Items closed before a worker started, and
+  follow-ups in the backlog, are counted apart.
 - **Remaining** are the stories not done: running, parked, queued, held, and to
   triage.
 - **In progress** is the running workers, plus the parked ones whose PR waits in
@@ -616,7 +662,12 @@ when a number moves. `progress` and the dashboard read the same numbers:
   verdicts. The stages are: waiting on a person, waiting for review, reviewing,
   changes asked, failed, in CI, verifying, in the merge queue, or ready. At the
   finish, `report` counts merges on the forge.
-- **AI spend** is the last tick's reading. `progress` reads it fresh.
+- **AI spend** is the last tick's reading, never below its highest, and its share
+  of `budget.usd` with any pause. `progress` reads it fresh.
+- **To finish** is what the rest should cost at the run's own rate: the spend so
+  far per story, a closed story counting one and a story in progress half,
+  times the stories left; and the total, marked when it passes the budget. In
+  tokens under Claude Code without prices. Until a story closes, there is none.
 - **ETA** covers the stories left that don't wait for a person, and says how
   many held ones it leaves out. From the third
   closed story on, it divides them by the run's pace: closed stories per hour

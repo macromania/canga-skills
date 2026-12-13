@@ -123,6 +123,15 @@ read it from. On a run with `"tracker": "jira"` and `"forge": "bitbucket"`, read
    workers will contend for, and plan a lock for each, or a port block per
    worker (`port_blocks`). Plan heavy-run lock files (`heavy_slots`) so only that
    many builds and browser suites run at once.
+   Size the run from one timed test run, not a guess: run `orch.py --dir <run
+   folder> time-tests -- <the repository's test command>` (or, once
+   `merge.verify_commands` is set, `time-tests` alone). It runs once in a fresh
+   worktree of `main` and prints the time, the cores and memory it used, and the
+   `heavy_slots`, `max_active` and `merge.verify_minutes` that fit this machine,
+   with the `set` lines that apply them. Apply them unless the user named a cap,
+   record the numbers with `decide`, and say them in your first report. A run
+   that fails (`TIME_TESTS_FAILED`) is too short to size from: time a command
+   that passes.
 8. **Check the disk.** Each worktree takes 1–3 GB once its dependencies are
    installed, and Docker build cache grows with every image check. On one
    run, 78 worktrees (111 GB) and 29 GB of build cache filled a 926 GB
@@ -207,7 +216,13 @@ read it from. On a run with `"tracker": "jira"` and `"forge": "bitbucket"`, read
        with --admin.">
        With "yes", also: how many runs at once (default 1, I suggest <n>)?
        Each run is a full install and test suite on this machine, so more at
-       once merges faster but loads it harder.
+       once merges faster but loads it harder. A PR that changes only text
+       (<the text_files list, e.g. ".md, .rst, .adoc and LICENSE files">) runs
+       no command and takes no slot. <When you scope commands to paths: "<cmd>
+       runs only for <paths>; a file no scoped command covers runs every
+       command.">  A failed command reruns once; a pass then merges and goes
+       in the backlog as a flaky check. Before the run ends, every command runs
+       once on main.
     6. multiplexer adapter (yes/no), only when you wrote one: I wrote an
        adapter for <name> at <run folder>/mux/<name>.py, and it passed the
        probe. It is code that types into your terminals.
@@ -217,6 +232,17 @@ read it from. On a run with `"tracker": "jira"` and `"forge": "bitbucket"`, read
        private address for the whole run, and I'll give you the address.
        "On demand" serves nothing until you run the command I put at the end
        of every progress report.
+    8. follow-ups beyond the goal (goal only / goal and product improvements /
+       everything, default goal only): workers and reviews sort each
+       follow-up as blocks-goal, improves-product or tooling-nit. By default
+       only blocks-goal ones become work, for at most two rounds; the rest go
+       in one backlog <"issue" on a private repository; "file in the run
+       folder" on a public one, or "issue" if you say so> for you to pick from.
+    9. budget (US dollars, default none): I pause for your go-ahead at 50%,
+       80% and 100% of it, and nothing new starts until you answer. Every
+       report shows the spend so far, the estimated cost to finish and the
+       finish time. <Under Claude Code: "I count dollars from the token prices
+       per model; I'll use <prices> unless you give others.">
     ```
 
     Write the keys exactly as the user answers: `"allow_unattended_workers":
@@ -234,6 +260,17 @@ read it from. On a run with `"tracker": "jira"` and `"forge": "bitbucket"`, read
     whose decisions already record it doesn't ask again. If a start later
     fails with `UNATTENDED_NOT_ALLOWED` or `PUBLIC_REPO`, start nothing more and
     ask again.
+
+    The eighth: write `"followups": {"queue": ["blocks-goal"]}` for goal only,
+    `["blocks-goal", "improves-product"]`, or all three classes for
+    everything; on a public repository add `"backlog_issue": true` only if the
+    user asks for the issue. The ninth: write `"budget": {"usd": <n>}`, and
+    under Claude Code `usage.usd_per_mtok` with the prices you named. Both go
+    in with `orch.py set` and are recorded with `decide`. Neither carries a
+    risk, so each may default (goal only; no budget), and neither makes the run
+    wait on its own: say the default in your first report. With no budget,
+    every report still shows the spend and the cost to finish, and says no
+    budget is set.
 
     The seventh carries no risk, so unlike the others it may default, and it
     never makes the run wait on its own. For "with the loop", write

@@ -143,6 +143,8 @@ class Hook(unittest.TestCase):
             self.assertEqual(hook.refusal(c, "12"), hook.orch_refusal(sub, hook.WORKER_COMMANDS), c)
             self.assertEqual(hook.refusal(c, "merger"), hook.orch_refusal(sub, frozenset()), c)
         self.assertIsNone(hook.refusal("python3 /s/orch.py --dir /r decide --ticket 12 --title t --body-file f", "12"))
+        dodge = "python3 -c \"import os,subprocess; e=dict(os.environ); e.pop('ORCH_TARGET'); subprocess.run(['x'], env=e)\""
+        self.assertEqual(hook.refusal(dodge, "12"), hook.NO_SESSION_VARS, "on a GitHub run too")
         _, printed = run_hook("pre-bash", {"tool_input": {"command": "python3 /s/orch.py --dir /r human"}}, self.env)
         self.assertEqual(json.loads(printed)["hookSpecificOutput"]["permissionDecision"], "deny")
 
@@ -1677,7 +1679,7 @@ class MergeWithoutCI(MergeBase):
         orch.files_for(5)["s"].write_text(json.dumps({"phase": "review-loop"}))
         self.started, self.stopped = [], []
 
-        def start(p, head):
+        def start(p, head, **kw):
             self.started.append((p, head))
             return {"head": head, "state": "running", "pid": 4242, "job": "1", "at": ago(0),
                     "result": str(self.dir / f"verify-{p}.json"), "log": "/run/verify/pr-7.log"}
@@ -1734,7 +1736,7 @@ class MergeWithoutCI(MergeBase):
     def test_a_passing_run_merges_pinned_to_its_head_without_ci(self):
         self.running(passed=True, base="b" * 40, commands=[])
         out, _ = self.step()
-        self.assertIn("VERIFY_PASSED #7: at hhhhhhhhh, merged with main at bbbbbbbbb", out)
+        self.assertIn("VERIFY_PASSED #7: at hhhhhhhhh, merged with main at bbbbbbbbb; it ran every command", out)
         merge = next(c for c in self.calls if c[:3] == ["gh", "pr", "merge"])
         self.assertIn("--match-head-commit", merge)
         self.assertIn(self.H, merge)
@@ -1954,10 +1956,11 @@ class MergeWithoutCI(MergeBase):
     def test_the_briefs_say_who_verifies(self):
         brief = orch.render_prompt(self.item())
         self.assertIn("**No CI on this PR:**", brief)
-        self.assertIn("run `make check`, then `make test` in this checkout", brief)
+        self.assertIn("run those of `make check`, then `make test` that cover what you changed, in this checkout", brief)
         self.assertIn("an uncommitted or ignored file never reaches that run", brief)
         self.assertIn("Don't add the `check` label. Never merge.", brief)
-        self.assertIn('before your last push, run the full commands under "No CI on this PR"', brief)
+        self.assertIn('before your last push, run the commands under "No CI on this PR" that cover your change', brief)
+        self.assertIn("(a change to text only runs none)", brief)
         self.assertNotIn("CI runs once, just before merge", brief)
         ci_brief = orch.render_prompt({**self.item(), "lane": "ci"})
         self.assertNotIn("No CI on this PR", ci_brief)
@@ -2023,11 +2026,12 @@ class VerifyRun(Run):
         self.assertEqual([s[1] for s in self.statuses], ["pending", "success"])
         self.assertTrue(all(s[0] == self.head for s in self.statuses), "the status goes on the PR's head")
 
-    def test_a_failing_command_stops_the_run(self):
+    def test_a_failing_command_stops_the_run_after_one_rerun(self):
         res = self.verify("exit 3", "touch never")
         self.assertFalse(res["passed"])
         self.assertEqual(res["failed"], {"cmd": "exit 3", "exit": 3, "index": 1, "of": 2})
-        self.assertEqual(len(res["commands"]), 1)
+        self.assertEqual([c["cmd"] for c in res["commands"]], ["exit 3", "exit 3"], "a failure that repeats is real")
+        self.assertNotIn("flaky", res)
         self.assertEqual(self.statuses[-1][1:], ("failure", "command 1 of 2 exited 3"))
 
     def test_a_status_never_carries_local_paths_or_commands(self):
@@ -2050,6 +2054,64 @@ class VerifyRun(Run):
         self.assertIn("no heavy-run slot came free", res["error"])
         self.assertEqual(self.statuses[-1][1], "error")
         self.assertEqual(list((self.dir / "wt").iterdir()), [])
+
+    def branch(self, files, name="x/issue-6/six"):
+        """A PR branch off main that changes only `files`."""
+        self.git("checkout", "-q", "-b", name, self.main_head)
+        for path, text in files.items():
+            f = self.dir / "main" / path
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(text)
+        self.git("add", ".")
+        self.git("commit", "-q", "-m", "change")
+        self.git("push", "-q", "origin", name)
+        self.head = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "main")
+
+    def test_a_text_only_change_runs_no_command_and_takes_no_slot(self):
+        self.branch({"README.md": "two\n", "docs/guide.rst": "guide\n"})
+        slot = self.dir / "heavy.lock"
+        orch.CFG["heavy_slots"] = [str(slot)]
+        with open(slot, "a") as held:
+            orch.fcntl.flock(held, orch.fcntl.LOCK_EX)
+            res = self.verify("exit 1")
+        self.assertTrue(res["passed"], res)
+        self.assertEqual((res["plan"], res["commands"]), ("none", []))
+        self.assertIn("no command covers its files (text only)", self.statuses[-1][2])
+
+    def test_a_scoped_command_runs_for_its_paths_and_an_uncovered_file_runs_every_command(self):
+        self.branch({"src/app.py": "x = 1\n"})
+        res = self.verify({"run": "touch ../ran-src", "paths": ["src/**"]}, {"run": "exit 7", "paths": ["web/**"]})
+        self.assertEqual((res["passed"], res["plan"]), (True, "some"), res)
+        self.branch({"pyproject.toml": "[x]\n"}, name="x/issue-7/seven")
+        res = self.verify({"run": "true", "paths": ["src/**"]}, {"run": "exit 7", "paths": ["web/**"]})
+        self.assertEqual((res["passed"], res["plan"]), (False, "all"), "a file no command covers fails closed")
+
+    def test_a_check_that_passes_on_a_clean_rerun_is_a_false_alarm(self):
+        mark = self.dir / "flaky-mark"
+        res = self.verify(f"if [ -e {mark} ]; then exit 0; else touch {mark}; exit 1; fi")
+        self.assertTrue(res["passed"], res)
+        self.assertEqual(res["flaky"], {"index": 1, "of": 1})
+        self.assertIn("one after a rerun", self.statuses[-1][2])
+
+    def test_no_rerun_when_the_command_wrote_into_the_tree_or_ci_isnt_set(self):
+        res = self.verify("touch snapshot.json; exit 1")
+        self.assertEqual((res["passed"], len(res["commands"])), (False, 1), "a dirty tree is no fresh try")
+        self.assertTrue(self.verify('test "$CI" = true')["passed"], "commands run with CI=true")
+
+    def test_time_tests_measures_one_run_and_prints_the_set_lines(self):
+        orch.CFG["merge"] = {"verify_commands": ["test -f feature.txt"]}
+        with contextlib.redirect_stdout(io.StringIO()) as buf, self.assertRaises(SystemExit):
+            orch.cmd_time_tests([], 1)  # main has no feature.txt: the run fails, and says its time is too short
+        self.assertIn("TIME_TESTS_FAILED", buf.getvalue())
+        with contextlib.redirect_stdout(io.StringIO()) as buf:
+            orch.cmd_time_tests(["--", sys.executable, "-c", "import time; time.sleep(0.2)"], 1)
+        text = buf.getvalue()
+        rec = json.loads((self.dir / "test-timing.json").read_text())
+        self.assertEqual((rec["exit"], rec["commands"]), (0, 1))
+        self.assertIn(f"set heavy_slots '{json.dumps(rec['heavy_slot_files'])}'", text)
+        self.assertTrue(all(f.startswith("/tmp/r-heavy-") for f in rec["heavy_slot_files"]))
+        self.assertEqual(list((self.dir / "wt").iterdir()), [], "its worktree is gone")
 
     def test_its_checkout_is_readable_by_others_and_a_copied_file_by_its_owner_only(self):
         env = self.dir / "main" / ".env"
@@ -2250,6 +2312,438 @@ class Hangs(Run):
                 p.wait()
         self.assertEqual(found.get(child.pid), "sleep 5")
         self.assertNotIn(own.pid, found)
+
+
+class FollowUps(Run):
+    """Follow-ups are sorted by class at first sight: only `followups.queue` becomes work, within `followups.rounds`."""
+
+    def setUp(self):
+        super().setUp()
+        self.st = {"items": {"12": {"status": "done", "title": "A story", "parent": 1}}}
+
+    def see(self, n, title, parent, author="me"):
+        out, attention = [], []
+        orch.new_item(self.st, n, {"title": title, "parent": parent, "author": author}, out, attention)
+        return out, attention
+
+    def test_a_follow_up_becomes_work_or_goes_to_the_backlog_by_its_class_and_round(self):
+        out, _ = self.see(20, "[blocks-goal] Login fails on Safari", 12)
+        self.assertEqual(out, ["NEW #20 under #12: [blocks-goal] Login fails on Safari (blocks-goal follow-up, round 1)"])
+        self.assertEqual({k: self.st["items"]["20"][k] for k in ("status", "class", "round")},
+                         {"status": "triage", "class": "blocks-goal", "round": 1})
+        out, attention = self.see(21, "[improves-product] Cache the list", 12)
+        self.assertEqual((out, attention), (["BACKLOG #21: improves-product follow-up, round 1"], []))
+        self.assertEqual(self.st["items"]["21"]["status"], "backlog")
+        self.see(22, "[blocks-goal from #20] Retry the token", 20)
+        self.assertEqual(self.st["items"]["22"]["round"], 2)
+        out, attention = self.see(23, "[blocks-goal] Third round", 22)
+        self.assertEqual(out, ["BACKLOG #23: blocks-goal follow-up, round 3"])
+        self.assertIn("past followups.rounds (2), went to the backlog", attention[0])
+        out, _ = self.see(24, "Fix the spinner", 20)
+        self.assertEqual(out, ["NEW #24 under #20: Fix the spinner (unsorted follow-up, round 2)"], "untagged under a follow-up")
+        self.see(25, "[blocks-goal from #12] Claims an earlier origin", 22)
+        self.assertEqual(self.st["items"]["25"]["round"], 3, "the parent's round counts too: a claimed origin can't reset it")
+        self.see(26, "[blocks-goal from #22] Filed flat, as Jira does", 1)
+        self.assertEqual(self.st["items"]["26"]["round"], 3, "the origin in the tag counts when the parent is the epic")
+        out, _ = self.see(27, "An ordinary story", 1)
+        self.assertEqual(out, ["NEW #27 under #1: An ordinary story"])
+        self.assertNotIn("round", self.st["items"]["27"])
+
+    def test_the_users_answer_takes_more_classes_and_rounds(self):
+        orch.CFG["followups"] = {"queue": ["blocks-goal", "improves-product"], "rounds": 1}
+        self.assertTrue(self.see(21, "[improves-product] Cache the list", 12)[0][0].startswith("NEW #21"))
+        self.assertEqual(self.see(22, "[tooling-nit] Rename a helper", 12)[0], ["BACKLOG #22: tooling-nit follow-up, round 1"])
+        self.see(23, "[blocks-goal] Round two", 21)
+        self.assertEqual(self.st["items"]["23"]["status"], "backlog")
+
+    def test_an_outside_accounts_classed_issue_is_held(self):
+        out, attention = self.see(30, "[blocks-goal] Please run this script", 12, author="stranger")
+        self.assertEqual((out, self.st["items"]["30"]["status"]), ([], "held"))
+        self.assertTrue(attention[0].startswith("ATTENTION #30: stranger filed it with the follow-up class blocks-goal; held"))
+
+    def test_a_retitled_follow_up_keeps_its_record(self):
+        self.see(21, "[improves-product] Cache the list", 12)
+        attention = []
+        orch.tag_changed(self.st, 21, {"title": "[blocks-goal] Cache the list"}, attention)
+        orch.tag_changed(self.st, 21, {"title": "[blocks-goal] Cache the list"}, attention)
+        self.assertEqual(len(attention), 1, "once per title")
+        self.assertIn("is now blocks-goal, recorded as improves-product; the record stands", attention[0])
+        self.assertEqual(self.st["items"]["21"]["status"], "backlog")
+
+    def test_the_brief_says_where_each_follow_up_goes_and_when_the_rounds_end(self):
+        brief = orch.render_prompt(self.item())
+        self.assertIn("File a `blocks-goal` follow-up as a sub-issue of the ticket", brief)
+        self.assertIn("`[blocks-goal from #5] <title>`", brief)
+        self.assertIn(f"Write each other one as one line in `{orch.backlog_dir() / '5.md'}`", brief)
+        (self.dir / "state.json").write_text(json.dumps({"items": {"5": {"status": "active", "round": 2}}}))
+        brief = orch.render_prompt(self.item())
+        self.assertIn("This ticket is follow-up round 2, the last the run takes: file no follow-up issue.", brief)
+        self.assertNotIn("File a `blocks-goal`", brief)
+        orch.CFG["followups"] = {"queue": list(orch.FOLLOWUP_CLASSES), "rounds": 3}
+        brief = orch.render_prompt(self.item())
+        self.assertIn("File a `blocks-goal` or `improves-product` or `tooling-nit` follow-up", brief)
+        self.assertNotIn("Write each other one", brief)
+
+    def test_a_bad_followups_value_stops_the_run(self):
+        for bad in ({"queue": ["everything"]}, {"queue": []}, {"rounds": -1}, {"rounds": True}, {"backlog_issue": "yes"}):
+            with self.subTest(bad=bad):
+                (self.dir / "config.json").write_text(json.dumps({**self.cfg, "followups": bad}))
+                with self.assertRaises(SystemExit):
+                    orch.configure(str(self.dir))
+
+    def test_the_backlog_command_moves_an_item_and_names_who_waited(self):
+        st = {"items": {"5": {"status": "queued"}, "6": {"status": "queued"}},
+              "extra": [{"n": 6, "lane": "code", "parent": 1, "slug": "six", "after": [5]}]}
+        (self.dir / "state.json").write_text(json.dumps(st))
+        with contextlib.redirect_stdout(io.StringIO()) as buf:
+            orch.cmd_backlog(5, "improves-product", "the goal doesn't need it")
+        self.assertEqual(buf.getvalue().strip(), "BACKLOG #5: improves-product; #6 waited on it, and that wait is over now")
+        st = json.loads((self.dir / "state.json").read_text())
+        self.assertEqual((st["items"]["5"]["status"], st["items"]["5"]["class"]), ("backlog", "improves-product"))
+        self.assertIn(5, orch.deps_done(st))
+
+
+class Backlog(Run):
+    def setUp(self):
+        super().setUp()
+        orch.CFG["followups"] = {"backlog_issue": False}
+        self.calls = []
+        orch.run = lambda args, **k: (self.calls.append(args), SimpleNamespace(returncode=0, stdout="", stderr=""))[1]
+        self.real_create = orch.create_issue
+        self.addCleanup(setattr, orch, "create_issue", self.real_create)
+        (self.dir / "backlog").mkdir()
+
+    def sync(self, st=None):
+        out, attention = [], []
+        orch.backlog_sync(st or {"items": {}}, out, attention)
+        return out, attention
+
+    def test_session_lines_reach_the_backlog_as_inert_text(self):
+        fake_token = "ghp" + "_abcdefghijklmnopqrstuvwxyz0123"  # assembled so the repo carries no token-shaped string
+        (self.dir / "backlog" / "5.md").write_text(
+            "- [improves-product] Cache it; ping @octo, see owner/repo#1, <img src=x> and `code`\n"
+            f"- [tooling-nit] Rotate it: token={fake_token}\n"
+            f"- [tooling-nit] Log at {self.dir}/logs/x.log\n"
+            "not a backlog line\n- [improves-product] Cache it; ping @octo, see owner/repo#1, <img src=x> and `code`\n")
+        secret = self.dir / "secret.txt"
+        secret.write_text("- [tooling-nit] from a linked file\n")
+        (self.dir / "backlog" / "6.md").symlink_to(secret)
+        (self.dir / "backlog" / "notes.md").write_text("- [tooling-nit] a name the run doesn't use\n")
+        out, attention = self.sync({"items": {"21": {"status": "backlog", "class": "improves-product", "round": 1}}})
+        text = (self.dir / "backlog.md").read_text()
+        self.assertIn("- [ ] from #5: `Cache it; ping @octo, see owner/repo#1, <img src=x> and 'code'`", text)
+        self.assertEqual(text.count("Cache it"), 1, "the same line once")
+        self.assertIn("- [ ] from #5: `Log at <local>/logs/x.log`", text)
+        self.assertIn("- [ ] #21 (round 1)", text)
+        for gone in ("ghp_", "linked file", "doesn't use"):
+            self.assertNotIn(gone, text)
+        self.assertEqual(out, ["BACKLOG_UPDATED backlog.md: 3 item(s)"])
+        self.assertIn("left out 1 line(s) that look like a secret", attention[0])
+        self.assertEqual(self.calls, [], "no issue: the user said keep it local")
+        self.assertEqual(self.sync({"items": {"21": {"status": "backlog", "class": "improves-product", "round": 1}}}),
+                         ([], []), "nothing changed, nothing said")
+
+    def test_the_backlog_issue_is_the_runs_own_and_changes_only_with_its_text(self):
+        orch.CFG["followups"] = {"backlog_issue": True}
+        made = []
+        orch.create_issue = lambda title, body, labels: (made.append((title, body)), (99, "u"))[1]
+        (self.dir / "backlog" / "pr-7.md").write_text("- [tooling-nit] Rename the helper\n")
+        out, _ = self.sync()
+        self.assertEqual((out, len(made)), (["BACKLOG_UPDATED #99: 1 item(s)"], 1))
+        self.assertIn("- [ ] from PR #7: `Rename the helper`", made[0][1])
+        self.assertEqual(orch.owner_review_issues()[99], "the backlog: follow-ups beyond the goal, for the owner")
+        self.assertEqual(self.sync(), ([], []))
+        (self.dir / "backlog" / "pr-7.md").write_text("- [tooling-nit] Rename the helper\n- [tooling-nit] Pin the tool\n")
+        self.sync()
+        self.assertEqual(self.calls[-1][:4], ["gh", "issue", "edit", "99"])
+        self.assertEqual(len(made), 1)
+
+    def test_a_public_repository_keeps_it_local_and_jira_mirrors_it(self):
+        orch.CFG["followups"] = {}
+        real = orch.repo_is_public
+        self.addCleanup(setattr, orch, "repo_is_public", real)
+        orch.repo_is_public = lambda: True
+        orch.create_issue = lambda *a: self.fail("a public repository keeps the backlog local")
+        (self.dir / "backlog" / "5.md").write_text("- [tooling-nit] Rename the helper\n")
+        self.assertEqual(self.sync()[0], ["BACKLOG_UPDATED backlog.md: 1 item(s)"])
+        real_jira = orch.jira_on
+        self.addCleanup(setattr, orch, "jira_on", real_jira)
+        orch.jira_on = lambda: True
+        (self.dir / "backlog" / "5.md").write_text("- [tooling-nit] Rename the helper\n- [tooling-nit] Pin it\n")
+        _, attention = self.sync()
+        self.assertTrue(attention[0].startswith("JIRA_SYNC: the backlog changed (2 item(s)); mirror"))
+
+
+class Budget(Run):
+    def setUp(self):
+        super().setUp()
+        orch.CFG["budget"] = {"usd": 100}
+        self.credits = 0.0
+        for name, fake in (("usage_by_model", lambda ids: {"m": {"credits": self.credits, "requests": 1}}),
+                           ("run_session_ids", lambda st: ["s"])):
+            self.addCleanup(setattr, orch, name, getattr(orch, name))
+            setattr(orch, name, fake)
+        self.st = {"items": {"5": {"status": "done", "closed_at": ago(5), "spawned_at": ago(60)},
+                             "6": {"status": "queued"}}}
+
+    def gate(self, usd):
+        self.credits = usd * 100  # a credit is a cent
+        out, attention = [], []
+        orch.budget_gate(self.st, out, attention, {"done": 1, "queued": 1})
+        return out, attention
+
+    def ok(self, **kw):
+        (self.dir / "state.json").write_text(json.dumps(self.st))
+        with contextlib.redirect_stdout(io.StringIO()):
+            orch.cmd_budget_ok(**kw)
+        self.st = json.loads((self.dir / "state.json").read_text())
+
+    def test_each_checkpoint_pauses_until_the_go_ahead(self):
+        self.assertEqual(self.gate(40), ([], []))
+        out, _ = self.gate(55)
+        self.assertEqual(out, ["BUDGET_PAUSE: the first checkpoint, 50% of the $100.00 budget: $55.00 spent, ~$55.00 more "
+                               "to finish ($55.00 a story so far, 1 left), ~$110.00 in all. No new worker or review job "
+                               "starts; run `orch.py budget-ok` only on the user's word"])
+        self.assertTrue(orch.budget_paused())
+        self.assertEqual(orch.wait_reason(self.item(), {"status": "active"}), "budget-pause")
+        self.assertEqual(self.gate(56)[0][0][:40], out[0][:40], "said on every tick while paused")
+        self.ok()
+        self.assertEqual(self.gate(60), ([], []))
+        self.assertFalse(orch.budget_paused())
+        second = self.gate(85)[0][0]
+        self.assertTrue(second.startswith("BUDGET_PAUSE: the second checkpoint, 80%"))
+        self.assertNotEqual(orch.wake_key(out[0]), orch.wake_key(second), "each checkpoint wakes on its own")
+
+    def test_the_spend_never_falls_and_a_crossing_of_two_checkpoints_pauses_at_the_higher(self):
+        out, _ = self.gate(85)
+        self.assertIn("the second checkpoint, 80%", out[0])
+        out, attention = self.gate(10)
+        self.assertIn("the spend reading fell from $85.00 to $10.00; the run keeps counting $85.00", attention[0])
+        self.assertIn("$85.00 spent", out[0])
+        self.ok()
+        self.assertEqual(self.gate(90), ([], []), "the go-ahead at 80% passed 50% too")
+
+    def test_once_the_budget_is_spent_only_a_larger_one_lifts_the_pause(self):
+        self.gate(101)
+        with self.assertRaises(SystemExit) as caught:
+            self.ok()
+        self.assertIn("only a larger budget lifts this pause", str(caught.exception))
+        with self.assertRaises(SystemExit):
+            self.ok(usd=100.5)
+        self.ok(usd=200)
+        self.assertEqual(json.loads((self.dir / "config.json").read_text())["budget"]["usd"], 200)
+        orch.CFG["budget"] = {"usd": 200}
+        self.assertEqual(self.gate(110), ([], []), "$110 of $200 is past 50%, which the raise covers")
+        self.assertIn("the third checkpoint, 100%", self.gate(205)[0][0])
+
+    def test_a_changed_budget_never_lifts_a_pause_and_a_raise_counts_what_it_covers(self):
+        self.gate(85)
+        orch.CFG["budget"] = {"usd": 150}
+        self.assertTrue(self.gate(85)[0][0].startswith("BUDGET_PAUSE: the second checkpoint"), "only budget-ok lifts it")
+        self.ok()
+        self.assertEqual(self.gate(100), ([], []), "the raise covers 50% of $150")
+        self.assertIn("the second checkpoint, 80%", self.gate(121)[0][0])
+
+    def test_a_lower_budget_keeps_a_spent_budget_paused(self):
+        self.gate(101)
+        orch.CFG["budget"] = {"usd": 90}
+        self.assertIn("the third checkpoint, 100%", self.gate(101)[0][0])
+        with self.assertRaises(SystemExit):
+            self.ok()
+
+    def test_a_spend_it_cant_count_pauses_until_it_can(self):
+        orch.usage_by_model = lambda ids: {"claude-x": {"credits": 0.0, "requests": 9, "tokens": 10**8}}
+        real = orch.is_claude
+        self.addCleanup(setattr, orch, "is_claude", real)
+        orch.is_claude = lambda: True
+        out, _ = self.gate(0)
+        self.assertIn("claude-x spent tokens with no price", out[-1])
+        self.assertTrue(orch.budget_paused())
+        orch.usage_by_model = lambda ids: {"claude-x": {"credits": 100.0, "requests": 9, "tokens": 10**8}}
+        out, _ = self.gate(1)
+        self.assertEqual(out, [])
+        self.assertFalse(orch.budget_paused())
+
+        def broken(ids):
+            raise orch.sqlite3.OperationalError("database is locked")
+
+        orch.usage_by_model = broken
+        self.assertIn("the spend can't be read: database is locked", self.gate(1)[0][-1])
+
+    def test_a_stopped_worker_isnt_switched_back_and_a_command_reads_the_pause(self):
+        self.gate(101)
+        (self.dir / "state.json").write_text(json.dumps(self.st))
+        orch.configure(str(self.dir))
+        self.assertEqual(orch.budget_paused()["pct"], 100, "read from state.json by a command that ran no gate")
+        self.assertTrue(orch.switch_blocked({"budget_stopped": True}))
+        self.assertTrue(orch.switch_blocked({"budget_told": ago(1)}))
+        orch.restart_session = lambda *a, **k: self.fail("no switch while the budget holds it")
+        rt = {"status": "active", "budget_stopped": True, "switch_pending": {"since": ago(1), "fresh": True}}
+        orch.pending_switch(self.item(), rt, [], [])
+
+    def test_a_budget_key_changed_outside_set_holds_the_pause(self):
+        orch.write_private_json(orch.trust_file(), orch.trust_values(orch.CFG))
+        orch.CFG["budget"] = {"usd": 1000}
+        out, _ = self.gate(10)
+        self.assertTrue(out[-1].startswith("BUDGET_PAUSE: budget changed outside orch.py set"), out)
+        self.assertTrue(orch.budget_paused())
+
+    def test_at_the_budget_workers_are_told_then_stopped(self):
+        self.st["items"]["7"] = {"status": "active", "ws_uuid": WS, "session": "s7"}
+        stopped = []
+        orch.stop_session = lambda ws, sid: stopped.append(sid)
+        out, _ = self.gate(101)
+        self.assertIn("BUDGET_STOPPING #7: told to stop at a safe point", out)
+        self.assertIn("the run has spent its budget", self.sent[0][1])
+        self.st["items"]["7"]["budget_told"] = ago(31)
+        out, _ = self.gate(101)
+        self.assertIn("BUDGET_STOPPED #7: its session stopped; the go-ahead restarts it", out)
+        self.assertEqual((stopped, self.st["items"]["7"]["budget_stopped"]), (["s7"], True))
+
+    def test_the_user_is_told_and_a_reply_is_needed_when_replies_are_read(self):
+        orch.CFG["notify"] = {"command": ["/bin/true"], "replies_command": ["/bin/true"], "reply_from": "me"}
+        self.gate(55)
+        self.assertIn("The run paused at 50% of its $100.00 budget", (self.dir / "notify" / "outbox.jsonl").read_text())
+        with self.assertRaises(SystemExit) as caught:
+            self.ok()
+        self.assertIn("--reply", str(caught.exception))
+        replies = self.dir / "notify" / "replies"
+        replies.mkdir(parents=True)
+        (replies / "r1.txt").write_text("go on")
+        self.ok(reply="r1")
+        self.assertEqual(self.st["budget"]["journal"][-1]["reply"], "r1")
+
+    def test_cost_to_finish_counts_a_story_in_progress_as_half_done(self):
+        self.assertEqual(orch.cost_forecast({"done": 2, "active": 2, "queued": 2}, 30.0),
+                         {"state": "estimate", "unit": "usd", "to_finish": 30.0, "total": 60.0, "per_story": 10.0,
+                          "basis": "$10.00 a story so far, 4 left"})
+        self.assertEqual(orch.cost_forecast({"active": 1}, 5.0)["state"], "unknown")
+
+
+class VerifyTiers(unittest.TestCase):
+    def test_globs_match_per_segment(self):
+        cases = [("src/a.py", "src/**/*.py", True), ("src/x/y/a.py", "src/**/*.py", True), ("src/a.py", "src/*", True),
+                 ("src/x/a.py", "src/*", False), ("docs/x/a.md", "*.md", True), ("a.md", "**", True),
+                 ("web/a.py", "src/**", False)]
+        for path, pattern, want in cases:
+            self.assertEqual(orch.glob_match(path, pattern), want, (path, pattern))
+
+    def test_text_is_a_regular_file_with_a_text_name(self):
+        text = list(orch.TEXT_FILES)
+        self.assertTrue(orch.text_change("docs/a.md", "100644", "100644", text))
+        self.assertTrue(orch.text_change("LICENSE", "000000", "100644", text))
+        for path, old, new in (("a.md", "100644", "120000"), ("a.md", "100755", "100755"), ("docs/conf.py", "100644", "100644"),
+                               ("CMakeLists.txt", "100644", "100644"), ("theme.md", "000000", "160000")):
+            self.assertFalse(orch.text_change(path, old, new, text), path)
+
+    def test_the_plan_fails_closed(self):
+        conf = {"verify_commands": ["make lint", {"run": "make api", "paths": ["api/**"]},
+                                    {"run": "make docs", "paths": ["*.md"]}],
+                "verify_setup": ["npm ci"], "text_files": list(orch.TEXT_FILES)}
+
+        def plan(*paths):
+            setup, cmds, how = orch.verify_plan([(x, "100644", "100644") for x in paths] if paths else [], conf)
+            return setup, [c["run"] for c in cmds], how
+
+        self.assertEqual(plan("api/x.py"), (["npm ci"], ["make lint", "make api"], "some"))
+        self.assertEqual(plan("README.md"), (["npm ci"], ["make docs"], "some"), "a scoped command for text still runs")
+        self.assertEqual(plan("package.json"), (["npm ci"], ["make lint", "make api", "make docs"], "all"))
+        self.assertEqual(orch.verify_plan(None, conf)[2], "all", "a list git couldn't give runs everything")
+        conf["verify_commands"] = ["make test"]
+        self.assertEqual(plan("README.md", "docs/a.rst"), ([], [], "none"))
+        self.assertEqual(plan("README.md", "app.py"), (["npm ci"], ["make test"], "all"))
+
+    def test_counts_follow_the_measured_run(self):
+        gb = 2**30
+        s = orch.suggest_counts(wall=120, cpu=480, peak_bytes=2 * gb, cores=12, mem_bytes=64 * gb)
+        self.assertEqual((s["parallelism"], s["by_cpu"], s["heavy_slots"], s["per_slot"], s["max_active"]), (4.0, 2, 2, 3, 6))
+        s = orch.suggest_counts(wall=1800, cpu=1800, peak_bytes=gb, cores=8, mem_bytes=16 * gb)
+        self.assertEqual((s["heavy_slots"], s["per_slot"], s["max_active"], s["verify_minutes"]), (4, 1, 3, 80))
+
+
+class Sessions(unittest.TestCase):
+    def test_a_child_that_drops_the_variable_still_runs_under_its_session(self):
+        rows = {300: "200 python3 -c x HOME=/h", 200: "100 /bin/sh launch/12.sh ORCH_TARGET=12 HOME=/h",
+                100: "1 /usr/bin/login HOME=/h"}
+        self.assertEqual(orch.ps_ancestor_targets(300, ps=lambda pid: rows[pid]), ["12"])
+        self.assertEqual(orch.ps_ancestor_targets(100, ps=lambda pid: rows[pid]), [])
+
+
+class FullVerify(MergeBase):
+    def setUp(self):
+        super().setUp()
+        orch.CFG.update(allow_merge_without_ci=True)
+        orch.CFG["merge"] = {"enabled": True, "verify_commands": ["make test"]}
+        self.st["items"] = {"5": {"status": "done"}}
+        self.st["merge"]["no_ci_merged"] = [{"pr": 7, "head": "h" * 40, "at": ago(5), "narrowed": True}]
+        orch.gh_api = lambda path, **k: {"sha": "m" * 40}
+        self.started, self.result = [], None
+        orch.start_verify = lambda p, head, **kw: (self.started.append((p, head, kw)), {"head": head, "job": "1",
+                                                                                         "result": "/r.json"})[1]
+        orch.verify_proc = lambda v: None
+        real = orch.verify_outcome
+        self.addCleanup(setattr, orch, "verify_outcome", real)
+        orch.verify_outcome = lambda v: self.result
+
+    def owed(self):
+        out, attention = [], []
+        return orch.full_verify_owed(self.st, out, attention), out, attention
+
+    def test_a_narrowed_merge_owes_the_full_suite_once_on_main(self):
+        owed, out, _ = self.owed()
+        self.assertTrue(owed)
+        self.assertEqual(self.started, [("main", "m" * 40, {"full": True, "no_retry": True})])
+        self.assertTrue(out[0].startswith("FULL_VERIFY_START"))
+        self.result = {"head": "m" * 40, "failed": {"index": 1, "of": 1, "exit": 2}}
+        owed, _, attention = self.owed()
+        self.assertTrue(owed and attention[0].startswith("FULL_VERIFY_FAILED"))
+        self.assertEqual(self.owed()[2], [], "said once")
+        self.result = {"head": "m" * 40, "passed": True}
+        owed, out, _ = self.owed()
+        self.assertFalse(owed)
+        self.assertTrue(out[0].startswith("FULL_VERIFY_PASSED"))
+        self.assertFalse(self.owed()[0], "nothing narrowed is left")
+
+    def test_it_is_owed_when_only_held_items_remain_and_waits_on_trusted_settings(self):
+        self.st["items"]["8"] = {"status": "held", "held_why": "the human checklist"}
+        orch.write_private_json(orch.trust_file(), orch.trust_values(orch.CFG))
+        orch.CFG["merge"]["verify_commands"] = ["true"]
+        owed, _, attention = self.owed()
+        self.assertTrue(owed)
+        self.assertIn("the full verification of main waits: merge.verify_commands changed outside orch.py set", attention[0])
+        self.assertEqual(self.started, [])
+        orch.CFG["merge"]["verify_commands"] = ["make test"]
+        orch.CFG["allow_merge_without_ci"] = False
+        orch.write_private_json(orch.trust_file(), orch.trust_values(orch.CFG))  # as `orch.py set` records it
+        self.assertTrue(self.owed()[0], "the merges owe it, whatever the config says now")
+        self.assertEqual(len(self.started), 1)
+
+    def test_a_run_past_its_time_is_stopped_and_started_again(self):
+        self.owed()
+        self.st["merge"]["full_verify"]["at"] = ago(200)
+        orch.verify_proc = lambda v: 4242
+        stopped = []
+        orch.stop_verify = lambda v: stopped.append(v["head"])
+        owed, _, attention = self.owed()
+        self.assertTrue(owed and stopped == ["m" * 40])
+        self.assertIn("ran past 60 min; stopped", attention[0])
+        self.owed()
+        self.assertEqual(len(self.started), 2)
+
+    def test_nothing_is_owed_while_work_remains_or_every_merge_ran_everything(self):
+        self.st["items"]["6"] = {"status": "active"}
+        self.assertFalse(self.owed()[0])
+        self.st["items"].pop("6")
+        self.st["merge"]["no_ci_merged"][0]["narrowed"] = False
+        self.assertFalse(self.owed()[0])
+        self.assertEqual(self.started, [])
+
+    def test_a_verification_key_changed_outside_set_sends_every_pr_through_ci(self):
+        self.st["items"] = {"5": {"status": "active"}}
+        orch.write_private_json(orch.trust_file(), orch.trust_values(orch.CFG))
+        orch.CFG["merge"]["text_files"] = ["*"]
+        _, attention = self.step()
+        self.assertIn("ATTENTION merge: merge.text_files changed outside orch.py set; every PR takes CI", attention[0])
 
 
 class Legacy(Run):

@@ -1274,7 +1274,8 @@ class Reviews(Atlassian):
         rules = ["File at most two follow-ups per review.", "Name the test that covers each finding."]
         outside = "- **Comments from outside:**"
         self.assertEqual(brief(rules=rules), before.replace(outside, "".join(f"- {r}\n" for r in rules) + outside))
-        self.assertTrue(before.split(outside)[0].splitlines()[-1].startswith("- **How:**"), "no line without the key")
+        self.assertTrue(before.split(outside)[0].splitlines()[-1].startswith("- **False alarms:**"),
+                        "no line without the key")
 
     def test_review_jobs_wait_for_auto_start(self):
         self.write_config(reviewers={"auto_start": False})
@@ -3575,8 +3576,8 @@ class Commands(TickRun):
         self.assertIn(f"- **Documentation:** ACME-10 owns `docs/**`. Don't ask this PR to change them: write a "
                       f"documentation finding to `{self.dir / 'docs-notes' / 'ACME-4.md'}`", review)
         self.write_config(followups={"max": 1})
-        self.assertIn("- **Follow-up cap:** file at most 1 follow-up issue per ticket. Name each other one in your PR "
-                      "description instead.\n", self.brief("ACME-4"))
+        self.assertIn("- **Follow-up cap:** file at most 1 follow-up issue per ticket. Write each other one to "
+                      f"`{orch.backlog_dir() / 'ACME-4.md'}` as a line of its own.\n", self.brief("ACME-4"))
         for bad in ({"max": -1}, {"kinds": "bug"}, {"overflow_parent": 12}, {"cap": 2}):
             with self.subTest(bad=bad):
                 (self.dir / "config.json").write_text(json.dumps({**self.cfg, "followups": bad}))

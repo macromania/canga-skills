@@ -25,6 +25,8 @@ export interface Progress {
   held: number;
   triage: number;
   skipped: number;
+  /** Follow-ups outside the run, in the owner's backlog; left out of the totals. */
+  backlog?: number;
   prs_merged: number;
   prs_in_review: number;
   eta: Eta;
@@ -45,6 +47,12 @@ export interface Spend {
   tokens: number | null;
   by_model: ModelSpend[];
   at: string | null;
+  /** The budget in US dollars (`budget.usd`), when the run has one. */
+  budget_usd?: number | null;
+  /** The checkpoint a budget pause holds the run at, in percent. */
+  paused_at?: number | null;
+  /** What finishing should cost at the run's own rate. */
+  forecast?: { state: "estimate" | "unknown" | "done"; unit?: "usd" | "tokens"; to_finish?: number; total?: number; per_story?: number; basis?: string };
 }
 
 export interface Item {

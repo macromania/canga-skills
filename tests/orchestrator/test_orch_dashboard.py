@@ -114,12 +114,19 @@ class Snapshot(RunDir):
         orch.load_roles = lambda: {}
         self.assertEqual({r["n"]: r["stage"] for r in orch.pr_rows(self.st)}[60], "review")
 
-    def test_table_has_the_seven_rows_in_order(self):
+    def test_table_has_the_eight_rows_in_order(self):
         (self.dir / "budget-state.json").write_text(json.dumps({"spend": {"credits": 1234.4, "tokens": 0, "by_model": [], "at": ago(1)}}))
         table = orch.progress_table(orch.build_snapshot(self.st, self.raw)).splitlines()
         self.assertEqual([r.split("|")[1].strip() for r in table[2:]],
-                         ["Stories", "Remaining", "In progress", "PRs merged", "PRs in review", "AI spend", "ETA"])
-        self.assertIn("| 1,234 credits ($12.34) |", table[7])
+                         ["Stories", "Remaining", "In progress", "PRs merged", "PRs in review", "AI spend", "To finish", "ETA"])
+        self.assertIn("| 1,234 credits ($12.34) | no budget set |", table[7])
+        # One story closed and two in progress count as two stories' worth: $6.17 each, for the three left of four.
+        self.assertIn("| To finish | ~$18.51 | ~$30.85 in all; $6.17 a story so far, 4 left |", table[8])
+        orch.CFG["budget"] = {"usd": 25}
+        self.st["budget"] = {"pause": {"pct": 50}}
+        table = orch.progress_table(orch.build_snapshot(self.st, self.raw)).splitlines()
+        self.assertIn("49% of the $25.00 budget; paused at the 50% checkpoint", table[7])
+        self.assertIn("~$30.85 in all, past the budget", table[8])
         self.assertIn("1 changes asked, 1 in CI, 1 waiting for review", table[6])
 
     def test_a_fresh_spend_read_that_finds_nothing_keeps_the_ticks(self):

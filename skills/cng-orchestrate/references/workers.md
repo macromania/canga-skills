@@ -89,8 +89,11 @@ review-loop session starts from that file alone. Its rules:
   carries on and marks that part pending.
 - **Hard limits:** only a conflict with one waits, in the question file with
   status `waiting-for-owner`.
-- **Proof in proportion to risk:** the narrowest checks that cover the change,
-  then open the PR, ready for review. Repeat a test many times only to prove a
+- **Proof in proportion to risk:** the narrowest tests that cover the files it
+  changed, then open the PR, ready for review; the full suite runs once, at the
+  release or on `main`. A change to documentation or text runs no simulator,
+  device or browser suite. A check that fails, then passes when rerun with nothing
+  changed, is a false alarm: no blocker, but a `tooling-nit` follow-up. Repeat a test many times only to prove a
   flaky test fixed, and stop at about 20 runs. List findings the PR fixes in its
   body, and file follow-ups only for work it leaves undone. No extra review
   round on a plan or diff with no blocking finding. On one run, one
@@ -105,9 +108,17 @@ review-loop session starts from that file alone. Its rules:
 - **No Copilot (AI) review requests:** the Reviewer sessions review every PR.
 - **Status:** one JSON line with `phase`, `pr`, `prs` (every other PR the worker
   opened), and `note`.
-- **Follow-up issues:** as `cng-implement` says, as sub-issues of the ticket.
-- **Follow-up cap** (`followups`): at most `max` per ticket, only of `kinds`, and
-  the rest as one list item each in `overflow_parent`, or in the PR description.
+- **Follow-ups:** sorted first as `blocks-goal`, `improves-product` or
+  `tooling-nit`. One of a class in `followups.queue` is filed as `cng-implement`
+  says, as a sub-issue of the ticket (with Jira, under `jira.followups_parent`),
+  its class and ticket first in the title: `[blocks-goal from #12] ...`. Every
+  other one is one line in `<run>/backlog/<item>.md`, never an issue. A worker on
+  a follow-up in the last round (`followups.rounds`) files none. A review job's
+  brief says the same, with `backlog/pr-<n>.md`, and that a false alarm is no
+  blocking finding.
+- **Follow-up cap** (`followups.max`, `followups.kinds`): at most `max` per ticket,
+  only of `kinds`, and the rest as one list item each in `overflow_parent`, or in
+  the backlog file.
 
 With `forge: bitbucket` the brief also says: reply to review comments with
 `bb-reply` and never resolve one, because the review job resolves each finding

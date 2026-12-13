@@ -57,14 +57,15 @@ class GitHubBriefs(unittest.TestCase):
         shared = "- **Shared database:**"
         for name in ("worker.md", "worker-loop.md"):
             held = (FIXTURES / "events" / name).read_text()
-            self.assertTrue(held.endswith("after a duplicate check.\n"), name)
+            self.assertTrue(held.endswith("into one backlog for the owner.\n"), name)
             self.assertEqual(rendered[name], held.replace(shared, docs + shared) + cap, name)
         review = ("- **Documentation:** #6 owns `docs/**`. Don't ask this PR to change them: write a documentation "
                   "finding to `<run>/docs-notes/5.md`, and name it in the review body.\n")
-        outside = "- **Comments from outside:**"
+        followups, alarms = "- **Follow-ups:**", "- **False alarms:**"
         for name in ("review-job.md", "review-job-followup.md"):
             held = (FIXTURES / "events" / name).read_text()
-            self.assertEqual(rendered[name], held.replace(outside, review + cap + outside), name)
+            self.assertEqual(rendered[name], held.replace(followups, review + followups).replace(alarms, cap + alarms),
+                             name)
 
     def test_a_rules_file_takes_the_place_of_the_inline_worker_rules(self):
         rules = brief_fixtures.CONFIGS["worker-rules"]["worker_rules"]
