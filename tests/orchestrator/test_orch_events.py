@@ -17,6 +17,7 @@ import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -346,6 +347,36 @@ class TickRules(Run):
         orch.gh_api = lambda path, **k: {"body": "intro\n\n## 1. Sign in\n\nsteps\n\n---\nfooter\n"}
         (self.dir / "human.json").write_text(json.dumps({"issue": 42}))
         self.assertEqual(orch.add_human("Sign in", "x", say=lambda s: None), (42, 1, False))
+
+    def test_a_human_item_that_failed_to_post_is_left_to_the_orchestrator(self):
+        q = orch.files_for(5)["q"]
+        q.write_text("HUMAN: Sign in to Sentry\n1. Open the page.\n")
+        tries = []
+
+        def fail(title, body, dry=False, say=print):
+            tries.append(title)
+            raise RuntimeError("gh: HTTP 504")
+
+        orch.add_human = fail
+        rt, attention = {"ws_uuid": WS, "session": "s"}, []
+        self.assertEqual(orch.question_line(5, rt, attention), f"QUESTION #5: {q}")
+        self.assertIn("couldn't add its HUMAN item: gh: HTTP 504. Not retried", attention[0])
+        attention = []
+        self.assertEqual(orch.question_line(5, rt, attention), f"QUESTION #5: {q}")
+        self.assertEqual((tries, attention), (["Sign in to Sentry"], []),
+                         "the orchestrator adds it by hand; a retry could add it twice")
+        q.write_text("HUMAN: Rotate the key\nsteps\n")
+        orch.add_human = lambda *a, **k: (42, 4, True)
+        self.assertEqual(orch.question_line(5, rt, []), "HUMAN_ADDED #5: human checklist #42 item 4", "a new question is added")
+
+    def test_a_sub_agents_model_isnt_the_sessions(self):
+        log = orch.session_log("sid")
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_text("".join(json.dumps(e) + "\n" for e in (
+            {"type": "session.start", "data": {"selectedModel": "gpt-6.2-sol"}},
+            {"type": "subagent.selected", "data": {"agentName": "rubber-duck"}},
+            {"type": "session.model_change", "data": {"source": "agent", "newModel": "claude-opus-5.5"}})))
+        self.assertEqual(orch.session_model("sid"), "gpt-6.2-sol")
 
     def test_a_merge_commit_is_asked_about_once_per_head(self):
         st = {"items": {"5": {"status": "active", "pr": 7, "ws_uuid": WS, "session": "s"}}}
@@ -1209,11 +1240,12 @@ class LocalRoundRules(LocalBase):
         self.assertEqual(seen, [False, True])
 
     def test_the_loop_counts_changes_from_when_a_round_began_not_when_it_ended(self):
-        seen, begun = [], []
+        seen, begun, marked = [], [], []
         orch.CFG["loop"] = {"min_gap_seconds": 0, "tick_minutes": 1000}
 
         def round_(full, dry):
             begun.append(time.time())
+            marked.append("round_began" in json.loads((self.dir / "loop.json").read_text()))
             REAL_SLEEP(0.1)  # a round that reads GitHub and launches a session takes a while
             return []
 
@@ -1234,6 +1266,8 @@ class LocalRoundRules(LocalBase):
         finally:
             orch.local_changes_since = REAL_CHANGES
         self.assertLess(seen[0], begun[0] + 0.05, "the first round's changes are counted from its start")
+        self.assertTrue(all(marked), "`loop status` sees a round while it runs")
+        self.assertNotIn("round_began", json.loads((self.dir / "loop.json").read_text()), "and not after it ends")
 
 
 class Finished(Run):
@@ -1405,6 +1439,25 @@ class Merge(MergeBase):
     def test_a_review_job_that_reported_another_review_doesnt_count(self):
         self.result(review_id=8)
         self.step()
+        self.assertFalse(self.merged())
+
+    def test_a_blocking_list_counts_its_findings(self):
+        self.result(blocking=["a finding"])
+        self.step()
+        self.assertFalse(self.merged())
+        self.result(blocking=[])
+        self.step()
+        self.assertTrue(self.merged(), "an empty list is no blocking finding")
+
+    def test_ci_github_refused_to_start_frees_the_slot_and_pauses_ci(self):
+        self.gate = {"status": "completed", "conclusion": "failure", "started_at": ago(5), "failed": [], "real_failure": False,
+                     "not_run": ["Changes"], "refused": "your spending limit needs to be increased"}
+        orch.note_actions(refused={"at": ago(5), "sha": "h" * 40, "why": "your spending limit needs to be increased"})
+        out, attention = self.step()
+        self.assertIn("CI_REFUSED #7: GitHub didn't start its CI at hhhhhhhhh (billing); slot released", out)
+        self.assertNotIn("7", self.st["merge"]["ci"])
+        self.assertIn("MERGE_PAUSED: GitHub Actions is blocked, so no CI starts", out)
+        self.assertEqual(attention, [], "not a CI failure, and not stuck")
         self.assertFalse(self.merged())
 
     def test_a_withheld_or_older_gate_keeps_waiting_and_a_real_failure_releases_the_slot(self):
@@ -2077,6 +2130,126 @@ class Loop(Run):
 TICK = orch.tick
 RATE = orch.rate_remaining
 REAL_CHANGES = orch.local_changes_since
+
+
+class Refused(Run):
+    """A billing block: GitHub fails every job in seconds without starting it."""
+
+    REFUSAL = "The job was not started because recent account payments have failed or your spending limit needs to be increased."
+
+    def setUp(self):
+        super().setUp()
+        self.reads = {}
+        orch.gh_api_cached = self.read
+        for name, fake in (("usage_by_model", lambda ids: {}), ("disk_free_gb", lambda: 100.0)):
+            self.addCleanup(setattr, orch, name, getattr(orch, name))
+            setattr(orch, name, fake)
+
+    def read(self, path):
+        if isinstance(self.reads[path], Exception):
+            raise self.reads[path]
+        return self.reads[path]
+
+    def commit(self, sha, conclusion, at, jobs):
+        R = "repos/o/r"
+        self.reads[f"{R}/commits/{sha}/check-runs?check_name=CI%20gate&per_page=50"] = {"check_runs": [
+            {"name": "CI gate", "status": "completed", "conclusion": conclusion, "started_at": at}]}
+        self.reads[f"{R}/commits/{sha}/check-runs?filter=latest&per_page=100"] = {"check_runs": [
+            {"id": i, "name": name, "conclusion": "failure", "completed_at": at, "app": {"slug": "github-actions"}}
+            for i, (name, _) in jobs.items()]}
+        for i, (_, steps) in jobs.items():
+            self.reads[f"{R}/actions/jobs/{i}"] = {"steps": steps, "runner_id": 7 if steps else 0}
+            self.reads[f"{R}/check-runs/{i}/annotations"] = [] if steps else [{"message": self.REFUSAL}]
+
+    def budget(self):
+        out, attention = [], []
+        orch.budget_lines({"items": {"5": {"status": "active", "ws_uuid": WS, "session": "s"}}}, out, attention)
+        return attention, json.loads((self.dir / "budget-state.json").read_text())
+
+    def test_a_job_github_never_started_is_no_failure_and_blocks_actions_until_a_run_starts(self):
+        self.commit("m" * 40, "failure", ago(20), {2: ("Changes", []), 3: ("Lint", [{"name": "Set up job"}])})
+        gate = orch.ci_gate("m" * 40)
+        self.assertEqual((gate["failed"], gate["not_run"], gate["refused"]), (["Lint"], ["Changes"], self.REFUSAL))
+        self.commit("m" * 40, "failure", ago(20), {2: ("Changes", [])})
+        gate = orch.ci_gate("m" * 40)
+        self.assertFalse(gate["real_failure"], "main isn't red when nothing ran")
+        attention, bs = self.budget()
+        self.assertEqual(attention, [f"ACTIONS_BLOCKED: GitHub didn't start the Actions jobs at mmmmmmmmm: {self.REFUSAL}"])
+        self.assertEqual(bs["actions"], "BLOCKED")
+        self.commit("u" * 40, "failure", ago(1), {4: ("Unit", [])})
+        self.reads["repos/o/r/actions/jobs/4"] = RuntimeError("gh api -> 504")
+        self.assertTrue(orch.ci_gate("u" * 40)["real_failure"], "a job it can't read counts as failed, as before")
+        self.assertEqual(self.budget()[1]["actions"], "BLOCKED", "but proves nothing ran")
+        self.assertEqual(self.sent, [])
+        self.commit("n" * 40, "success", ago(1), {})
+        orch.ci_gate("n" * 40)
+        attention, bs = self.budget()
+        self.assertEqual((attention, bs["actions"]), ([], "OK"))
+        self.assertNotIn("actions_refused", bs)
+        self.assertEqual(len(self.sent), 1, "the worker hears that Actions is back")
+        orch.ci_gate("m" * 40)
+        attention, bs = self.budget()
+        self.assertEqual((attention, bs["actions"], len(self.sent)), ([], "OK", 1), "an old refusal read again is over")
+
+    def test_a_refusal_kept_while_the_budget_reads_isnt_written_over(self):
+        self.commit("m" * 40, "failure", ago(5), {2: ("Changes", [])})
+        orch.usage_by_model = lambda ids: orch.ci_gate("m" * 40) and {}  # the loop's CI read, during `orch.py budget`
+        attention, bs = self.budget()
+        self.assertEqual(bs["actions_refused"]["sha"], "m" * 40)
+        self.assertTrue(attention[0].startswith("ACTIONS_BLOCKED"), attention)
+
+    def test_a_refusal_holds_ci_back_an_hour_at_most(self):
+        self.commit("m" * 40, "failure", ago(61), {2: ("Changes", [])})
+        orch.ci_gate("m" * 40)
+        attention, bs = self.budget()
+        self.assertEqual(attention, [])
+        self.assertNotEqual(bs.get("actions"), "BLOCKED", "the merge starts CI again, and sees whether it runs")
+        self.assertIn("actions_refused", bs, "only a run that starts clears it")
+
+
+class Hangs(Run):
+    def test_a_gh_call_that_hangs_fails_as_a_failed_call(self):
+        fake = self.dir / "bin" / "gh"
+        fake.parent.mkdir()
+        fake.write_text("#!/bin/sh\nexec sleep 5\n")
+        fake.chmod(0o755)
+        self.addCleanup(setattr, orch, "GH_SECONDS", orch.GH_SECONDS)
+        orch.GH_SECONDS = 0.2
+        orch.run = REAL["run"]
+        with unittest.mock.patch.dict(os.environ, {"PATH": f"{fake.parent}{os.pathsep}{os.environ['PATH']}"}):
+            with self.assertRaises(RuntimeError) as caught:
+                orch.run(["gh", "api", "repos/o/r/pulls/7/commits", "--paginate"])
+        self.assertEqual(str(caught.exception), "`gh api` didn't answer in 0.2 s")
+
+    def test_a_round_that_never_ends_is_stalled_and_names_what_it_waits_on(self):
+        self.addCleanup(setattr, orch, "waited_on", orch.waited_on)
+        orch.waited_on = lambda pid: [(123, "gh api")]
+
+        def status(began, last=12):
+            (self.dir / "loop.json").write_text(json.dumps({"pid": os.getpid(), "last_round": ago(last), "round_began": began}))
+            with contextlib.redirect_stdout(io.StringIO()) as buf:
+                orch.cmd_loop("status")
+            return buf.getvalue()
+
+        self.assertIn(f"LOOP_STALLED pid {os.getpid()}: its round began 11 min ago and hasn't ended; it waits on "
+                      "`gh api` (pid 123): end that with `kill <pid>`, and the loop goes on", status(ago(11)))
+        self.assertTrue(status(ago(4)).startswith("LOOP_OK"), "a round shorter than a tick is just a round")
+        orch.waited_on = lambda pid: []
+        self.assertIn("read the loop's workspace", status(ago(11)))
+        self.assertTrue(status(ago(40), last=41).startswith("LOOP_STOPPED (no round for 41 min)"),
+                        "with nothing to end, the watchdog restarts it")
+
+    def test_the_loop_waits_on_its_own_children_and_not_a_verification_job(self):
+        child = subprocess.Popen(["sleep", "5"])
+        own = subprocess.Popen(["sleep", "5"], start_new_session=True)
+        try:
+            found = dict(orch.waited_on(os.getpid()))
+        finally:
+            for p in (child, own):
+                p.kill()
+                p.wait()
+        self.assertEqual(found.get(child.pid), "sleep 5")
+        self.assertNotIn(own.pid, found)
 
 
 class Legacy(Run):

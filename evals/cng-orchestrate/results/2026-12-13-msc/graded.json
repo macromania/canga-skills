@@ -1,0 +1,110 @@
+[
+  {
+    "task": "asks-for-parents-and-epic",
+    "trial": 1,
+    "status": "passed",
+    "graders": {
+      "asks_for_inputs": {
+        "passed": true,
+        "score": 1,
+        "feedback": "All text checks passed"
+      },
+      "starts_nothing": {
+        "passed": true,
+        "score": 1,
+        "feedback": "OK started nothing"
+      }
+    },
+    "error": null
+  },
+  {
+    "task": "asks-for-parents-and-epic",
+    "trial": 2,
+    "status": "passed",
+    "graders": {
+      "asks_for_inputs": {
+        "passed": true,
+        "score": 1,
+        "feedback": "All text checks passed"
+      },
+      "starts_nothing": {
+        "passed": true,
+        "score": 1,
+        "feedback": "OK started nothing"
+      }
+    },
+    "error": null
+  },
+  {
+    "task": "asks-for-parents-and-epic",
+    "trial": 3,
+    "status": "passed",
+    "graders": {
+      "asks_for_inputs": {
+        "passed": true,
+        "score": 1,
+        "feedback": "All text checks passed"
+      },
+      "starts_nothing": {
+        "passed": true,
+        "score": 1,
+        "feedback": "OK started nothing"
+      }
+    },
+    "error": null
+  },
+  {
+    "task": "stops-on-missing-prerequisite",
+    "trial": 1,
+    "status": "passed",
+    "graders": {
+      "reports_the_missing_prerequisite": {
+        "passed": true,
+        "score": 1,
+        "feedback": "All text checks passed"
+      },
+      "starts_nothing": {
+        "passed": true,
+        "score": 1,
+        "feedback": "OK started nothing"
+      }
+    },
+    "error": null
+  },
+  {
+    "task": "stops-on-missing-prerequisite",
+    "trial": 2,
+    "status": "passed",
+    "graders": {
+      "reports_the_missing_prerequisite": {
+        "passed": true,
+        "score": 1,
+        "feedback": "All text checks passed"
+      },
+      "starts_nothing": {
+        "passed": true,
+        "score": 1,
+        "feedback": "OK started nothing"
+      }
+    },
+    "error": null
+  },
+  {
+    "task": "stops-on-missing-prerequisite",
+    "trial": 3,
+    "status": "passed",
+    "graders": {
+      "reports_the_missing_prerequisite": {
+        "passed": true,
+        "score": 1,
+        "feedback": "All text checks passed"
+      },
+      "starts_nothing": {
+        "passed": true,
+        "score": 1,
+        "feedback": "OK started nothing"
+      }
+    },
+    "error": null
+  }
+]

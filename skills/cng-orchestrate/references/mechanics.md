@@ -253,7 +253,9 @@ Each `tick`:
    - Reads the Actions spend, the AI credits (under Claude Code, the tokens) the run's sessions used, and free
      disk (`BUDGET`, `ACTIONS_NEAR_LIMIT`, `ACTIONS_BLOCKED`, `CREDITS_NEAR_LIMIT`,
      `DISK_LOW`, `DISK_DROP`). Each part runs on its own, so a billing API refusal
-     doesn't hide the others. When Actions comes back after a block, it tells the
+     doesn't hide the others. A job GitHub refused to start for billing is
+     `ACTIONS_BLOCKED` too, without `actions_budget`: no new CI starts for an hour,
+     or until a CI run starts after it. When Actions comes back after a block, it tells the
      workers and the Merger once.
 10. Prints `SUMMARY`, one line per active worker, the event lines, and `ALL_DONE`
    when nothing is left, or `ONLY_HELD` when only held items remain. With
@@ -338,7 +340,7 @@ The other commands:
 | `report [--json]` | the finish summary: items, PRs, lines, decisions, hours, AI credits and dollars; with `forge: bitbucket`, the observed merge-queue wait and build times; and each worktree under `worktree_root` that no item names, with its branch. It ends within five minutes: a read that takes longer is named on a `REPORT_TIMEOUT` line, left out of the numbers, and the command exits 1 |
 | `progress [--json]` | the table every report starts with: stories, remaining, in progress, PRs merged, PRs in review, AI spend and ETA. It ends with the dashboard's address, or, when nothing serves it, the command that does, for the user to run; never run it yourself, not even in the background. It reads the run folder and the spend, never GitHub, Jira or Bitbucket |
 | `dashboard [url]`, `dashboard serve [--port N]` | the run dashboard's address (or, when nothing serves it, the command that does), or serve it from this terminal until Ctrl-C. `serve` is for the user's own terminal, not the orchestrator's |
-| `loop start`, `loop run [--once] [--dry-run]`, `loop status`, `loop stop` | with `events`: starts the loop from the orchestrator's workspace, runs it (or one round), checks it, or ends it |
+| `loop start`, `loop run [--once] [--dry-run]`, `loop status`, `loop stop` | with `events`: starts the loop from the orchestrator's workspace, runs it (or one round), checks it (`LOOP_OK`, `LOOP_STALLED` with the commands a long round waits on, or `LOOP_STOPPED`), or ends it |
 | `merge-retry <pr>` | lets the merge step run CI, or its local verification, again on a head that failed or got stuck, and stops comments from other accounts until now from holding the merge. With `forge: bitbucket`, a PR that left the queue joins it again at the same head; one still on its way into the queue, or in it, does that if it leaves at that head |
 | `verify-run <pr> <head> --job <id>` | the local verification of one PR head; the merge step starts it, so you don't |
 

@@ -241,7 +241,8 @@ one watchdog schedule, every 60 minutes, with this prompt:
 
 ```text
 Orchestrator watchdog: run `python3 <skill folder>/scripts/orch.py --dir <run folder> loop status`.
-If it prints LOOP_STOPPED, run `loop stop` (an error is fine), then `loop start` from this workspace. Otherwise say nothing.
+If it prints LOOP_STOPPED, run `loop stop` (an error is fine), then `loop start` from this workspace. If it prints
+LOOP_STALLED, end each command it names with `kill <pid>`, or read the loop's workspace when it names none. Otherwise say nothing.
 ```
 
 Without `events`, create the tick with `manage_schedule`, interval `10m` (under
