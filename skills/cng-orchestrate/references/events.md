@@ -19,7 +19,10 @@ message into the session that needs it. Every session still runs in its multiple
   arrives, or a review job writes its result file, at most every `loop.min_gap_seconds` (90). It writes every line to
   `logs/tick-latest.txt`, and types into the orchestrator's session only when a line needs judgment,
   naming the line codes and `logs/wake-latest.txt`. The same complaint wakes it once per
-  `loop.repeat_minutes` (120). The orchestrator keeps no tick schedule; see SKILL.md, "Run the loop".
+  `loop.repeat_minutes` (120). The orchestrator keeps no tick schedule; see SKILL.md, "Run the loop". Each `gh`
+  call gets two minutes, then fails as a refused call does, so a hung one can't hold a round. `loop status`
+  says `LOOP_STALLED` when a round runs longer than a tick (and than three `loop.min_gap_seconds`), and names
+  the commands the loop waits on.
 - **Hooks.** `orch.py` writes hook entries into the git-ignored `.claude/settings.local.json` of each
   worktree it makes, and of the main checkout before a review job starts there, keeping whatever that file
   already holds. Both harnesses read it beside the committed settings, which this workflow leaves alone, so
@@ -35,7 +38,8 @@ message into the session that needs it. Every session still runs in its multiple
 - **PR wakes.** A worker in the review loop creates no schedule. The tick reads its PR (the PR object with
   an ETag, so an unchanged PR costs no rate limit; the reviews and comments in full only when the PR's
   `updated_at` moved) and types one message when a new review or comment arrives or `CI gate` fails. A
-  withheld or cancelled gate, which fails with no failed job, wakes nobody. Only reviews and comments from
+  withheld or cancelled gate, which fails with no failed job, wakes nobody, and neither does a job GitHub never
+  started (it has no steps, as every job has under a billing block). Only reviews and comments from
   accounts that can push to the repository wake a worker or hold the scripted merge. The collaborator permission
   API decides (admin, maintain or write), because `author_association` doesn't: a read-only collaborator is a
   `COLLABORATOR`. Anyone else's reach the orchestrator once, as an `OUTSIDE_COMMENT` line, and the workers' briefs
@@ -79,13 +83,16 @@ message into the session that needs it. Every session still runs in its multiple
   follow-up jobs only. `orch.py rereview <pr> --reason <text>` deals a new job at the PR's head even when a
   review covers it, with its own job id, result file and review, and the reason in its brief as data; the
   merge holds the PR until GitHub shows the review its result names, submitted after the request. A job
+  result's `blocking` is a count; a list counts as its length, so an empty one is 0. A job
   result that says `blocking` with no blocking finding prints `ATTENTION review` and counts as `not-ready`.
 - **The scripted merge** (`merge.enabled`). The tick gives the oldest ready run PR the `check` label,
   `merge.ci_slots` (1) at a time, counts only a `CI gate` that started after it, and squash-merges with
   `--match-head-commit` when the review job reported `ready` with no blocking finding, that review is the
   latest full review, covers the head, and was made at the head its job reviewed, no inline comment of it, no unresolved thread, and no other
   account's later comment objects, no file it changes was merged after its CI ran, its `after` items
-  are done, and no re-review request is open. Any read error holds the merge. A failed `CI gate` frees the slot and wakes the worker. With the
+  are done, and no re-review request is open. Any read error holds the merge. A failed `CI gate` frees the slot and wakes the worker.
+  A gate whose jobs GitHub refused to start for billing frees the slot too (`CI_REFUSED`), and the PR takes CI
+  again once Actions runs (`ACTIONS_BLOCKED`). With the
   user's yes to `allow_merge_without_ci`, the proof is the merge step's own run of `merge.verify_commands` on
   the head merged with `main`, in a fresh worktree, instead of `CI gate`; `references/mechanics.md` has the
   rules.
@@ -95,8 +102,10 @@ message into the session that needs it. Every session still runs in its multiple
   default), `loop start` prints the command the user runs instead. `references/mechanics.md`, "The progress table
   and the dashboard", has the rest.
 - **Rules moved into the script:** holding `[reporter]` issues, filing `HUMAN:` questions on the
-  checklist, asking a worker to rebase away a merge commit, restarting a worker that drifted to another
-  model, removing `check` from a PR the merge step isn't running, lowering `max_active` after 20 minutes
+  checklist (once: when the add fails, the question is the orchestrator's, as a `QUESTION`), asking a worker
+  to rebase away a merge commit, restarting a worker that drifted to another model (a Copilot sub-agent
+  starting on its own model isn't a drift), removing `check` from a PR the merge step isn't running, lowering
+  `max_active` after 20 minutes
   of load and raising it after an hour of calm, and `POLICY_CHANGED` when `policy.md` changes.
 
 Without `events`, a run behaves as described in the rest of this skill, so a run in progress doesn't
