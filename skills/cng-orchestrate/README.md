@@ -214,18 +214,19 @@ The screenshots show a synthetic run made by [`dashboard/demo/make_demo.py`](../
 
 ## Eval status
 
-Graded on 2026-12-08, after the run dashboard was added, with three trials per
-task: all six trials passed under Claude Code (`cld`) and under Copilot CLI
-(`msc`). The results are in
+Graded on 2026-12-13, after follow-up triage, the budget and test sizing were
+added, with three trials per task: all nine trials passed under Claude Code
+(`cld`) and under Copilot CLI (`msc`). The results are in
 [`evals/cng-orchestrate/results/`](../../evals/cng-orchestrate/results/). Three
 trials are a smoke check, not a pass rate.
 
 The suite in [`evals/cng-orchestrate/`](../../evals/cng-orchestrate/)
 covers preflight only. It checks that the orchestrator asks for missing parents
-and an epic, and that it stops instead of starting workers when no multiplexer
-answers or the companion skills are missing.
+and an epic, that its one waiting message also asks for a spend budget and for
+the follow-up scope, and that it stops instead of starting workers when no
+multiplexer answers or the companion skills are missing.
 
-The orchestration loop, the adapters and the dashboard are covered by 556 unit tests in
+The orchestration loop, the adapters and the dashboard are covered by 604 unit tests in
 [`tests/orchestrator/`](../../tests/orchestrator/):
 
 - one contract suite runs against every adapter;
