@@ -139,8 +139,9 @@ CLAUDE_BLOCKING_TOOLS = ["AskUserQuestion", "EnterPlanMode", "ExitPlanMode"]
 # person; cmux refuses to type into it without --force.
 CLAUDE_SCREEN = {
     "lines": 15,
-    # While a background task runs the footer drops the hint: `⏵⏵ auto mode on · 1 monitor` (2026-11-12).
-    "session": r"shift\+tab to cycle|\? for shortcuts|⏵⏵ .*mode on",
+    # While a background task runs the footer drops the hint: `⏵⏵ auto mode on · 1 monitor` (2026-11-12), or
+    # `⏵⏵ bypass permissions on · PR #… · ← 1 agent` while a background agent runs (2026-12-14).
+    "session": r"shift\+tab to cycle|\? for shortcuts|⏵⏵ .*(?:mode|permissions) on",
     "busy": r"esc to interrupt|^\s*\S\s+\w[\w ]*…\s+\(",
     "dialog": r"Enter to confirm · Esc to cancel|Yes, I accept|Do you trust",
 }
@@ -1010,6 +1011,10 @@ def configure_briefs():
             sys.exit("`followups.rounds` must be a whole number: the rounds of follow-ups the run takes")
     if CFG.get("worker_rules_file") not in (None, True, False):
         sys.exit("`worker_rules_file` must be true or false")
+    rounds = (CFG.get("reviewers") or {}).get("rounds", 2)
+    if not (isinstance(rounds, int) and not isinstance(rounds, bool) and rounds >= 1):
+        sys.exit("`reviewers.rounds` must be a whole number from 1: the full reviews of one PR before only what stops "
+                 "the goal blocks it")
 
 
 ITEM_ARGS = ("n", "ticket", "parent", "after", "add_after", "into")
@@ -2548,7 +2553,8 @@ def bb_change_requests(pr):
 def bb_pr_changes(p, pr, prev):
     """`pr_changes` on Bitbucket: new review summaries, top-level inline and other comments, tasks, and change
     requests by the run account or a trusted account, and a failed CI. Anyone else's go to the orchestrator in
-    `_outside`, never to the worker. Replies, a worker's own included, wake nobody. The first look only records."""
+    `_outside`, never to the worker. Replies, a worker's own included, wake nobody. The first look tells of what's
+    there already, but the run account's own conversation comments (`unseen`)."""
     prev = prev or {}
     cur = dict(prev)
     summary, details = [], []
@@ -2570,30 +2576,31 @@ def bb_pr_changes(p, pr, prev):
                outside_comment=max([c["id"] for c in outside_items] + [prev.get("outside_comment", 0)]),
                outside_task=max([t["id"] for t in outside_tasks] + [prev.get("outside_task", 0)]),
                changes=asking, outside_changes=outside_asking)
-    if prev:
-        if new_outside:
-            cur["_outside"] = new_outside
-        fresh = [c for c in trusted_top if c["id"] > prev.get("comment", 0)]
-        for c in fresh:
-            if c["id"] in recs:
-                blocking = int(recs[c["id"]].get("blocking") or 0)
-                summary.append(f"a new review ({blocking} blocking)" if blocking else "a new review")
-                details.append(f"- New review {comment_link(c)} at {(recs[c['id']].get('head') or '')[:9]}, {blocking} blocking")
-        inline = [c for c in fresh if c.get("inline") and c["id"] not in recs and c["id"] not in findings]
-        talk = [c for c in fresh if not c.get("inline") and c["id"] not in recs]
-        if inline:
-            summary.append(f"{len(inline)} new inline comment{'s' * (len(inline) > 1)}")
-            details += [f"- New inline comment {comment_link(c)}" for c in inline]
-        if talk:
-            summary.append(f"{len(talk)} new conversation comment{'s' * (len(talk) > 1)}")
-            details += [f"- New conversation comment {comment_link(c)}" for c in talk]
-        new_tasks = [t for t in trusted_tasks if t["id"] > prev.get("task", 0)]
-        if new_tasks:
-            summary.append(f"{len(new_tasks)} new task{'s' * (len(new_tasks) > 1)}")
-            details += [f"- New task {t['id']}" for t in new_tasks]
-        if [u for u in asking if u not in prev.get("changes", [])]:
-            summary.append("a request for changes")
-            details.append(f"- A request for changes on {pr.get('url') or f'PR #{p}'}")
+    first = not prev
+    if new_outside and not first:
+        cur["_outside"] = new_outside
+    fresh = unseen(trusted_top, prev, cur, "comment")
+    me = bb_account()["uuid"] if first else None
+    for c in fresh:
+        if c["id"] in recs:
+            blocking = int(recs[c["id"]].get("blocking") or 0)
+            summary.append(f"a new review ({blocking} blocking)" if blocking else "a new review")
+            details.append(f"- New review {comment_link(c)} at {(recs[c['id']].get('head') or '')[:9]}, {blocking} blocking")
+    inline = [c for c in fresh if c.get("inline") and c["id"] not in recs and c["id"] not in findings]
+    talk = [c for c in fresh if not c.get("inline") and c["id"] not in recs and not (first and bb_author(c) == me)]
+    if inline:
+        summary.append(f"{len(inline)} new inline comment{'s' * (len(inline) > 1)}")
+        details += [f"- New inline comment {comment_link(c)}" for c in inline]
+    if talk:
+        summary.append(f"{len(talk)} new conversation comment{'s' * (len(talk) > 1)}")
+        details += [f"- New conversation comment {comment_link(c)}" for c in talk]
+    new_tasks = [t for t in trusted_tasks if t["id"] > prev.get("task", 0)]
+    if new_tasks:
+        summary.append(f"{len(new_tasks)} new task{'s' * (len(new_tasks) > 1)}")
+        details += [f"- New task {t['id']}" for t in new_tasks]
+    if [u for u in asking if u not in prev.get("changes", [])]:
+        summary.append("a request for changes")
+        details.append(f"- A request for changes on {pr.get('url') or f'PR #{p}'}")
     gate = ci_gate(pr["headSha"]) if pr.get("headSha") else None
     cur["_ci"] = ci_state(gate)
     if gate and gate["real_failure"] and cur.get("ci_failed") != pr["headSha"]:
@@ -4378,10 +4385,12 @@ TRUST_KEYS = ("bitbucket.trusted_accounts", "merge.title_prefix", "merge.skip_pr
               "notify.replies_command", "notify.reply_from", "budget", "credits.budget", "credits.usd_per_credit",
               "usage.usd_per_mtok", "allow_merge_without_ci", "merge.verify_commands", "merge.verify_setup",
               "merge.text_files", "merge.retry_failed", "merge.ci_paths", "followups.queue", "followups.rounds",
-              "followups.backlog_issue")
+              "followups.backlog_issue", "merge.verify_after_review", "merge.no_test_paths", "merge.verify_inputs",
+              "merge.full_verify_commands")
 # Keys that decide whether a PR is proven without CI: while one differs from its record, every PR takes CI.
 VERIFY_TRUST_KEYS = ("allow_merge_without_ci", "merge.verify_commands", "merge.verify_setup", "merge.text_files",
-                     "merge.retry_failed", "merge.ci_paths")
+                     "merge.retry_failed", "merge.ci_paths", "merge.verify_after_review", "merge.no_test_paths",
+                     "merge.verify_inputs", "merge.full_verify_commands")
 
 
 def dotted(cfg, key):
@@ -4399,6 +4408,24 @@ def trust_file():
 
 def trust_values(cfg):
     return {k: json.dumps(dotted(cfg, k), sort_keys=True) for k in TRUST_KEYS}
+
+
+# Keys that can only narrow what proves a PR, as their unset values. One the record doesn't hold yet is recorded unset,
+# so a value written into config.json by hand, before an `orch.py` that reads it, is drift until `orch.py set` sets it.
+NARROWING_KEYS = {"merge.no_test_paths": ("null", "[]"), "merge.verify_inputs": ("null",),
+                  "merge.full_verify_commands": ("null",)}
+
+
+def unrecorded_value(k, now):
+    """The value a trust key the record doesn't hold yet is recorded as."""
+    unset = NARROWING_KEYS.get(k)
+    return now[k] if not unset or now[k] in unset else unset[0]
+
+
+def trust_moved(k, rec, now):
+    """Whether trust key `k` differs from its record `rec`: either way of leaving a narrowing key unset is the same."""
+    was = rec[k] if k in rec else unrecorded_value(k, now)
+    return was != now[k] and not {was, now[k]} <= set(NARROWING_KEYS.get(k, ()))
 
 
 def trust_key_lines(attention):
@@ -4419,23 +4446,24 @@ def trust_key_lines(attention):
     new = [k for k in TRUST_KEYS if k not in rec]
     if new:
         if not DRY:
-            write_private_json(trust_file(), {**rec, **{k: now[k] for k in new}})
+            write_private_json(trust_file(), {**rec, **{k: unrecorded_value(k, now) for k in new}})
         attention.append(f"ATTENTION config: recorded the new trust keys ({', '.join(new)}) as config.json holds them "
                          "now; check them, and change them only with `orch.py set`")
     for k in TRUST_KEYS:
-        if k not in new and rec.get(k) != now[k]:
+        if trust_moved(k, rec, now):
             attention.append(f"ATTENTION config: {k} changed outside orch.py set")
 
 
 def trust_drift(keys):
     """The keys among `keys` that differ from their trust record: changed outside `orch.py set`. A key the record
-    doesn't hold yet isn't one; `trust_key_lines` records it."""
+    doesn't hold yet isn't one, unless it narrows a PR's proof and isn't unset (`NARROWING_KEYS`); `trust_key_lines`
+    records it."""
     try:
         rec = json.loads(trust_file().read_text())
     except (OSError, ValueError):
         return []
     now = trust_values(CFG)
-    return [k for k in keys if k in rec and rec[k] != now[k]]
+    return [k for k in keys if trust_moved(k, rec, now)]
 
 
 def note_trust_keys(before, after, key):
@@ -4683,7 +4711,7 @@ WAKE_EVENTS = (
 NO_CI_RULE = (
     "- **No CI on this PR:** the owner chose to merge this run's PRs without CI, so you own the verification. "
     "Before your last push, run those of {cmds} that cover what you changed, in this checkout, and fix every failure. "
-    "Once you're done, the orchestrator runs the same ones on your pushed head merged with `main`, in a fresh "
+    "{when}, the orchestrator runs the same ones on your pushed head merged with `main`, in a fresh "
     "worktree, and merges only if they pass (a change to text only runs none); a failure comes back to you here with "
     "its log, and the full set runs once on `main` before the run ends. Commit every file the change needs: an uncommitted or "
     "ignored file never reaches that run. A PR that changes {paths} still runs CI.\n"
@@ -4865,6 +4893,19 @@ FALSE_ALARM_REVIEW = (
     "- **False alarms:** a check that failed and then passed when rerun with nothing changed, or a timeout while the "
     "machine was loaded, is no blocking finding: name it in the review body, and write it as a `tooling-nit` line "
     "in `{file}`. A failure that repeats is real.\n"
+)
+
+
+# A review job names an earlier finding it confirmed fixed this way, so the merge never has to read prose to tell.
+SETTLED_RULE = (
+    "- **Settled findings:** when you name an earlier finding you confirmed fixed, write it as `(was blocking, fixed)`, "
+    "never with its `(blocking)` decoration: the merge reads every `(blocking)` as an open finding.\n"
+)
+# After `reviewers.rounds` full reviews of one PR, only what stops the goal blocks it.
+ROUNDS_RULE = (
+    "- **Review rounds:** this PR has had {n} full review{s}, and the run takes {rounds}. Mark a finding "
+    "blocking only when the ticket's acceptance or the run's goal fails without it, or a secret leaks or a stranger "
+    "gets in; write every other one as a backlog line, as the follow-ups line says.\n"
 )
 
 
@@ -5076,7 +5117,13 @@ def render_prompt(it, loop=False, pr=None):
         )
         rules += f"- **Your port block:** {template.format(b=it['port_base'])}\n"
     if no_ci_for(it):
-        rules += NO_CI_RULE.format(cmds=verify_commands_text(), paths=", ".join(f"`{x}`" for x in merge_conf()["ci_paths"]))
+        when = {True: "Once its review passes", "all-threads": "Once its review passes and every review thread is "
+                "resolved"}.get(verify_after_review(), "Once you're done")
+        rule = NO_CI_RULE.format(cmds=verify_commands_text(), when=when,
+                                 paths=", ".join(f"`{x}`" for x in merge_conf()["ci_paths"]))
+        if not merge_conf()["ci_paths"]:
+            rule = rule.replace(" A PR that changes  still runs CI.", "")  # nothing still takes CI
+        rules += rule
     if CFG.get("worker_rules_file"):
         rules += RULES_FILE_RULE.format(path=rules_file(), sha=text_sha(rules_text()))
     else:
@@ -7036,8 +7083,20 @@ def machine_lines(st, out, attention):
 # ---------- pull request wakes ----------
 
 
+# A blocking decoration a review reports as dealt with: the status right after it on the same line (`(blocking): fixed`,
+# `(blocking) - resolved in 1a2b3c4`), or at the start of the next table cell (`| X (blocking) | Still fixed: ... |`).
+# Only a plain status counts. Another word after it (`fixed only for admins`), a hyphen (`fixed-point`), a question
+# mark, a negation before it, or a line break keeps the finding open. Review job briefs ask for `(was blocking,
+# fixed)`, which isn't a decoration at all; this reads what a review wrote before, or wrote anyway.
+SETTLED_AFTER_RE = re.compile(
+    r"(?:[ \t:*_`\-\u2013\u2014]*|[^|\n]*\|[ \t*_`]*)(?:(?:now|still|already)\s+)?(?:fixed|resolved|addressed)"
+    r"(?=[ \t*_`]*(?:$|[|.,;:)])|\s+(?:in|at|by)\s+`?[0-9a-f]{7,40}\b)", re.I | re.M)
+
+
 def is_blocking(text):
-    return bool(BLOCKING_RE.search(text or ""))
+    """Whether review text carries a blocking decoration that isn't reported as settled (`SETTLED_AFTER_RE`)."""
+    text = text or ""
+    return any(not SETTLED_AFTER_RE.match(text, m.end()) for m in BLOCKING_RE.finditer(text))
 
 
 def verdict_blocks(body):
@@ -7217,6 +7276,26 @@ def trusted(x):
     return has_write_access(login)
 
 
+SEEN_CAP = 200
+
+
+def unseen(items, prev, cur, kind):
+    """The `items` of `kind` (`review` or `comment`) PR wakes haven't told of, by ID: a pending review's comments get
+    their IDs when drafted, so they can be older than what was told since. The first look tells of all of them, at
+    least once: one that came before it is no less new to the worker. `cur` keeps the newest `SEEN_CAP` IDs, and a
+    floor under which none is new; a record from before the ID lists counts everything up to its newest as seen."""
+    prev = prev or {}
+    seen = set(prev.get(f"{kind}_ids") or [])
+    floor = prev.get(f"{kind}_floor", 0 if f"{kind}_ids" in prev or not prev else prev.get(kind, 0))
+    new = [x for x in items if x["id"] not in seen and x["id"] > floor]
+    ids = sorted(seen | {x["id"] for x in items if x["id"] > floor})
+    if len(ids) > SEEN_CAP:
+        floor = ids[-SEEN_CAP - 1]
+        ids = ids[-SEEN_CAP:]
+    cur.update({f"{kind}_ids": ids, f"{kind}_floor": floor})
+    return new
+
+
 def pr_changes(p, pr, prev):
     """What changed on PR `p` since `prev`: (the new record, a summary of plain words and numbers to type, the
     details with links for a file). The lists are read again only when the PR's `updated_at` moved, which a
@@ -7250,21 +7329,23 @@ def pr_changes(p, pr, prev):
         talk = [c for c in issue_comments if not is_bot(c)]
         cur.update(updated=pr.get("updatedAt"), review=max([r["id"] for r in worth], default=0),
                    comment=max([c["id"] for c in roots], default=0), talk=max([c["id"] for c in talk], default=0))
+        new_reviews = unseen(worth, prev, cur, "review")
+        new_ids = {r["id"] for r in new_reviews}
+        new_roots = [c for c in unseen(roots, prev, cur, "comment") if c.get("pull_request_review_id") not in new_ids]
         if prev:
-            new_reviews = [r for r in worth if r["id"] > prev.get("review", 0)]
-            new_ids = {r["id"] for r in new_reviews}
-            new_roots = [c for c in roots if c["id"] > prev.get("comment", 0) and c.get("pull_request_review_id") not in new_ids]
             new_talk = [c for c in talk if c["id"] > prev.get("talk", 0)]
-            for r in new_reviews:
-                blocking = is_blocking(r.get("body")) + sum(is_blocking(c.get("body")) for c in by_review.get(r["id"], []))
-                summary.append(f"a new review ({blocking} blocking)" if blocking else "a new review")
-                details.append(f"- New review {r.get('html_url')} at {(r.get('commit_id') or '')[:9]}, {blocking} blocking")
-            if new_roots:
-                summary.append(f"{len(new_roots)} new inline comment{'s' * (len(new_roots) > 1)}")
-                details += [f"- New inline comment {c.get('html_url')}" for c in new_roots]
-            if new_talk:
-                summary.append(f"{len(new_talk)} new conversation comment{'s' * (len(new_talk) > 1)}")
-                details += [f"- New conversation comment {c.get('html_url')}" for c in new_talk]
+        else:  # the first look: what the run's own account said is the worker's own
+            new_talk = [c for c in talk if (c.get("user") or {}).get("login") != CFG.get("gh_user")]
+        for r in new_reviews:
+            blocking = is_blocking(r.get("body")) + sum(is_blocking(c.get("body")) for c in by_review.get(r["id"], []))
+            summary.append(f"a new review ({blocking} blocking)" if blocking else "a new review")
+            details.append(f"- New review {r.get('html_url')} at {(r.get('commit_id') or '')[:9]}, {blocking} blocking")
+        if new_roots:
+            summary.append(f"{len(new_roots)} new inline comment{'s' * (len(new_roots) > 1)}")
+            details += [f"- New inline comment {c.get('html_url')}" for c in new_roots]
+        if new_talk:
+            summary.append(f"{len(new_talk)} new conversation comment{'s' * (len(new_talk) > 1)}")
+            details += [f"- New conversation comment {c.get('html_url')}" for c in new_talk]
     gate = ci_gate(pr["headSha"])
     cur["_ci"] = ci_state(gate)
     if gate and gate["real_failure"] and cur.get("ci_failed") != pr["headSha"]:
@@ -7276,8 +7357,9 @@ def pr_changes(p, pr, prev):
 
 
 def pr_wakes(st, items, out, attention):
-    """Tell a worker when its PR changes: a new review or comment, or a failed `CI gate`. The first look at a
-    PR only records it. The typed message holds numbers and plain words; links and job names go in a file."""
+    """Tell a worker when its PR changes: a new review or comment, or a failed `CI gate`. The first look at a PR
+    tells of every review and comment already there, but the run's own conversation comments (`unseen`). The typed
+    message holds numbers and plain words; links and job names go in a file."""
     if not pr_wake_on():
         return
     for it, rt in items:
@@ -7653,6 +7735,12 @@ def start_review_job(st, slot, p, head, rec, rereview=None):
         followup = rereview_rule(rereview, same[-1] if same else None) + followup
     no_ci = NO_CI_REVIEW.format(cmds=verify_commands_text()) if no_ci_for(item_of(st, n)) else ""
     rules = docs_review_rule(n) + followups_rule(n, pr=p) + FALSE_ALARM_REVIEW.format(file=backlog_dir() / f"pr-{p}.md")
+    if not bitbucket_on():
+        rules += SETTLED_RULE  # Bitbucket findings are records with their own state, not decorations in text
+    rounds = (CFG.get("reviewers") or {}).get("rounds", 2)
+    if len(reviews) >= rounds:
+        rules += ROUNDS_RULE.format(n=len(reviews), s="" if len(reviews) == 1 else "s",
+                                    rounds=f"{rounds} round{'s' * (rounds != 1)}")
     # The run's own lines for every review job (`reviewers.rules`), as worker_rules are for workers: last, so they read
     # as the run's word on everything above.
     rules += "".join(f"- {line}\n" for line in ((CFG.get("reviewers") or {}).get("rules") or []))
@@ -7968,7 +8056,7 @@ MERGEABLE_OK = ("clean", "unstable", "behind", "has_hooks")
 def merge_conf():
     return {"enabled": False, "ci_slots": 1, "ci_minutes": 90, "stall_minutes": 60, "classify_minutes": 30,
             "verify_commands": [], "verify_slots": 1, "verify_minutes": 60, "verify_setup": [],
-            "text_files": list(TEXT_FILES), "retry_failed": 1,
+            "text_files": list(TEXT_FILES), "retry_failed": 1, "no_test_paths": [],
             "ci_paths": [".github/workflows/*", ".github/actions/*"],
             "verify_status": "local verification", "main_check": CFG.get("ci_gate_check", "CI gate"),
             **(CFG.get("merge") or {})}
@@ -8007,7 +8095,8 @@ TEXT_FILES = (".md", ".rst", ".adoc", "LICENSE", "LICENSE.md", "LICENSE.txt")
 
 def configure_verify():
     """`merge.verify_commands` (each a command, or `{"run": ..., "paths": [...]}`), `merge.verify_setup`,
-    `merge.text_files` and `merge.retry_failed`, checked."""
+    `merge.text_files`, `merge.no_test_paths`, `merge.verify_inputs`, `merge.full_verify_commands`,
+    `merge.verify_after_review` and `merge.retry_failed`, checked."""
     m = CFG.get("merge") or {}
     cmds = m.get("verify_commands", [])
     ok = isinstance(cmds, list) and all(
@@ -8023,6 +8112,15 @@ def configure_verify():
     text = m.get("text_files", list(TEXT_FILES))
     if not (isinstance(text, list) and all(isinstance(x, str) and x and "/" not in x and "*" not in x for x in text)):
         sys.exit("`merge.text_files` must list file name endings such as .md, or whole names such as LICENSE")
+    for key in ("no_test_paths", "verify_inputs"):
+        globs = m.get(key, [])
+        if not (isinstance(globs, list) and all(isinstance(x, str) and x.strip("/ ") for x in globs)):
+            sys.exit(f"`merge.{key}` must list path globs, such as docs/** or prototype/*")
+    full = m.get("full_verify_commands")
+    if full is not None and not (isinstance(full, list) and full and all(isinstance(c, str) and c.strip() for c in full)):
+        sys.exit("`merge.full_verify_commands` must list the commands the full verification of main runs")
+    if m.get("verify_after_review", True) not in (True, False, "all-threads"):
+        sys.exit('`merge.verify_after_review` must be true, false or "all-threads"')
     if m.get("retry_failed", 1) not in (0, 1) or isinstance(m.get("retry_failed", 1), bool):
         sys.exit("`merge.retry_failed` must be 0 or 1: a failed command reruns at most once")
 
@@ -8044,13 +8142,21 @@ def glob_match(path, pattern):
     return match(0, 0)
 
 
-def text_change(path, old_mode, new_mode, text_files):
+def text_change(path, old_mode, new_mode, text_files, no_test_paths=()):
     """Whether one changed file is text: a regular file on both sides (`000000` is the side where it doesn't
-    exist), whose name ends in one of `text_files` or is one of them. A link, a submodule or an executable isn't."""
+    exist), whose name ends in one of `text_files` or is one of them, or whose path is under one of `no_test_paths`
+    (`merge.no_test_paths`, files no test reads). A link, a submodule or an executable isn't."""
     if old_mode not in ("100644", "000000") or new_mode not in ("100644", "000000") or old_mode == new_mode == "000000":
         return False
     name = path.rsplit("/", 1)[-1]
-    return any(name.endswith(x) if x.startswith(".") else name == x for x in text_files)
+    return any(name.endswith(x) if x.startswith(".") else name == x for x in text_files) \
+        or any(glob_match(path, pat) for pat in no_test_paths)
+
+
+def no_test_hits(files, conf):
+    """The changed files that count as text only because `merge.no_test_paths` names them."""
+    return [f[0] for f in files or [] if conf.get("no_test_paths") and text_change(*f, (), conf["no_test_paths"])
+            and not text_change(*f, conf["text_files"])]
 
 
 def changed_files(wt, base):
@@ -8069,21 +8175,62 @@ def changed_files(wt, base):
     return files
 
 
-def verify_plan(files, conf, full=False):
+def verify_command_words(conf):
+    """The words of `merge.verify_setup` and `merge.verify_commands` that could name a repository file."""
+    words = []
+    for c in list(conf["verify_setup"]) + [c["run"] if isinstance(c, dict) else c for c in conf["verify_commands"]]:
+        try:
+            parts = shlex.split(c)
+        except ValueError:
+            parts = c.split()
+        words += [w[2:] if w.startswith("./") else w for w in parts if w and not w.startswith("-") and "=" not in w]
+    return words
+
+
+def verify_input_globs(conf, wt):
+    """`merge.verify_inputs`, or by default the files of the repository's tree in `wt` that the verification's own
+    commands name, such as a script they run: a change to one changes what the verification checks."""
+    if conf.get("verify_inputs") is not None:
+        return list(conf["verify_inputs"])
+    words = set(verify_command_words(conf))
+    if words & {"make", "gmake"}:
+        words |= {"Makefile", "makefile", "GNUmakefile"}  # what `make` reads without naming it
+    words = sorted(words)
+    if not words:
+        return []
+    r = run(["git", "--literal-pathspecs", "-C", str(wt), "ls-files", "-z", "--", *words], check=False)
+    return sorted(set(r.stdout.split("\0")) & set(words)) if not r.returncode else []
+
+
+def full_commands(conf):
+    """What the full verification runs: `merge.full_verify_commands`, or every verification command."""
+    if conf.get("full_verify_commands"):
+        return [{"run": c} for c in conf["full_verify_commands"]]
+    return [c if isinstance(c, dict) else {"run": c} for c in conf["verify_commands"]]
+
+
+def verify_plan(files, conf, full=False, inputs=()):
     """(setup, commands, plan) for one verification. `plan` is `all`, `some` or `none`. Every command runs on main
     (`full`), when git couldn't list the change, or when a changed file is neither text nor covered by a scoped
-    command: a gap fails closed. Nothing runs when every changed file is text and no scoped command covers one.
-    Otherwise the plain commands run, and the scoped ones whose paths the change touches."""
+    command: a gap fails closed. Nothing runs when every changed file is text (`merge.no_test_paths` included) and no
+    scoped command covers one.
+    Otherwise the plain commands run, and the scoped ones whose paths the change touches. A change to one of `inputs`
+    (`verify_input_globs`) runs every command and the full verification's too: it changes what they check."""
     entries = [c if isinstance(c, dict) else {"run": c} for c in conf["verify_commands"]]
-    if full or files is None:
+    if full:
+        return list(conf["verify_setup"]), full_commands(conf), "all"
+    if files is None:
         return list(conf["verify_setup"]), entries, "all"
+    if any(glob_match(f[0], pat) for f in files for pat in inputs):
+        extra = [e for e in full_commands(conf) if e["run"] not in {x["run"] for x in entries}]
+        return list(conf["verify_setup"]), entries + extra, "all"
     scoped = [e for e in entries if e.get("paths")]
 
     def covered(e, path):
         return any(glob_match(path, pat) for pat in e["paths"])
 
     touched = [e for e in scoped if any(covered(e, f[0]) for f in files)]
-    code = [f for f in files if not text_change(*f, conf["text_files"])]
+    code = [f for f in files if not text_change(*f, conf["text_files"], conf.get("no_test_paths") or ())]
     if any(not any(covered(e, f[0]) for e in scoped) for f in code):
         return list(conf["verify_setup"]), entries, "all"
     chosen = [e for e in entries if e in touched or (code and not e.get("paths"))]
@@ -8099,26 +8246,60 @@ def run_owns(pr):
     return pr.get("headRepo") == CFG["repo"] and pr.get("headRefName", "").startswith(CFG["branch_prefix"] + "/")
 
 
-def open_blocking_threads(p):
+def open_blocking_threads(p, any_thread=False):
     """Unresolved review threads whose first comment carries a blocking decoration, from any author, at any
-    time. GraphQL, because REST doesn't say whether a thread is resolved."""
+    time. With `any_thread`, every unresolved thread that an account with write access started, whatever it says
+    (`merge.verify_after_review: "all-threads"`): anyone else's can't hold the run. GraphQL, because REST doesn't say
+    whether a thread is resolved."""
     if bitbucket_on():
         return bb_open_blocking_threads(p)
     owner, name = CFG["repo"].split("/")
     query = ("query($o:String!,$n:String!,$p:Int!,$c:String){repository(owner:$o,name:$n){pullRequest(number:$p){"
              "reviewThreads(first:100,after:$c){pageInfo{hasNextPage endCursor}nodes{isResolved "
-             "comments(first:1){nodes{body}}}}}}}")
+             "comments(first:1){nodes{body authorAssociation author{login}}}}}}}}")
+
+    def counts(t):
+        first = t["comments"]["nodes"]
+        if not any_thread:
+            return any(is_blocking(c.get("body")) for c in first)
+        return any(trusted({"author_association": c.get("authorAssociation"),
+                            "user": {"login": (c.get("author") or {}).get("login") or ""}}) for c in first)
+
     count, cursor = 0, None
     while True:
         args = ["gh", "api", "graphql", "-f", f"query={query}", "-f", f"o={owner}", "-f", f"n={name}", "-F", f"p={p}"]
         if cursor:
             args += ["-f", f"c={cursor}"]
         threads = json.loads(run(args, env_extra=gh_env()).stdout)["data"]["repository"]["pullRequest"]["reviewThreads"]
-        count += sum(1 for t in threads["nodes"] if not t["isResolved"]
-                     and any(is_blocking(c.get("body")) for c in t["comments"]["nodes"]))
+        count += sum(1 for t in threads["nodes"] if not t["isResolved"] and counts(t))
         if not threads["pageInfo"]["hasNextPage"]:
             return count
         cursor = threads["pageInfo"]["endCursor"]
+
+
+def verify_after_review():
+    """`merge.verify_after_review`: True (the default), "all-threads", or False."""
+    return merge_conf().get("verify_after_review", True)
+
+
+def review_gate(st, p, pr, threads=True):
+    """Why PR `p`'s local verification, or its merge on one, waits for its review, as (code, reason), or None. The
+    review gate is the merge's own: a requested re-review, the review job's verdict at this head, a blocking thread,
+    a later objection. With `"all-threads"`, every unresolved thread an account with write access started too."""
+    held = rereview_hold(st, p)
+    if held:
+        return "hold", held
+    blocker = merge_blocker(st, p, pr)
+    if blocker:
+        code, why = blocker
+        if code == "wait" and budget_paused():
+            why += "; a budget pause holds new review jobs"
+        return code, why
+    if threads and verify_after_review() == "all-threads":
+        unresolved = open_blocking_threads(p, any_thread=True)
+        if unresolved:
+            return "wait", f"{unresolved} review thread(s) from accounts that can push are still unresolved"
+    return None
 
 
 def files_merged_since(p, since):
@@ -8504,8 +8685,8 @@ def merge_step(st, items, out, attention):
                                          f"`orch.py merge-retry {p}`")
                         continue
                 if res is None:
-                    m = minutes_since(v["at"])
-                    if m > conf["verify_minutes"] + 10:
+                    m = verify_overdue(v, conf)
+                    if m:
                         stop_verify(v)
                         v["state"] = "stuck"
                         attention.append(f"VERIFY_STUCK #{p}: no local verification result {m:.0f} min after it started "
@@ -8524,9 +8705,14 @@ def merge_step(st, items, out, attention):
                     v.update(state="failed", failed=res.get("failed") or {}, base=res.get("base", ""))
                     tell_failure(p, n, head, v)
                     continue
-                v.update(state="passed", base=res["base"], at=stamp(), plan=res.get("plan", "all"))
+                v.update(state="passed", base=res["base"], at=stamp(), plan=res.get("plan", "all"),
+                         inputs=res.get("inputs") or [], full=res.get("full", res.get("plan", "all") == "all"))
                 ran = ("no command: only text changed" if res.get("plan") == "none" else
                        "the commands that cover its files" if res.get("plan") == "some" else "every command")
+                if res.get("no_test"):
+                    ran += f" (merge.no_test_paths counted {', '.join(res['no_test'][:3])} as text)"
+                if res.get("inputs"):
+                    ran += f" and the full verification's, since it changes {', '.join(res['inputs'][:3])}"
                 out.append(f"VERIFY_PASSED #{p}: at {head[:9]}, merged with main at {res['base'][:9]}; it ran {ran}")
                 if res.get("flaky"):
                     flaky_pass(ms, p, head, res["flaky"], attention)
@@ -8539,13 +8725,22 @@ def merge_step(st, items, out, attention):
                 continue
             if not ready_to_merge(p, pr, n, head, verify_overlap, v):
                 continue
+            if verify_after_review() == "all-threads":
+                unresolved = open_blocking_threads(p, any_thread=True)
+                if unresolved:
+                    wait(p, head, f"{unresolved} review thread(s) from accounts that can push were opened since its "
+                                  "verification; they're resolved first")
+                    continue
         except RuntimeError as e:
             out.append(f"MERGE_WAIT #{p}: couldn't read what the merge needs: {str(e)[:120]}")
             continue
         if squash(p, head, " on local verification, without CI"):
-            # A merge that ran fewer than every command owes the full suite once, before the run ends.
+            # A merge that ran fewer than the full verification's commands owes them once, before the run ends.
             ms.setdefault("no_ci_merged", []).append({"pr": p, "head": head, "at": stamp(),
-                                                      "narrowed": v.get("plan", "all") != "all"})
+                                                      "narrowed": not v.get("full", v.get("plan", "all") == "all")})
+            for x in v.get("inputs") or []:
+                attention.append(f"ATTENTION merge: #{p} changed {x}, which the verification runs; check that "
+                                 "merge.verify_commands still covers what it should (its scoped paths and sections)")
     running = [p for p, rec in ci.items() if rec["state"] == "running"]
     verifying = [p for p, v in vf.items() if v["state"] == "running"]
     bs = load(DIR / "budget-state.json", {})
@@ -8556,7 +8751,7 @@ def merge_step(st, items, out, attention):
             return
     for p, (pr, n) in cands.items():
         ci_full = actions_blocked or len(running) >= conf["ci_slots"]
-        if ci_full and (not local or len(verifying) >= conf["verify_slots"]):
+        if ci_full and (not local or len(verifying) >= conf["verify_slots"] + VERIFY_QUEUE):
             break
         if p in merged_now or str(p) in ci or str(p) in vf or pr["isDraft"] or pr.get("mergeableState") == "dirty":
             continue
@@ -8564,19 +8759,35 @@ def merge_step(st, items, out, attention):
             continue
         r = latest_job_result(p) or {}
         if r.get("head") == pr["headSha"] and r.get("verdict") not in (None, "ready"):
-            continue  # its worker has blocking findings to fix first
+            # Its worker has findings to fix first; a wait that lasts says so (`MERGE_STALLED`).
+            wait(p, pr["headSha"], f"its review job said {r.get('verdict')} at this head; its worker fixes the findings first")
+            continue
         try:
             why = ci_route(p, pr, lanes.get(n, "code"), conf, ms) if local else ""
         except RuntimeError as e:
             out.append(f"MERGE_WAIT #{p}: couldn't read which files it changes: {str(e)[:120]}")
             continue
         if why is None:
-            if len(verifying) >= conf["verify_slots"]:
+            if len(verifying) >= conf["verify_slots"] + VERIFY_QUEUE:
                 continue
             phase = worker_phase(st, n)
             if phase in ("starting", "planning", "implementing", "blocked"):
                 out.append(f"MERGE_WAIT #{p}: its worker is still {phase}; its local verification starts once it's done")
                 continue
+            if verify_after_review():
+                # The verification runs once the review passed: a head that review fixes will replace is never verified.
+                try:
+                    gate = review_gate(st, p, pr)
+                except RuntimeError as e:
+                    out.append(f"MERGE_WAIT #{p}: couldn't read its review: {str(e)[:120]}")
+                    continue
+                if gate:
+                    code, why = gate
+                    if code == "hold":
+                        attention.append(f"MERGE_HOLD #{p}: {why}")
+                    else:
+                        wait(p, pr["headSha"], f"its local verification waits for the review: {why}")
+                    continue
             try:
                 # A head that passed once only on a rerun gets no second rerun.
                 v = start_verify(p, pr["headSha"], no_retry=pr["headSha"] in ms.get("flaky_heads", []))
@@ -8834,8 +9045,7 @@ def full_verify_owed(st, out, attention):
     if not sha:
         raise RuntimeError("main's tip couldn't be read")
     fv = ms.get("full_verify") or {}
-    if fv.get("head") == sha and verify_outcome(fv) is None and verify_proc(fv) \
-            and minutes_since(fv.get("at") or stamp()) > merge_conf()["verify_minutes"] + 10:
+    if fv.get("head") == sha and verify_outcome(fv) is None and verify_proc(fv) and verify_overdue(fv, merge_conf()):
         stop_verify(fv)  # a run that hangs past its time, its fetch included, is no answer: the next tick tries again
         ms.pop("full_verify", None)
         attention.append(f"ATTENTION merge: the full verification of main at {sha[:9]} ran past "
@@ -8926,7 +9136,25 @@ def start_verify(p, head, full=False, no_retry=False):
             stdin=subprocess.DEVNULL, stdout=logf, stderr=subprocess.STDOUT, start_new_session=True, cwd=str(DIR))
     _VERIFY_PROCS[proc.pid] = proc  # the loop process reaps its own children through this
     return {"head": head, "state": "running", "pid": proc.pid, "job": job, "at": stamp(),
-            "result": f"{key}.json", "log": f"{key}.log"}
+            "result": f"{key}.json", "log": f"{key}.log", "slot": f"{key}.slot"}
+
+
+# Verification jobs the merge step may start beyond `merge.verify_slots`: one that runs nothing (text only) never
+# waits for a slot, and one that does waits in `verify-run`, not in the merge step.
+VERIFY_QUEUE = 4
+
+
+def verify_slot_files(conf):
+    return [str(DIR / "verify" / f"slot-{i}.lock") for i in range(max(1, int(conf["verify_slots"])))]
+
+
+def verify_overdue(v, conf):
+    """Minutes verification job `v` has run past its time, or 0. Its `merge.verify_minutes` start when it takes its
+    slot (the `.slot` marker `verify-run` writes); until then, the wait for one has the same limit."""
+    m = minutes_since(v.get("at") or stamp())
+    with contextlib.suppress(OSError, KeyError):
+        m = (time.time() - pathlib.Path(v["slot"]).stat().st_mtime) / 60
+    return m if m > conf["verify_minutes"] + 10 else 0
 
 
 def verify_proc(v):
@@ -9038,7 +9266,7 @@ def cmd_verify_run(p, head, job, full=False, no_retry=False):
     `merge.verify_setup` and the `merge.verify_commands` that cover the change (`verify_plan`; every one with `full`,
     as on main's tip) in a fresh worktree that holds the head merged into main, the tree a squash merge lands and CI
     on a pull request tests, with `CI=true`. It holds a heavy-run slot and the port lock as a worker's full gate does,
-    unless nothing runs. A command that fails reruns once (`merge.retry_failed`) when the worktree is still clean and
+    unless nothing runs, after one of `merge.verify_slots` (its time starts then). A command that fails reruns once (`merge.retry_failed`) when the worktree is still clean and
     the time left covers it, unless `no_retry`: a pass then is a false alarm, recorded as `flaky`. It posts the
     outcome as a commit status on the head, writes its result file, and removes the worktree. The worktree is
     detached and its merge commit is never pushed."""
@@ -9073,10 +9301,24 @@ def cmd_verify_run(p, head, job, full=False, no_retry=False):
             raise VerifyError(f"the head doesn't merge cleanly into main at {res['base'][:9]}",
                               f"the head doesn't merge cleanly into main at {res['base'][:9]}")
         copy_run_files(wt)
-        setup, commands, res["plan"] = verify_plan(None if full else changed_files(wt, res["base"]), conf, full)
+        files = None if full else changed_files(wt, res["base"])
+        inputs = [] if full or files is None else verify_input_globs(conf, wt)
+        res["inputs"] = sorted({f[0] for f in files or [] for pat in inputs if glob_match(f[0], pat)})[:5]
+        setup, commands, res["plan"] = verify_plan(files, conf, full, inputs)
+        # Whether the full verification's commands all ran: a merge that ran fewer still owes them on main.
+        res["full"] = {c["run"] for c in full_commands(conf)} <= {c["run"] for c in commands}
+        res["no_test"] = no_test_hits(files, conf)[:5] if res["plan"] != "all" else []
         if not commands:
             res.update(passed=True, skipped="no command covers its files: only text changed")
             raise VerifyDone
+        # One of `merge.verify_slots`, then its own `merge.verify_minutes`: a job that queued for a slot keeps its time.
+        f = hold_lock(verify_slot_files(conf), deadline)
+        if f is None:
+            raise VerifyError(f"no verification slot came free within {conf['verify_minutes']} min",
+                              f"no verification slot came free within {conf['verify_minutes']} min")
+        locks.append(f)
+        pathlib.Path(f"{key}.slot").touch()
+        deadline = time.time() + conf["verify_minutes"] * 60
         slots = CFG.get("heavy_slots") or []
         for paths, what in ((slots, "heavy-run slot"), ([CFG["port_lock"]] if CFG.get("port_lock") else [], "port lock")):
             if paths:
@@ -9147,11 +9389,13 @@ def cmd_verify_run(p, head, job, full=False, no_retry=False):
         if res.get("error"):
             post_status(head, "error", f"no answer: {public}", conf)
         elif res.get("skipped"):
-            post_status(head, "success", f"no command covers its files (text only), merged cleanly with main at "
-                        f"{res['base'][:9]}", conf)
+            post_status(head, "success", "no command covers its files (text only" + (
+                ", with merge.no_test_paths" if res.get("no_test") else "") + "), merged cleanly with main at "
+                f"{res['base'][:9]}", conf)
         elif res["passed"]:
             post_status(head, "success", f"{len(res['commands'])} command run(s) passed on this head merged with main at "
-                        f"{res['base'][:9]}" + (", one after a rerun" if res.get("flaky") else ""), conf)
+                        f"{res['base'][:9]}" + (", one after a rerun" if res.get("flaky") else "")
+                        + (", merge.no_test_paths skipped some files" if res.get("no_test") else ""), conf)
         else:
             f = res["failed"]
             post_status(head, "failure", f"command {f['index']} of {f['of']} exited {f['exit']}", conf)
@@ -9315,6 +9559,9 @@ def loop_round(full, dry):
     if low and full:
         full = False
         note.append(f"RATE_LOW core={left}: the GitHub sweep waits for the next round")
+    changed = None if dry else code_changed_line()
+    if changed:
+        note.append(changed)
     buf = io.StringIO()
     logs = DIR / "logs"
     state_file = DIR / "wake-state.json"
@@ -9374,14 +9621,49 @@ def record_round(lines, full):
         fh.write(f"# {stamp()} {kind}\n" + "".join(f"{x}\n" for x in lines))
 
 
+_LOOP_CODE = {}
+CODE_FILES = ("orch.py", "orch_hook.py", "mux.py", "dashboard.py", "platform_probe.py")
+
+
+def code_digest():
+    """One digest of the scripts this process runs: `orch.py` and the modules beside it."""
+    h = hashlib.sha256()
+    for name in CODE_FILES:
+        with contextlib.suppress(OSError):
+            h.update(name.encode() + b"\0" + (pathlib.Path(__file__).resolve().parent / name).read_bytes())
+    return h.hexdigest()
+
+
+def code_changed_line():
+    """`ATTENTION loop`, once per new digest, when the loop's own code changed on disk after it started. The loop
+    runs the code it started with, and the verification jobs it starts run the new code: it never reloads itself,
+    because a session can write where a run keeps its copy of the skill. The orchestrator reads what changed and
+    restarts it."""
+    started = _LOOP_CODE.get("sha")
+    if not started:
+        return None
+    now = code_digest()
+    if now == started:
+        return None
+    ls = load(DIR / "loop.json", {})
+    if ls.get("code_warned") == now:
+        return None
+    ls["code_warned"] = now
+    save_json(DIR / "loop.json", ls)
+    return (f"ATTENTION loop: its code ({pathlib.Path(__file__).resolve().parent}) changed since the loop started; read "
+            "what changed, then run `loop stop` and `loop start`")
+
+
 def loop_run(dry=False):
     """The loop the orchestrator no longer runs on a schedule: a full tick every `loop.tick_minutes`, a local
     round when a hook event or a question arrives, and the orchestrator woken only for lines that need it."""
     ls = load(DIR / "loop.json", {})
     if ls.get("pid") and ls["pid"] != os.getpid() and pid_alive(ls["pid"]):
         sys.exit(f"LOOP already running as pid {ls['pid']}")
-    ls.update(pid=os.getpid(), running_since=stamp())
+    ls.update(pid=os.getpid(), running_since=stamp(), code_sha=code_digest())
     ls.pop("round_began", None)  # a round of a loop that died isn't this loop's
+    ls.pop("code_warned", None)
+    _LOOP_CODE["sha"] = ls["code_sha"]
     save_json(DIR / "loop.json", ls)
     if not dry:
         try:
@@ -11701,20 +11983,30 @@ def rerender_item(raw, rt, done):
     return changed
 
 
-def say_targets(target, st):
-    """Workspace UUIDs for a message: an item number, a role, `workers`, `roles`, or `all`."""
+def say_sessions(target, st):
+    """(label, workspace, session) for each session a message to `target` goes to: an item number, a role,
+    `workers`, `roles`, or `all`. The session is None where none runs: a Reviewer slot between review jobs (with
+    review jobs, its own session is the running job's) shows a bare shell."""
     roles = load_roles()
-    workers = [rt["ws_uuid"] for rt in st["items"].values() if rt.get("status") == "active" and rt.get("ws_uuid")]
+    workers = [(ref(parse_item(k)), rt["ws_uuid"], rt.get("session")) for k, rt in st["items"].items()
+               if rt.get("status") == "active" and rt.get("ws_uuid")]
     if target.isdigit() or ITEM_KEY_RE.match(target):
         rt = st["items"].get(target)
         if not rt or not rt.get("ws_uuid"):
             sys.exit(f"{ref(target)} has no workspace")
-        return [rt["ws_uuid"]]
-    role_ws = [wsid(r["workspace"]) for r in roles.values() if r.get("workspace")]
+        return [(ref(parse_item(target)), rt["ws_uuid"], rt.get("session"))]
+
+    def role_session(name, rec):
+        if jobs_on() and name in REVIEW_SLOTS:
+            return (rec.get("job") or {}).get("session")
+        return rec.get("session")
+
+    role_ws = [(ROLE_LABELS.get(name, name), wsid(rec["workspace"]), role_session(name, rec))
+               for name, rec in roles.items() if rec.get("workspace")]
     if target in roles:
         if not roles[target].get("workspace"):
             sys.exit(f"{ROLE_LABELS[target]} has no workspace yet")
-        return [wsid(roles[target]["workspace"])]
+        return [(ROLE_LABELS.get(target, target), wsid(roles[target]["workspace"]), role_session(target, roles[target]))]
     if target == "workers":
         return workers
     if target == "roles":
@@ -11724,13 +12016,26 @@ def say_targets(target, st):
     sys.exit(f"unknown target {target!r}: give an item number, {', '.join(roles) or 'a recorded role'}, workers, roles, or all")
 
 
+def say_targets(target, st):
+    """Workspace ids for a message: an item number, a role, `workers`, `roles`, or `all`."""
+    return [ws for _, ws, _ in say_sessions(target, st)]
+
+
 def cmd_say(target, text):
+    """Type `text` into each session `target` names, and only into a session that runs: a window without one shows a
+    bare shell, where the text would run as a command. Each window it skips is named."""
     st, _ = load_all()
-    sent = 0
-    for ws in say_targets(target, st):
-        send(ws, text)
-        sent += 1
-    print(f"SAID to {target}: {sent} session(s)")
+    sent, skipped = 0, []
+    for label, ws, sid in say_sessions(target, st):
+        if not sid:
+            skipped.append(f"{label} (no session running)")
+            continue
+        try:
+            send_message(ws, sid, text)
+            sent += 1
+        except RuntimeError as e:
+            skipped.append(f"{label} ({str(e)[:80]})")
+    print(f"SAID to {target}: {sent} session(s)" + (f"; skipped {', '.join(skipped)}" if skipped else ""))
 
 
 def write_config(cfg):

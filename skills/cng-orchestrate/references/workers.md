@@ -114,8 +114,12 @@ review-loop session starts from that file alone. Its rules:
   its class and ticket first in the title: `[blocks-goal from #12] ...`. Every
   other one is one line in `<run>/backlog/<item>.md`, never an issue. A worker on
   a follow-up in the last round (`followups.rounds`) files none. A review job's
-  brief says the same, with `backlog/pr-<n>.md`, and that a false alarm is no
-  blocking finding.
+  brief says the same, with `backlog/pr-<n>.md`, that a false alarm is no
+  blocking finding, and (on GitHub) to write a finding it confirmed fixed as
+  `(was blocking, fixed)`. From a PR's `reviewers.rounds` (2)th full review, it
+  also says only what stops the goal blocks the PR. A worker answers a finding
+  with a reply and a push: the hook refuses editing, dismissing or resolving
+  review text in every session but a review job's.
 - **Follow-up cap** (`followups.max`, `followups.kinds`): at most `max` per ticket,
   only of `kinds`, and the rest as one list item each in `overflow_parent`, or in
   the backlog file.

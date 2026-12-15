@@ -98,8 +98,9 @@ npx skills add macromania/canga-skills -g \
 7. **Testing sized to the change.** Workers run the narrowest tests that cover
    what they changed, and nothing heavy for a text-only change. A check that
    passes on a rerun is a false alarm, noted in the backlog, not a blocker.
-   Merging without CI, the merge step runs only the commands that cover a PR's
-   files, and the full suite once on `main` before the run ends.
+   Merging without CI, the merge step verifies a PR once its review passes,
+   runs only the commands that cover its files, and runs the full suite once on
+   `main` before the run ends.
 8. **Decisions.** Every decision is recorded, under an index issue or in a
    markdown log. Anything only a person can do goes on one human checklist.
    Apart from the first question, only a conflict with a hard limit waits for
@@ -255,6 +256,16 @@ A full run needs a disposable repository and remains a manual pilot.
   or secrets. It can't stand in for checks that need those. If `main` runs no
   CI of its own, a break after these merges shows only in the full run on
   `main` before the run ends.
+- **Files you mark as untested are your call.** A PR that changes only files
+  under `merge.no_test_paths` runs no command. If a test does read one of them,
+  the run won't notice until the full run on `main`.
+- **A fixed finding has to say so right after its marker.** The merge reads
+  every `(blocking)` as open unless the same line, or the next table cell, says
+  it's fixed or resolved straight after it. Looser wording holds the merge
+  until a review says it plainly.
+- **The loop runs the code it started with.** When the skill changes on disk
+  during a run, the loop says so once and keeps going; restart it to use the
+  new code.
 - **A budget pause stops new work, not running work.** Sessions already running
   finish their step, and the spend is read once a tick, so a run can pass a
   checkpoint by what those sessions spend meanwhile. Under Claude Code, a dollar

@@ -1445,6 +1445,8 @@ class ClaudeHarness(RunDir):
     def test_a_footer_with_a_background_task_still_shows_the_session(self):
         screen = "✻ Cooked for 23m 13s · done 14:25 · 1 monitor still running\n❯ \n  ⏵⏵ auto mode on · 1 monitor\n"
         self.assertIsNotNone(orch.session_on_screen(screen))
+        agent = "✻ Worked for 2m 3s · done 10:02\n❯ \n  ⏵⏵ bypass permissions on · PR #58 · ← 1 agent\n"
+        self.assertIsNotNone(orch.session_on_screen(agent), "a background agent drops the hint too")
         self.assertIsNone(orch.session_on_screen("user@mac repo % "))
 
     def test_a_turn_still_running_its_hooks_counts_as_busy(self):

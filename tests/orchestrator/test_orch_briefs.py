@@ -46,6 +46,17 @@ class GitHubBriefs(unittest.TestCase):
         for name in ("worker.md", "worker-loop.md"):
             self.assertEqual(rendered[name], (FIXTURES / "events" / name).read_text(), name)
 
+    def test_a_review_past_the_runs_rounds_gets_the_rounds_line_and_nothing_else(self):
+        rendered = brief_fixtures.render(orch, self.tmp.name, "rounds", {"events": True, "reviewers": {"rounds": 1}})
+        outside = "- **Comments from outside:**"
+        line = ("- **Review rounds:** this PR has had 1 full review, and the run takes 1 round. Mark a finding blocking "
+                "only when the ticket's acceptance or the run's goal fails without it, or a secret leaks or a stranger "
+                "gets in; write every other one as a backlog line, as the follow-ups line says.\n")
+        held = (FIXTURES / "events" / "review-job-followup.md").read_text()
+        self.assertEqual(rendered["review-job-followup.md"], held.replace(outside, line + outside))
+        for name in ("review-job.md", "worker.md", "worker-loop.md"):
+            self.assertEqual(rendered[name], (FIXTURES / "events" / name).read_text(), name)
+
     def test_a_follow_up_cap_and_a_docs_owner_add_their_lines_and_nothing_else(self):
         changes = {"events": True, "followups": {"max": 2, "kinds": ["bug"], "overflow_parent": 1}, "docs_owner": 6,
                    "docs_paths": ["docs/**"]}

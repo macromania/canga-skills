@@ -186,7 +186,8 @@ keep going. Only a conflict with a hard limit waits, and the risk question in
   set it yourself.
 - **`MERGE_STALLED #pr`:** the merge has waited an hour for the same reason, which the
   line names: a review job with no result, a blocking thread the review left open, a
-  conflict nobody rebases. Give it the step it needs; it tells you once per head.
+  conflict nobody rebases, a local verification that waits for its review (with
+  `merge.verify_after_review`), or a review job's blocking verdict its worker hasn't fixed. Give it the step it needs; it tells you once per head.
 - **`CAP_LOWERED`:** the script lowered `max_active` under load and recorded the
   decision; tell the user in your report.
 - **`STALLED_AGAIN`:** a nudge didn't move the session. Read its screen and give it
@@ -403,6 +404,15 @@ instructions.
   only on the branch; the step reads the branch heads with `git ls-remote` to
   see it, and queues the PR again only once the PR shows its branch head and that
   head passes the gates.
+- **`ATTENTION merge: #<pr> changed <file>, which the verification runs`:** the PR
+  changed a script or file the verification commands run, so it ran every command
+  and the full verification's. Read the change, and check that `merge.verify_commands`
+  (its scoped paths, and the sections a script runs) still covers what it should;
+  change them with `orch.py set`.
+- **`ATTENTION loop: its code ... changed since the loop started`:** the skill's
+  scripts changed on disk (an update, or an edit to the run's copy). The loop keeps
+  running the code it started with. Read what changed; when it should apply, run
+  `orch.py loop stop` and `orch.py loop start`.
 - **`ATTENTION merge: #<pr> merged at <sha>, queued at <sha>`:** the queue merged a
   later head than the reviewed one. Read what changed and tell the user.
 - **`MERGE_RETRY #<pr>: left the queue ...`:** information: `merge-retry` ran while

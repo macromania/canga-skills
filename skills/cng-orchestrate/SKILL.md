@@ -192,7 +192,8 @@ level under the parents, below the decision records too.
   each follow-up's round at first sight, and past `followups.rounds` (2) everything goes to the
   backlog; a worker in the last round files none. Adding follow-ups to the PR under review restarts its
   CI on every push, and on one run a PR merged before its author pushed them, so those fixes needed a
-  new branch.
+  new branch. One PR's reviews stop too: from its `reviewers.rounds` (2)th full review, the review job
+  marks blocking only what stops the goal.
 - **Check every listed issue closed** when a follow-up PR merges, and queue any it missed.
 
 ## Keep it moving
@@ -210,9 +211,11 @@ each PR's head merged with `main`, in a fresh worktree, in place of `CI gate`
   and each false failure became another follow-up. A change to documentation or
   text runs no simulator, device or browser suite. A check that fails and then
   passes when rerun with nothing changed is a false alarm: a `tooling-nit`
-  follow-up, never a blocker. Without CI, the merge step runs only the commands
-  that cover a PR's files, nothing (and no slot) for a text-only one, and the
-  full suite once on `main` before the run ends.
+  follow-up, never a blocker. Without CI, the merge step verifies a PR once its
+  review passes, so a head the review sends back is never tested; it runs only
+  the commands that cover the PR's files, nothing (and no slot) for a text-only
+  one or one under `merge.no_test_paths`, and the full suite once on `main`
+  before the run ends.
 - **Review and CI run together.** The Merger may add `check` while a full review
   is still running, and merges when `CI gate` passes and no blocking finding is
   open. A full review at the pre-rebase head still counts when the PR's
