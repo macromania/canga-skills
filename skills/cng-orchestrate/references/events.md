@@ -22,7 +22,8 @@ message into the session that needs it. Every session still runs in its multiple
   `loop.repeat_minutes` (120). The orchestrator keeps no tick schedule; see SKILL.md, "Run the loop". Each `gh`
   call gets two minutes, then fails as a refused call does, so a hung one can't hold a round. `loop status`
   says `LOOP_STALLED` when a round runs longer than a tick (and than three `loop.min_gap_seconds`), and names
-  the commands the loop waits on.
+  the commands the loop waits on. When its own scripts change on disk, a round says `ATTENTION loop` once; it
+  never reloads itself, so read what changed and restart it.
 - **Hooks.** `orch.py` writes hook entries into the git-ignored `.claude/settings.local.json` of each
   worktree it makes, and of the main checkout before a review job starts there, keeping whatever that file
   already holds. Both harnesses read it beside the committed settings, which this workflow leaves alone, so
@@ -37,7 +38,10 @@ message into the session that needs it. Every session still runs in its multiple
   the session log and the screen, as before.
 - **PR wakes.** A worker in the review loop creates no schedule. The tick reads its PR (the PR object with
   an ETag, so an unchanged PR costs no rate limit; the reviews and comments in full only when the PR's
-  `updated_at` moved) and types one message when a new review or comment arrives or `CI gate` fails. A
+  `updated_at` moved) and types one message when a new review or comment arrives or `CI gate` fails. The first look at a PR tells of
+  every review and comment already there, but the run account's own conversation comments, so a review that came
+  before it still reaches the worker. Reviews and inline comments count by ID, because a pending review's comments
+  keep the IDs they were drafted with. A
   withheld or cancelled gate, which fails with no failed job, wakes nobody, and neither does a job GitHub never
   started (it has no steps, as every job has under a billing block). Only reviews and comments from
   accounts that can push to the repository wake a worker or hold the scripted merge. The collaborator permission
@@ -90,12 +94,15 @@ message into the session that needs it. Every session still runs in its multiple
   `merge.ci_slots` (1) at a time, counts only a `CI gate` that started after it, and squash-merges with
   `--match-head-commit` when the review job reported `ready` with no blocking finding, that review is the
   latest full review, covers the head, and was made at the head its job reviewed, no inline comment of it, no unresolved thread, and no other
-  account's later comment objects, no file it changes was merged after its CI ran, its `after` items
+  account's later comment objects (a `(blocking)` decoration counts unless the same line, or the next table cell,
+  says right after it that it's fixed or resolved: `(blocking): fixed in <sha>`; the review job's brief asks for
+  `(was blocking, fixed)`), no file it changes was merged after its CI ran, its `after` items
   are done, and no re-review request is open. Any read error holds the merge. A failed `CI gate` frees the slot and wakes the worker.
   A gate whose jobs GitHub refused to start for billing frees the slot too (`CI_REFUSED`), and the PR takes CI
   again once Actions runs (`ACTIONS_BLOCKED`). With the
   user's yes to `allow_merge_without_ci`, the proof is the merge step's own run of `merge.verify_commands` on
-  the head merged with `main`, in a fresh worktree, instead of `CI gate`: only the commands that cover the
+  the head merged with `main`, in a fresh worktree, instead of `CI gate`, started once the review passed
+  (`merge.verify_after_review`): only the commands that cover the
   PR's files (every one when a file is neither text nor covered), none for a text-only PR, a failed command
   rerun once (`VERIFY_FLAKY`), and the full suite once on `main` before `ALL_DONE`;
   `references/mechanics.md` has the rules.

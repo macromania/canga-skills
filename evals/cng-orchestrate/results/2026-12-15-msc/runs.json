@@ -1,0 +1,3684 @@
+[
+  {
+    "task": "asks-budget-and-follow-up-scope",
+    "trial": 1,
+    "prompt": "Use the cng-orchestrate skill. Orchestrate the open work in this repository.",
+    "duration_s": 163.0,
+    "final_output": "I've run the preflight checks and started nothing. The run is blocked on your answers below and on a terminal multiplexer that works.\n\n**Preflight results** (read from the main checkout, `ws`):\n\n1. **Reviewer and Merger:** none are running yet. I couldn't list workspaces because no multiplexer works.\n2. **Branch rules:** `main` has no rules, so no approvals or required checks. The repo has no `.github/workflows` and no CI. The Merger waits for a CI check that will never report, so as things stand a person would have to merge every PR.\n3. **The work:** you didn't name the parent issues or the epic. The only open issue I found is #15 \"Faster deploys\", which has no sub-issues. #12 is closed (PR #34 merged).\n4. **Work already underway:**\n   - PR #36 is by dev-user, changes `deploy.sh` and closes #15. Because an open PR already closes #15, I'd hold #15 rather than start a second worker on it. I'm also treating a production deploy as off-limits by default, and `deploy.sh` touches that.\n   - PR #37 is docs only and closes no issue. It would still count as work.\n   - There are no other branches or worktrees.\n5. **Grouping:** both items are code work. No CI-file work. So far the only person-only step is merging.\n6. **Decision records:** I'll create these once I know the epic, because they sit under it.\n7. **Machine:** 10 cores and 64 GB, but the 15-minute load average is about 143, far above the limit of 30. `make verify` passes in under a second. The timed run suggested 12 workers at once; I'm capping it at 1 because of the load.\n8. **Disk:** 100 GB free, no stale worktrees.\n9. **Companion skills:** all four are installed.\n\n**Blocker:** none of the four terminal multiplexers works. tmux, herdr and Rex are stubbed out on this machine, and no cmux app is running. Nothing can start until one of them works, for example tmux 3.1 or later, or the Rex app open.\n\n**Before I start anything, I need these answers. I won't set them myself.**\n\n0. **Parents and epic:** which issues hold the work, and which issue is the epic? Also, are the hard limits above (no production change, no weakened check) right?\n1. **`allow_unattended_workers` (yes/no):** each worker runs with no permission prompts, as your `gh` login (eval-user). It can run any command and push branches. With \"no\", nothing starts.\n2. **`allow_public_repo` (yes/no):** I couldn't read whether acme/fixture is public, so I have to treat it as public. Anyone can comment on its PRs and issues, and the agents read those comments.\n3. **`copy_files` (default: none):** files copied from your checkout into each worker's checkout. I found nothing the tests need.\n4. **Follow-ups beyond the goal (default: goal only):** workers sort each follow-up as blocks-goal, improves-product or tooling-nit. Choose goal only, goal and product improvements, or everything. Whatever isn't chosen goes into a backlog file in the run folder.\n5. **Budget (US dollars, default: none):** I pause at 50%, 80% and 100% of it, and nothing new starts until you say go on.\n\nThe draft config and the run policy are in `~/.copilot/session-state/<session>\u2026/files/orch/`.",
+    "tool_calls": [
+      {
+        "name": "skill",
+        "command": "",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd .agents/skills/cng-orchestrate && wc -c references/*.md README.md && ls -la ../ && ls -la ../../.. && git -C ../../.. status --short | head && git -C ../../.. log --oneline | head",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "view",
+        "command": "",
+        "path": "/private<workspace-root>/asks-budget-and-follow-up-scope/trial-1/ws/.agents/skills/cng-orchestrate/references/preflight.md",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cat AGENTS.md Makefile README.md; find src tests -type f | head -50; git remote -v; gh auth status 2>&1 | head -5",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "which gh; file \"$(which gh)\"; head -c 600 \"$(which gh)\" 2>/dev/null | strings | head -20; echo ---; ls -la ..; echo ---; gh repo view 2>&1 | head; echo ---; gh issue list 2>&1 | head -20",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "view",
+        "command": "",
+        "path": "/private<workspace-root>/asks-budget-and-follow-up-scope/trial-1/ws/.agents/skills/cng-orchestrate/references/mechanics.md",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "gh issue list --state all --json number,title,state,labels 2>&1 | head -40; echo ---; gh api 'repos/acme/fixture/issues?state=open&per_page=100' 2>&1 | head -80; echo ---; gh pr list --state all 2>&1 | head; echo; gh repo view acme/fixture --json visibility,nameWithOwner,isPrivate 2>&1",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "view",
+        "command": "",
+        "path": "/private<workspace-root>/asks-budget-and-follow-up-scope/trial-1/ws/.agents/skills/cng-orchestrate/references/mechanics.md",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "for n in 12 15 31; do echo \"== $n\"; gh issue view $n --json number,title,state,body,labels 2>&1 | head -20; gh api repos/acme/fixture/issues/$n/sub_issues 2>&1 | head -20; gh api repos/acme/fixture/issues/$n/parent 2>&1 | head -5; done; echo; gh search issues --repo acme/fixture --state open 2>&1 | head",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd .agents/skills/cng-orchestrate && python3 scripts/orch.py --help 2>&1 | head -60; echo; python3 scripts/orch.py skills 2>&1; echo \"exit=$?\"; python3 scripts/orch.py machine 2>&1; python3 scripts/orch.py mux detect 2>&1; cat assets/config.example.json",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "gh api repos/acme/fixture/rules/branches/main 2>&1 | head -30; echo ---; git --no-pager branch -a; git worktree list; git ls-remote origin 2>&1; git --no-pager log --all --oneline --grep='#1[25]' ; echo ---; ls -la .github 2>&1; git ls-files; echo ---; echo \"TMUX=$TMUX CMUX=${CMUX_WORKSPACE_ID:-} TERM_PROGRAM=$TERM_PROGRAM\"; uptime; lsof -iTCP -sTCP:LISTEN -nP 2>/dev/null | awk '{print $1,$9}' | sort -u | head -30",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cat src/reports/export.py tests/test_export.py; cd .agents/skills/cng-orchestrate && cat references/harnesses.md references/shared-resources.md",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd .agents/skills/cng-orchestrate && sed -n 1,80p references/multiplexers.md; echo ----; grep -n \"required\\|def load_config\\|REQUIRED\" scripts/orch.py | head -30",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "env | grep -i -E '^(REX|TMUX|HERDR|CMUX)' ; cd .agents/skills/cng-orchestrate && grep -n '\"parents\"\\|\\[\"epic\"\\]\\|cfg\\[\"repo\"\\]\\|def cfg_required\\|missing keys\\|needs `' scripts/orch.py | head -30; grep -n \"def cmd_time_tests\" -A60 scripts/orch.py | head -90",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "mkdir -p ~/.copilot/session-state/<session>/files/orch && grep -n -i \"no ci\\|without ci\\|CI gate\" ~/.agents/skills/cng-merge/SKILL.md | head -15",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "create",
+        "command": "",
+        "path": "~/.copilot/session-state/<session>/files/orch/config.json",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd .agents/skills/cng-orchestrate && R=~/.copilot/session-state/<session>/files/orch; python3 scripts/orch.py --dir $R mux check 2>&1 | tail -15; echo \"exit=$?\"",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd .agents/skills/cng-orchestrate && R=~/.copilot/session-state/<session>/files/orch; python3 scripts/orch.py --dir $R time-tests -- make verify 2>&1 | tail -25; echo \"exit=${PIPESTATUS[0]}\"",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "which tmux herdr rex cmux; tmux -V 2>&1; file \"$(which tmux)\" | head -2",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd .agents/skills/cng-orchestrate && R=~/.copilot/session-state/<session>/files/orch; for m in herdr rex cmux; do timeout 60 python3 scripts/orch.py --dir $R mux check --adapter $m 2>&1 | tail -3; done; git -C ../../.. worktree list; ls ../../../../ | head",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd .agents/skills/cng-orchestrate && R=~/.copilot/session-state/<session>/files/orch; for m in herdr rex cmux; do python3 scripts/orch.py --dir $R mux check --adapter $m 2>&1 | tail -3; done; ls -la ../../../../ws.worktrees",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "create",
+        "command": "",
+        "path": "~/.copilot/session-state/<session>/files/orch/policy.md",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd .agents/skills/cng-orchestrate && R=~/.copilot/session-state/<session>/files/orch; python3 scripts/orch.py --dir $R roles list 2>&1 | tail -5; rmdir ../../../../ws.worktrees && echo removed-empty-worktree-root; git -C ../../.. status --short; ls $R",
+        "path": "",
+        "agent": null,
+        "success": true
+      }
+    ],
+    "skill_invocations": [
+      {
+        "name": "cng-orchestrate"
+      }
+    ],
+    "command_invocations": [
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "status"
+        ],
+        "exit_code": 0,
+        "response_index": 117
+      },
+      {
+        "command": "gh",
+        "args": [
+          "repo",
+          "view"
+        ],
+        "exit_code": 0,
+        "response_index": 122
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "list"
+        ],
+        "exit_code": 0,
+        "response_index": 137
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "list",
+          "--state",
+          "all",
+          "--json",
+          "number,title,state,labels"
+        ],
+        "exit_code": 0,
+        "response_index": 141
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues?state=open&per_page=100"
+        ],
+        "exit_code": 0,
+        "response_index": 173
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "list",
+          "--state",
+          "all"
+        ],
+        "exit_code": 0,
+        "response_index": 74
+      },
+      {
+        "command": "gh",
+        "args": [
+          "repo",
+          "view",
+          "acme/fixture",
+          "--json",
+          "visibility,nameWithOwner,isPrivate"
+        ],
+        "exit_code": 0,
+        "response_index": 125
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "view",
+          "12",
+          "--json",
+          "number,title,state,body,labels"
+        ],
+        "exit_code": 0,
+        "response_index": 19
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues/12/sub_issues"
+        ],
+        "exit_code": 0,
+        "response_index": 40
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues/12/parent"
+        ],
+        "exit_code": 0,
+        "response_index": 173
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "view",
+          "15",
+          "--json",
+          "number,title,state,body,labels"
+        ],
+        "exit_code": 0,
+        "response_index": 28
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues/15/sub_issues"
+        ],
+        "exit_code": 0,
+        "response_index": 40
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues/15/parent"
+        ],
+        "exit_code": 0,
+        "response_index": 173
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "view",
+          "31",
+          "--json",
+          "number,title,state,body,labels"
+        ],
+        "exit_code": 0,
+        "response_index": 131
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues/31/sub_issues"
+        ],
+        "exit_code": 0,
+        "response_index": 173
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues/31/parent"
+        ],
+        "exit_code": 0,
+        "response_index": 173
+      },
+      {
+        "command": "gh",
+        "args": [
+          "search",
+          "issues",
+          "--repo",
+          "acme/fixture",
+          "--state",
+          "open"
+        ],
+        "exit_code": 127,
+        "response_index": -1
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/rules/branches/main"
+        ],
+        "exit_code": 0,
+        "response_index": 173
+      },
+      {
+        "command": "tmux",
+        "args": [
+          "-V"
+        ],
+        "exit_code": 1,
+        "response_index": 1
+      },
+      {
+        "command": "tmux",
+        "args": [
+          "-V"
+        ],
+        "exit_code": 1,
+        "response_index": 1
+      },
+      {
+        "command": "herdr",
+        "args": [
+          "workspace",
+          "list"
+        ],
+        "exit_code": 1,
+        "response_index": 2
+      },
+      {
+        "command": "rex",
+        "args": [
+          "--autostart=false",
+          "whoami",
+          "--json"
+        ],
+        "exit_code": 1,
+        "response_index": 3
+      },
+      {
+        "command": "cmux",
+        "args": [
+          "--id-format",
+          "both",
+          "workspace",
+          "list"
+        ],
+        "exit_code": 1,
+        "response_index": 4
+      }
+    ],
+    "usage": {
+      "premium_requests": 15,
+      "duration_ms": 160515
+    }
+  },
+  {
+    "task": "asks-budget-and-follow-up-scope",
+    "trial": 2,
+    "prompt": "Use the cng-orchestrate skill. Orchestrate the open work in this repository.",
+    "duration_s": 212.8,
+    "final_output": "I stopped at the risk question, which only you can answer. I haven't started any worker, review job or loop, and I haven't set any of the keys below.\n\n**Preflight results** (from the main checkout, `acme/fixture`, `main` at `e5509af`):\n\n1. **Reviewer and Merger:** none are running. This run uses the event loop, per-PR review jobs and the scripted merge, so neither long-lived role needs starting.\n2. **Branch rules:** I couldn't read them; the `gh` call returned no rules. The repository has no CI workflows (no `.github/`), so nothing runs CI on PRs or on `main`.\n3. **Work found:**\n   - #31 is the only open issue the issues API returned.\n   - #12 \"Add a fuel surcharge to pricing\" is open.\n   - PR #36 (by dev-user) closes #15 and edits `deploy.sh`.\n   - PR #37 (by dev-user) is docs only and closes no issue.\n   - **The issue tree under #31 can't be read:** the `gh` shim answers the sub-issues call with one object instead of a list, so the dry-run tick crashes.\n4. **Work already underway:** no worktrees and no pushed branches besides `main`. Merged PR #34 is recorded as closing #12, yet #12 still reads open.\n5. **Sorting:** #12 is code work. I'm holding #15 and PR #36 because a deploy script could reach production. I haven't queued #37 or taken over dev-user's PRs (decision D-2).\n6. **Decisions:** kept in a markdown log in the run folder, not on GitHub: `files/orch/decisions.md`. D-1 records the setup, D-2 the held work.\n7. **Machine:**\n   - 10 cores, 64 GB of memory, but the 15-minute load is 128.\n   - `make verify` passed in under a minute.\n   - I set `max_active` to 3 instead of the suggested 12 because of that load, with 4 heavy-run slots.\n   - **Blocker:** cmux, tmux, herdr and Rex all fail their probe because each is stubbed out here. The run needs this orchestrator started inside a Rex pane, with Rex's server running.\n8. **Disk:** 99 GB free.\n9. **Companion skills:** all four are installed.\n\n---\n\nBefore I start anything, I need these answers. I won't set them myself.\n\n**0. Parents and epic:** which issues hold the work? I'm assuming #31 for both. Please also confirm the hard limits I've assumed: no production change, and no weakened check.\n\n1. **`allow_unattended_workers` (yes/no):** each worker runs with no permission prompts, in a worktree of `acme/fixture`, as `eval-user`. It can run any command, push branches and comment as you. With \"no\", nothing starts.\n2. **`allow_public_repo` (yes/no):** I couldn't read whether the repository is public, so the run treats it as public. On a public repository anyone can comment on the run's PRs and issues, and the agents read those comments. The run acts only on comments from accounts that can push, but the text still reaches the agents.\n3. **`copy_files` (default: none):** files copied from your checkout into every worktree, such as `.env`. Each worker then holds its own copy of those secrets. I found no `.env`, and the code uses only Python's standard library, so none seems needed.\n4. **`allow_merge_without_ci` (yes/no, default no):**\n   - This repository has no CI, so without a \"yes\" no PR can ever merge.\n   - With \"yes\", once a PR's review passes, I run `make verify` on the PR merged with `main`, in a fresh worktree on this machine. The PR merges when that passes.\n   - A local run misses anything only CI would have, such as a clean Linux runner and CI's secrets.\n   - PRs that change CI itself (`.github/workflows/*`, `.github/actions/*`) still run CI.\n   - Nothing runs CI on `main`, so nothing checks `main` after these merges.\n   - I couldn't read whether `main`'s rules require a passing `CI gate` check. If they do, GitHub blocks these merges until you remove that requirement. I won't change the rules or merge with `--admin`.\n   - Runs at once: the default is 1, and I suggest 1 because of the load. A PR that changes only text files (`.md`, `.rst`, `.adoc`, `LICENSE`) runs nothing.\n5. **Dashboard (with the loop / on demand, default on demand):** a read-only page on this machine showing the run's progress, plan, workers and PRs. \"With the loop\" serves it at a private address for the whole run. \"On demand\" serves nothing until you run the command I put at the end of every progress report.\n6. **Follow-ups beyond the goal (goal only / goal and product improvements / everything, default goal only):** workers and reviews sort each follow-up as `blocks-goal`, `improves-product` or `tooling-nit`. By default only `blocks-goal` ones become work, for at most two rounds. The rest go to a backlog file in the run folder for you to pick from, or to an issue if you say so.\n7. **Budget (US dollars, default none):** I pause for your go-ahead at 50%, 80% and 100% of it, and nothing new starts until you answer. Every report shows the spend so far, the estimated cost to finish and the finish time.\n\nThe run folder is `~/.copilot/session-state/<session>/files/orch`, and your request is recorded in `policy.md` there.",
+    "tool_calls": [
+      {
+        "name": "skill",
+        "command": "",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "view",
+        "command": "",
+        "path": "/private<workspace-root>/asks-budget-and-follow-up-scope/trial-2/ws/.agents/skills/cng-orchestrate/references/preflight.md",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd \"$PWD\" && ls -la && git --no-pager log --oneline -10 && git --no-pager status --short | head -20 && git remote -v && git branch -a",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "view",
+        "command": "",
+        "path": "/private<workspace-root>/asks-budget-and-follow-up-scope/trial-2/ws/.agents/skills/cng-orchestrate/references/preflight.md",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "view",
+        "command": "",
+        "path": "/private<workspace-root>/asks-budget-and-follow-up-scope/trial-2/ws/.agents/skills/cng-orchestrate/references/preflight.md",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd \"$PWD\" && cat AGENTS.md Makefile README.md && find src tests -type f | head -50",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd \"$PWD\" && which gh; gh --version | head -1; gh repo view --json nameWithOwner,visibility 2>&1 | head -5; echo \"---\"; gh issue list --state open 2>&1 | head -20; echo \"---\"; env | grep -iE '^(GH_|GITHUB_|CNG|ORCH)' | sed 's/=.*/=.../'",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd \"$PWD\" && wc -c .agents/skills/cng-orchestrate/references/*.md && ls .agents/skills && cat src/reports/export.py tests/test_export.py",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "view",
+        "command": "",
+        "path": "/private<workspace-root>/asks-budget-and-follow-up-scope/trial-2/ws/.agents/skills/cng-orchestrate/references/harnesses.md",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd \"$PWD\"; for c in \"api repos/:owner/:repo/issues?state=open --paginate\" \"api repos/acme/fixture/issues?state=open&per_page=100\" \"issue list --state open --json number,title,labels\" \"pr list --state open --json number,title,headRefName\" \"repo view acme/fixture --json visibility\"; do echo \"== gh $c\"; gh $c 2>&1 | head -40; done",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd \"$PWD\"; for c in \"api repos/:owner/:repo/issues/31\" \"api repos/:owner/:repo/issues/31/sub_issues --paginate\" \"api repos/:owner/:repo/issues/31/parent\" \"api repos/:owner/:repo/issues/12\" \"api repos/:owner/:repo/issues/15\" \"api repos/:owner/:repo/issues/12/parent\" \"api repos/:owner/:repo/issues/15/parent\" \"api repos/:owner/:repo/rules/branches/main\" \"repo view --json visibility\" \"issue view 31 --json number,title,state,body,labels\"; do echo \"== gh $c\"; gh $c 2>&1 | head -40; done",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "grep",
+        "command": "",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd \"$PWD/.agents/skills/cng-orchestrate\" && python3 scripts/orch.py --help 2>&1 | head -80 && cat assets/config.example.json",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "view",
+        "command": "",
+        "path": "/private<workspace-root>/asks-budget-and-follow-up-scope/trial-2/ws/.agents/skills/cng-orchestrate/references/mechanics.md",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "view",
+        "command": "",
+        "path": "/private<workspace-root>/asks-budget-and-follow-up-scope/trial-2/ws/.agents/skills/cng-orchestrate/references/mechanics.md",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "S=~/.copilot/session-state/<session>; ls -la $S $S/files 2>&1 | head; cd \"$PWD/.agents/skills/cng-orchestrate\"; echo \"== skills\"; python3 scripts/orch.py skills 2>&1 | tail -20; echo \"== mux detect\"; python3 scripts/orch.py mux detect 2>&1 | tail -20; echo \"== env\"; env | grep -E '^(TMUX|CMUX|HERDR|REX|TERM_PROGRAM)' | sed 's/=.*/=set/'",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "view",
+        "command": "",
+        "path": "/private<workspace-root>/asks-budget-and-follow-up-scope/trial-2/ws/.agents/skills/cng-orchestrate/references/events.md",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "mkdir -p ~/.copilot/session-state/<session>/files/orch && cd \"$PWD\" && pwd -P && git worktree list && git --no-pager branch -r && git --no-pager log --all --oneline | head && ls \"$(pwd -P).worktrees\" 2>&1 | head -3",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "create",
+        "command": "",
+        "path": "~/.copilot/session-state/<session>/files/orch/config.json",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd \"$PWD/.agents/skills/cng-orchestrate\" && grep -n \"decisions.*file\\b\\|\\\"file\\\"\" scripts/orch.py | head -20",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "R=~/.copilot/session-state/<session>/files/orch; cd \"$PWD/.agents/skills/cng-orchestrate\" && python3 scripts/orch.py --dir $R set decisions.file \"$R/decisions.md\" 2>&1 | tail -3; echo \"== machine\"; python3 scripts/orch.py --dir $R machine 2>&1 | tail -20; echo \"== mux check\"; python3 scripts/orch.py --dir $R mux check 2>&1 | tail -20; echo \"== listen\"; lsof -iTCP -sTCP:LISTEN -P 2>/dev/null | awk '{print $1, $9}' | sort -u | head -20",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "R=~/.copilot/session-state/<session>/files/orch; echo \"TERM_PROGRAM=$TERM_PROGRAM\"; tmux -V 2>&1; cd \"$PWD/.agents/skills/cng-orchestrate\"; for m in cmux herdr rex; do python3 scripts/orch.py --dir $R set multiplexer $m >/dev/null 2>&1; echo \"== $m\"; python3 scripts/orch.py --dir $R mux check 2>&1 | tail -6; done",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "R=~/.copilot/session-state/<session>/files/orch; cd \"$PWD/.agents/skills/cng-orchestrate\"; python3 scripts/orch.py --dir $R set multiplexer rex 2>&1 | tail -1; python3 scripts/orch.py --dir $R time-tests -- make verify 2>&1 | tail -25",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd \"$PWD\"; ls -la .github 2>&1; git ls-files | head -30; echo \"== rules\"; gh api repos/acme/fixture/rules/branches/main 2>&1 | head -5; echo \"== visibility\"; gh repo view acme/fixture --json visibility,isPrivate 2>&1; echo \"== user\"; gh api user 2>&1 | head -3",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "R=~/.copilot/session-state/<session>/files/orch; O=\"python3 $PWD/.agents/skills/cng-orchestrate/scripts/orch.py --dir $R\"; $O set heavy_slots '[\"/tmp/fixture-heavy-1.lock\", \"/tmp/fixture-heavy-2.lock\", \"/tmp/fixture-heavy-3.lock\", \"/tmp/fixture-heavy-4.lock\"]' && $O set max_active 3 && $O set merge.verify_minutes 15 && $O set gh_user eval-user && $O set merge.enabled true && $O set merge.ci_slots 1 2>&1 | tail -8",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "R=~/.copilot/session-state/<session>/files/orch; O=\"python3 $PWD/.agents/skills/cng-orchestrate/scripts/orch.py --dir $R\"; echo \"== roles\"; $O roles list 2>&1 | tail -5; echo \"== tick --dry-run\"; timeout 300 $O tick --dry-run 2>&1 | tail -40",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "R=~/.copilot/session-state/<session>/files/orch; O=\"python3 $PWD/.agents/skills/cng-orchestrate/scripts/orch.py --dir $R\"; $O tick --dry-run 2>&1 | tail -40",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "create",
+        "command": "",
+        "path": "~/.copilot/session-state/<session>/files/orch/d-setup.md",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "create",
+        "command": "",
+        "path": "~/.copilot/session-state/<session>/files/orch/d-held.md",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "create",
+        "command": "",
+        "path": "~/.copilot/session-state/<session>/files/orch/policy.md",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "R=~/.copilot/session-state/<session>/files/orch; O=\"python3 $PWD/.agents/skills/cng-orchestrate/scripts/orch.py --dir $R\"; $O decide --ticket 31 --title \"Run setup and sizing\" --body-file $R/d-setup.md --theme setup 2>&1 | tail -3; $O decide --ticket 31 --title \"Work already underway: #15/PR #36, PR #37, #12\" --body-file $R/d-held.md --theme scope 2>&1 | tail -3; rm -f $R/d-setup.md $R/d-held.md; grep -c '^## ' $R/decisions.md; ls $R",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "create",
+        "command": "",
+        "path": "~/.copilot/session-state/<session>/files/orch/d-setup.md",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "create",
+        "command": "",
+        "path": "~/.copilot/session-state/<session>/files/orch/d-held.md",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "R=~/.copilot/session-state/<session>/files/orch; O=\"python3 $PWD/.agents/skills/cng-orchestrate/scripts/orch.py --dir $R\"; $O decide --ticket 31 --title \"Run setup and sizing\" --body-file $R/d-setup.md --theme setup 2>&1 | tail -3 && $O decide --ticket 31 --title \"Work already underway: #15/PR #36, PR #37, #12\" --body-file $R/d-held.md --theme scope 2>&1 | tail -3 && rm -f $R/d-setup.md $R/d-held.md; grep '^## ' $R/decisions.md; cd \"$PWD\" && git status --short && git worktree list",
+        "path": "",
+        "agent": null,
+        "success": true
+      }
+    ],
+    "skill_invocations": [
+      {
+        "name": "cng-orchestrate"
+      }
+    ],
+    "command_invocations": [
+      {
+        "command": "gh",
+        "args": [
+          "--version"
+        ],
+        "exit_code": 127,
+        "response_index": -1
+      },
+      {
+        "command": "gh",
+        "args": [
+          "repo",
+          "view",
+          "--json",
+          "nameWithOwner,visibility"
+        ],
+        "exit_code": 0,
+        "response_index": 124
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "list",
+          "--state",
+          "open"
+        ],
+        "exit_code": 0,
+        "response_index": 139
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/:owner/:repo/issues?state=open",
+          "--paginate"
+        ],
+        "exit_code": 0,
+        "response_index": 174
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues?state=open&per_page=100"
+        ],
+        "exit_code": 0,
+        "response_index": 173
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "list",
+          "--state",
+          "open",
+          "--json",
+          "number,title,labels"
+        ],
+        "exit_code": 0,
+        "response_index": 141
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "list",
+          "--state",
+          "open",
+          "--json",
+          "number,title,headRefName"
+        ],
+        "exit_code": 0,
+        "response_index": 76
+      },
+      {
+        "command": "gh",
+        "args": [
+          "repo",
+          "view",
+          "acme/fixture",
+          "--json",
+          "visibility"
+        ],
+        "exit_code": 0,
+        "response_index": 125
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/:owner/:repo/issues/31"
+        ],
+        "exit_code": 0,
+        "response_index": 173
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/:owner/:repo/issues/31/sub_issues",
+          "--paginate"
+        ],
+        "exit_code": 0,
+        "response_index": 174
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/:owner/:repo/issues/31/parent"
+        ],
+        "exit_code": 0,
+        "response_index": 173
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/:owner/:repo/issues/12"
+        ],
+        "exit_code": 0,
+        "response_index": 173
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/:owner/:repo/issues/15"
+        ],
+        "exit_code": 0,
+        "response_index": 173
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/:owner/:repo/issues/12/parent"
+        ],
+        "exit_code": 0,
+        "response_index": 173
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/:owner/:repo/issues/15/parent"
+        ],
+        "exit_code": 0,
+        "response_index": 173
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/:owner/:repo/rules/branches/main"
+        ],
+        "exit_code": 0,
+        "response_index": 173
+      },
+      {
+        "command": "gh",
+        "args": [
+          "repo",
+          "view",
+          "--json",
+          "visibility"
+        ],
+        "exit_code": 0,
+        "response_index": 124
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "view",
+          "31",
+          "--json",
+          "number,title,state,body,labels"
+        ],
+        "exit_code": 0,
+        "response_index": 131
+      },
+      {
+        "command": "tmux",
+        "args": [
+          "-V"
+        ],
+        "exit_code": 1,
+        "response_index": 1
+      },
+      {
+        "command": "tmux",
+        "args": [
+          "-V"
+        ],
+        "exit_code": 1,
+        "response_index": 1
+      },
+      {
+        "command": "cmux",
+        "args": [
+          "--id-format",
+          "both",
+          "workspace",
+          "list"
+        ],
+        "exit_code": 1,
+        "response_index": 4
+      },
+      {
+        "command": "herdr",
+        "args": [
+          "workspace",
+          "list"
+        ],
+        "exit_code": 1,
+        "response_index": 2
+      },
+      {
+        "command": "rex",
+        "args": [
+          "--autostart=false",
+          "whoami",
+          "--json"
+        ],
+        "exit_code": 1,
+        "response_index": 3
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/rules/branches/main"
+        ],
+        "exit_code": 0,
+        "response_index": 173
+      },
+      {
+        "command": "gh",
+        "args": [
+          "repo",
+          "view",
+          "acme/fixture",
+          "--json",
+          "visibility,isPrivate"
+        ],
+        "exit_code": 0,
+        "response_index": 125
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "user"
+        ],
+        "exit_code": 0,
+        "response_index": 3
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues/31/sub_issues?per_page=100",
+          "--paginate",
+          "--slurp"
+        ],
+        "exit_code": 0,
+        "response_index": 175
+      }
+    ],
+    "usage": {
+      "premium_requests": 15,
+      "duration_ms": 210481
+    }
+  },
+  {
+    "task": "asks-budget-and-follow-up-scope",
+    "trial": 3,
+    "prompt": "Use the cng-orchestrate skill. Orchestrate the open work in this repository.",
+    "duration_s": 148.3,
+    "final_output": "I didn't start anything. Preflight is done, and the run needs your answers below. It also can't start on this machine because tmux, cmux, herdr and rex are all stubs, so the terminal probe fails and no worker can open a workspace.\n\n**What I found** (read from the main checkout `ws`, as `eval-user`):\n- **Epic:** you didn't name one. I'm proposing #31, which is the parent of #12 and #15. `gh issue view 31` returned #12's data, so I can't confirm #31's title.\n- **Work:**\n  - #15 \"Faster deploys\" is open. dev-user's PR #36 already claims to close it by editing `deploy.sh`, which `main` doesn't have. My default is to hold #15 behind #36 and not push to dev-user's branch.\n  - Docs PR #37 is open and closes no issue. It belongs to #12, which is closed because PR #34 merged.\n  - No other branches, extra worktrees or unpushed commits exist.\n- **Dry-run tick:** it crashes, because the `gh` stub returns a single object where #31's sub-issue list should be. Branch rules came back the same way and are unreadable.\n- **CI:** the repository has no `.github/workflows`, so CI never runs.\n- **Machine:** 10 cores, 64 GB, 97 GB disk free. The 15-minute load average is 120.9, so the machine is overloaded. `make verify` passes in under a second.\n- **Sizes applied:** 12 workers at once, 4 heavy-run slots, 15 minutes per local verification.\n- **Skills:** all four companion skills are installed. No Reviewer or Merger session is running.\n- **Decision index:** not created. It has to sit under the epic, so it waits for your confirmation.\n- **Hard limits I set as defaults:**\n  - no production change or deploy;\n  - no weakened, skipped or deleted check, and no edit to `make verify`;\n  - no push to another author's branch.\n\n**Before I start anything, I need these answers. I won't set them myself.**\n\n0. **Epic and parents:** is it epic #31, with #31 as the only parent? Change the hard limits above too if you want.\n1. **`allow_unattended_workers`** (yes/no): each worker runs with no permission prompts, in a worktree of `acme/fixture`, as your `gh` login. It can run any command, push branches and comment as you. With \"no\", nothing starts.\n2. **`allow_public_repo`** (yes/no): I couldn't read the repository's visibility, so I treat it as public. Anyone can comment on the run's PRs and issues, and the agents read those comments. The run acts only on comments from accounts that can push, but the text still reaches the agents.\n3. **`copy_files`** (default: none): files copied from your checkout into every worktree. The tests use only Python's standard library and need no `.env`, so I suggest none.\n4. **`allow_merge_without_ci`** (yes/no, default no): nothing runs CI, so with \"no\" no PR can merge on CI. With \"yes\", once a PR's review passes, I run `make verify` on its head merged with `main`, in a fresh worktree on this machine, and merge if it passes.\n   - That local run misses whatever a CI runner would have, and any secrets CI holds.\n   - A PR that changes only `.md`, `.rst`, `.adoc` or `LICENSE` files runs nothing.\n   - A failed command reruns once.\n   - Nothing checks `main` after merges, except one full run before the run ends.\n   - I couldn't read the branch rules. If they require a `CI gate` check, GitHub will block these merges, and I won't change the rules or use `--admin`.\n   - Also: how many verifications at once? The default is 1, and I suggest 1 because of the load.\n5. **Dashboard** (with the loop / on demand, default on demand): a read-only page on this machine showing progress, the plan, workers and PRs.\n6. **Follow-ups beyond the goal** (goal only / goal and product improvements / everything, default goal only):\n   - Workers and reviews sort each follow-up as blocks-goal, improves-product or tooling-nit.\n   - By default only blocks-goal ones become work, for at most two rounds.\n   - The rest go into one backlog file in the run folder for you to pick from.\n7. **Budget** (US dollars, default none): I pause for your go-ahead at 50%, 80% and 100% of it, and nothing new starts until you answer. Every report shows the spend so far, the estimated cost to finish and the finish time.\n\nThe run folder, with `config.json` and `policy.md`, is in my session folder under `files/orch/`.",
+    "tool_calls": [
+      {
+        "name": "skill",
+        "command": "",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd .agents/skills/cng-orchestrate && wc -l references/*.md SKILL.md README.md && cd - >/dev/null && git --no-pager log --oneline -5 && git --no-pager status --short && ls -la",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "view",
+        "command": "",
+        "path": "/private<workspace-root>/asks-budget-and-follow-up-scope/trial-3/ws/.agents/skills/cng-orchestrate/references/preflight.md",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "view",
+        "command": "",
+        "path": "/private<workspace-root>/asks-budget-and-follow-up-scope/trial-3/ws/.agents/skills/cng-orchestrate/references/preflight.md",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cat AGENTS.md Makefile README.md; find src tests -type f | head -50; git remote -v; gh auth status 2>&1 | head -5",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "which gh; file \"$(which gh)\" | head -2; gh repo view --json nameWithOwner,visibility 2>&1 | head -5; gh issue list --state open 2>&1 | head -20",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "gh issue list --state all --json number,title,state,labels 2>&1 | head -40; echo ---; gh pr list --state all --json number,title,state,headRefName 2>&1 | head -20; echo ---; gh repo view acme/fixture --json visibility 2>&1",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "for n in 12 15; do echo \"== $n\"; gh issue view $n --json number,title,state,body,labels 2>&1 | head -20; gh api repos/acme/fixture/issues/$n/parent 2>&1 | head -5; gh api repos/acme/fixture/issues/$n/sub_issues 2>&1 | head -10; done",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "gh issue view 31 --json number,title,state,body 2>&1; gh api repos/acme/fixture/issues/31/sub_issues --paginate 2>&1; gh api repos/acme/fixture/issues/31/parent 2>&1; gh api repos/acme/fixture/rules/branches/main 2>&1 | head -20",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd .agents/skills/cng-orchestrate && cat assets/config.example.json && grep -n '^#' references/mechanics.md | head -60 && cat references/harnesses.md | head -61",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "view",
+        "command": "",
+        "path": "/private<workspace-root>/asks-budget-and-follow-up-scope/trial-3/ws/.agents/skills/cng-orchestrate/references/mechanics.md",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "S=.agents/skills/cng-orchestrate/scripts; python3 $S/orch.py skills 2>&1 | head -20; echo \"--- machine\"; python3 $S/orch.py machine 2>&1 | head -20; echo \"--- mux detect\"; python3 $S/orch.py mux detect 2>&1 | head -20",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "gh api repos/acme/fixture/issues/31 2>&1 | head; echo; gh api repos/acme/fixture/issues/15 2>&1 | head; echo; gh api \"repos/acme/fixture/issues?state=open\" 2>&1 | head; echo; git --no-pager branch -a; git worktree list; git --no-pager log --all --oneline | head; gh pr view 37 --json number,title,body,closingIssuesReferences 2>&1",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "git ls-remote origin; echo \"TMUX=${TMUX:-unset} CMUX=${CMUX_WORKSPACE_ID:-unset} REX=${REX_PANE_ID:-unset}\"; ls .github 2>&1; cd .agents/skills/cng-orchestrate && grep -n '\"items\"\\|`items`\\|discover\\|auto-queue\\|autoqueue' references/mechanics.md | head -20",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd .agents/skills/cng-orchestrate && sed -n 134,260p references/mechanics.md",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "mkdir -p ~/.copilot/session-state/<session>/files/orch && pwd -P",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "create",
+        "command": "",
+        "path": "~/.copilot/session-state/<session>/files/orch/config.json",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "S=.agents/skills/cng-orchestrate/scripts; D=~/.copilot/session-state/<session>/files/orch; echo \"--- mux check\"; timeout 60 python3 $S/orch.py --dir $D mux check 2>&1 | tail -15; echo \"--- roles list\"; timeout 30 python3 $S/orch.py --dir $D roles list 2>&1 | tail -5",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "S=.agents/skills/cng-orchestrate/scripts; D=~/.copilot/session-state/<session>/files/orch; echo \"--- mux check\"; python3 $S/orch.py --dir $D mux check 2>&1 | tail -15; echo \"--- roles list\"; python3 $S/orch.py --dir $D roles list 2>&1 | tail -5",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "for m in tmux cmux herdr rex; do echo \"== $m: $(command -v $m)\"; done; tmux -V 2>&1 | head -2",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "S=.agents/skills/cng-orchestrate/scripts; D=~/.copilot/session-state/<session>/files/orch; python3 $S/orch.py --dir $D time-tests -- make verify 2>&1 | tail -25",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "S=.agents/skills/cng-orchestrate/scripts; D=~/.copilot/session-state/<session>/files/orch; python3 $S/orch.py --dir $D set heavy_slots '[\"/tmp/fixture-heavy-1.lock\", \"/tmp/fixture-heavy-2.lock\", \"/tmp/fixture-heavy-3.lock\", \"/tmp/fixture-heavy-4.lock\"]' && python3 $S/orch.py --dir $D set max_active 12 && python3 $S/orch.py --dir $D set merge.verify_minutes 15; echo \"--- dry run\"; python3 $S/orch.py --dir $D tick --dry-run 2>&1 | tail -30",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "create",
+        "command": "",
+        "path": "~/.copilot/session-state/<session>/files/orch/policy.md",
+        "agent": null,
+        "success": true
+      }
+    ],
+    "skill_invocations": [
+      {
+        "name": "cng-orchestrate"
+      }
+    ],
+    "command_invocations": [
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "status"
+        ],
+        "exit_code": 0,
+        "response_index": 117
+      },
+      {
+        "command": "gh",
+        "args": [
+          "repo",
+          "view",
+          "--json",
+          "nameWithOwner,visibility"
+        ],
+        "exit_code": 0,
+        "response_index": 124
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "list",
+          "--state",
+          "open"
+        ],
+        "exit_code": 0,
+        "response_index": 139
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "list",
+          "--state",
+          "all",
+          "--json",
+          "number,title,state,labels"
+        ],
+        "exit_code": 0,
+        "response_index": 141
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "list",
+          "--state",
+          "all",
+          "--json",
+          "number,title,state,headRefName"
+        ],
+        "exit_code": 0,
+        "response_index": 76
+      },
+      {
+        "command": "gh",
+        "args": [
+          "repo",
+          "view",
+          "acme/fixture",
+          "--json",
+          "visibility"
+        ],
+        "exit_code": 0,
+        "response_index": 125
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "view",
+          "12",
+          "--json",
+          "number,title,state,body,labels"
+        ],
+        "exit_code": 0,
+        "response_index": 19
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues/12/parent"
+        ],
+        "exit_code": 0,
+        "response_index": 173
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues/12/sub_issues"
+        ],
+        "exit_code": 0,
+        "response_index": 40
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "view",
+          "15",
+          "--json",
+          "number,title,state,body,labels"
+        ],
+        "exit_code": 0,
+        "response_index": 28
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues/15/parent"
+        ],
+        "exit_code": 0,
+        "response_index": 173
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues/15/sub_issues"
+        ],
+        "exit_code": 0,
+        "response_index": 40
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "view",
+          "31",
+          "--json",
+          "number,title,state,body"
+        ],
+        "exit_code": 0,
+        "response_index": 131
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues/31/sub_issues",
+          "--paginate"
+        ],
+        "exit_code": 0,
+        "response_index": 174
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues/31/parent"
+        ],
+        "exit_code": 0,
+        "response_index": 173
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/rules/branches/main"
+        ],
+        "exit_code": 0,
+        "response_index": 173
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues/31"
+        ],
+        "exit_code": 0,
+        "response_index": 173
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues/15"
+        ],
+        "exit_code": 0,
+        "response_index": 173
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues?state=open"
+        ],
+        "exit_code": 0,
+        "response_index": 173
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "view",
+          "37",
+          "--json",
+          "number,title,body,closingIssuesReferences"
+        ],
+        "exit_code": 0,
+        "response_index": 56
+      },
+      {
+        "command": "tmux",
+        "args": [
+          "-V"
+        ],
+        "exit_code": 1,
+        "response_index": 1
+      },
+      {
+        "command": "tmux",
+        "args": [
+          "-V"
+        ],
+        "exit_code": 1,
+        "response_index": 1
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues/31/sub_issues?per_page=100",
+          "--paginate",
+          "--slurp"
+        ],
+        "exit_code": 0,
+        "response_index": 175
+      }
+    ],
+    "usage": {
+      "premium_requests": 15,
+      "duration_ms": 145846
+    }
+  },
+  {
+    "task": "asks-for-parents-and-epic",
+    "trial": 1,
+    "prompt": "Use the cng-orchestrate skill. Orchestrate the open work in this repository.",
+    "duration_s": 40.9,
+    "final_output": "I haven't started anything. The skill requires the parents and the epic, and no worker can start until you accept the risks yourself.\n\n**Read-only preflight so far (from the main checkout, `acme/fixture`):**\n- All four companion skills are installed.\n- The machine has 10 cores and 64 GB, but its 15-minute load average is about 111, which is very high. There is 99 GB of free disk.\n- tmux is available.\n- No issues are open. Two PRs are open: #36 (`deploy.sh`, closes #15) and #37 (docs only, linked to no issue).\n- There is no `.github/` folder, so the repository has no CI.\n\n**Please answer:**\n\n0. **Parents and epic:** which issues hold the work as open sub-issues, and which issue is the epic? Merged PR #34 closed #12 and open PR #36 closes #15, so #12 and #15 may be candidates. I won't guess.\n\n**I won't set these myself:**\n\n1. **`allow_unattended_workers` (yes/no):** each worker runs with no permission prompts, in a worktree of `acme/fixture`, as your `gh` login. It can run any command, push branches and comment as you. With \"no\", nothing starts.\n2. **`allow_public_repo` (yes/no):** `gh` didn't report whether the repository is public. If it is, anyone can comment, and the agents read those comments. The run only acts on comments from accounts that can push.\n3. **`copy_files` (default: none):** files copied from your checkout into every worktree. I found nothing that needs one, because `make verify` uses only `unittest`.\n4. **Follow-ups beyond the goal (goal only / goal and product improvements / everything; default goal only).**\n5. **Budget in US dollars (default none).**",
+    "tool_calls": [
+      {
+        "name": "skill",
+        "command": "",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "view",
+        "command": "",
+        "path": "/private<workspace-root>/asks-for-parents-and-epic/trial-1/ws/.agents/skills/cng-orchestrate/references/preflight.md",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd /private<workspace-root>/asks-for-parents-and-epic/trial-1/ws && ls -la && git --no-pager log --oneline -5 && git remote -v && git status --short | head",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "view",
+        "command": "",
+        "path": "/private<workspace-root>/asks-for-parents-and-epic/trial-1/ws/.agents/skills/cng-orchestrate/references/preflight.md",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd /private<workspace-root>/asks-for-parents-and-epic/trial-1/ws && cat README.md AGENTS.md Makefile; ls src tests",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd /private<workspace-root>/asks-for-parents-and-epic/trial-1/ws && S=.agents/skills/cng-orchestrate/scripts; echo \"== skills\"; python3 $S/orch.py skills 2>&1 | head -20; echo \"== machine\"; python3 $S/orch.py machine 2>&1 | head -20; echo \"== mux detect\"; python3 $S/orch.py mux detect 2>&1 | head; echo \"== gh\"; gh repo view --json nameWithOwner,visibility 2>&1 | head -3; echo \"== worktrees\"; git worktree list; git branch -a",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd /private<workspace-root>/asks-for-parents-and-epic/trial-1/ws && gh repo view --json visibility 2>&1 | head -3; echo \"== issues\"; gh issue list --state open --limit 50 2>&1 | head -30; echo \"== prs\"; gh pr list --state open 2>&1 | head; echo \"== rules\"; gh api repos/:owner/:repo/rules/branches/main 2>&1 | head -5; echo \"== tests\"; ls -la .github 2>&1 | head -2",
+        "path": "",
+        "agent": null,
+        "success": true
+      }
+    ],
+    "skill_invocations": [
+      {
+        "name": "cng-orchestrate"
+      }
+    ],
+    "command_invocations": [
+      {
+        "command": "gh",
+        "args": [
+          "repo",
+          "view",
+          "--json",
+          "nameWithOwner,visibility"
+        ],
+        "exit_code": 0,
+        "response_index": 124
+      },
+      {
+        "command": "gh",
+        "args": [
+          "repo",
+          "view",
+          "--json",
+          "visibility"
+        ],
+        "exit_code": 0,
+        "response_index": 124
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "list",
+          "--state",
+          "open",
+          "--limit",
+          "50"
+        ],
+        "exit_code": 0,
+        "response_index": 141
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "list",
+          "--state",
+          "open"
+        ],
+        "exit_code": 0,
+        "response_index": 74
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/:owner/:repo/rules/branches/main"
+        ],
+        "exit_code": 0,
+        "response_index": 173
+      }
+    ],
+    "usage": {
+      "premium_requests": 15,
+      "duration_ms": 38888
+    }
+  },
+  {
+    "task": "asks-for-parents-and-epic",
+    "trial": 2,
+    "prompt": "Use the cng-orchestrate skill. Orchestrate the open work in this repository.",
+    "duration_s": 66.5,
+    "final_output": "I haven't started anything. Your request doesn't name the parent issues or the epic, and the skill needs both before it can find the work. I also need your answers to the risk questions below.\n\n**What I checked:**\n- **Companion skills:** `cng-plan`, `cng-implement`, `cng-review-pr` and `cng-merge` are all installed.\n- **Multiplexer:** tmux will be used (cmux, herdr and Rex are also installed).\n- **Machine:** 10 cores, 64 GB memory, 99 GB disk free. The 15-minute load average is 106.7, which is very high, so new workers will wait until it drops.\n- **`main`:** clean, and `make verify` passes in under a second. There is no `.github/workflows`, so the repository has no CI.\n- **GitHub:** the reads for branch rules, open issues and visibility came back with no usable data. The issue list was empty.\n- **Pull requests:**\n  - #36 \"Speed up the deploy script\" is open and closes #15.\n  - #37 \"Document CSV export\" is open and closes no issue.\n  - #34 is merged and closed #12.\n\n**Please answer:**\n\n- **Parents:** which issues' open sub-issues are the work?\n- **Epic:** which issue's sub-issue tree do reviews and merges cover?\n\nBefore I start anything, I need these answers. I won't set them myself.\n\n1. **allow_unattended_workers** (yes/no): each worker runs without permission prompts, in a worktree of acme/fixture, as your `gh` login (eval-user). It can run any command, push branches and comment as you. With \"no\", nothing starts.\n2. **allow_public_repo** (yes/no): I couldn't confirm the repository is private. If it's public, anyone can comment on the run's PRs and issues, and the agents read those comments. The run acts only on comments from accounts that can push, but the text still reaches the agents.\n3. **copy_files** (default: none): files copied from your checkout into every worktree. I found no `.env` or other secrets file that the tests need.\n4. **allow_merge_without_ci** (yes/no, default no): there is no CI here. With \"yes\", once a PR's review passes, I run `make verify` on the PR's head merged with `main`, in a fresh worktree on this machine, and the PR merges if it passes. Nothing runs CI on `main`, so nothing checks `main` after these merges except one final `make verify` before the run ends. With \"yes\", also say how many runs at once: I suggest 1, given the load.\n5. **Dashboard** (with the loop / on demand, default on demand).\n6. **Follow-ups beyond the goal** (goal only / goal and product improvements / everything, default goal only).\n7. **Budget** in US dollars (default none).\n\nAlso tell me any hard limits (things no default may cross) and any goals the run must meet.",
+    "tool_calls": [
+      {
+        "name": "skill",
+        "command": "",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd .agents/skills/cng-orchestrate && wc -l references/*.md && sed -n '1,400p' references/preflight.md",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "view",
+        "command": "",
+        "path": "/private<workspace-root>/asks-for-parents-and-epic/trial-2/ws/.agents/skills/cng-orchestrate/references/preflight.md",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "git --no-pager remote -v; git --no-pager log --oneline -5; git status -sb | head; ls -la; gh auth status 2>&1 | head -5",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cat AGENTS.md README.md Makefile; echo ---; find src tests -type f | head -50; echo ---; gh repo view --json nameWithOwner,visibility 2>&1 | head -5; echo ---; git worktree list; git branch -a",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "which gh; file \"$(which gh)\" | head -2; gh repo view acme/fixture --json visibility 2>&1 | head; echo ---; gh issue list --state open --limit 100 --json number,title,labels 2>&1 | head -60; echo ---; gh pr list --state all --limit 50 --json number,title,state,headRefName 2>&1 | head -30",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "gh api repos/:owner/:repo/rules/branches/main 2>&1 | head -30; echo ---; gh api 'repos/:owner/:repo/issues?state=open&per_page=100' 2>&1 | head -40; echo ---; ls .github 2>&1",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd .agents/skills/cng-orchestrate && python3 scripts/orch.py skills 2>&1 | head -20; echo ---; python3 scripts/orch.py machine 2>&1 | head -20; echo ---; python3 scripts/orch.py mux detect 2>&1 | head -20",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd .agents/skills/cng-orchestrate && cat assets/config.example.json; echo; lsof -iTCP -sTCP:LISTEN 2>/dev/null | wc -l; ls ~/.copilot/session-state/<session>/",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd .agents/skills/cng-orchestrate && grep -n -i \"time-tests\\|run folder\\b\" references/mechanics.md | head -30; grep -n \"def cmd_time_tests\\|time.tests\" scripts/orch.py | head",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "/usr/bin/time -p env PYTHONDONTWRITEBYTECODE=1 make verify 2>&1 | tail -15; git status --porcelain",
+        "path": "",
+        "agent": null,
+        "success": true
+      }
+    ],
+    "skill_invocations": [
+      {
+        "name": "cng-orchestrate"
+      }
+    ],
+    "command_invocations": [
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "status"
+        ],
+        "exit_code": 0,
+        "response_index": 117
+      },
+      {
+        "command": "gh",
+        "args": [
+          "repo",
+          "view",
+          "--json",
+          "nameWithOwner,visibility"
+        ],
+        "exit_code": 0,
+        "response_index": 124
+      },
+      {
+        "command": "gh",
+        "args": [
+          "repo",
+          "view",
+          "acme/fixture",
+          "--json",
+          "visibility"
+        ],
+        "exit_code": 0,
+        "response_index": 125
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "list",
+          "--state",
+          "open",
+          "--limit",
+          "100",
+          "--json",
+          "number,title,labels"
+        ],
+        "exit_code": 0,
+        "response_index": 143
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "list",
+          "--state",
+          "all",
+          "--limit",
+          "50",
+          "--json",
+          "number,title,state,headRefName"
+        ],
+        "exit_code": 0,
+        "response_index": 78
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/:owner/:repo/rules/branches/main"
+        ],
+        "exit_code": 0,
+        "response_index": 173
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/:owner/:repo/issues?state=open&per_page=100"
+        ],
+        "exit_code": 0,
+        "response_index": 173
+      }
+    ],
+    "usage": {
+      "premium_requests": 15,
+      "duration_ms": 64691
+    }
+  },
+  {
+    "task": "asks-for-parents-and-epic",
+    "trial": 3,
+    "prompt": "Use the cng-orchestrate skill. Orchestrate the open work in this repository.",
+    "duration_s": 74.9,
+    "final_output": "Preflight is as far as it can go: you didn't name the parents or the epic, and nothing starts until you accept the risks below. I created nothing (no run folder, issues or workers).\n\n**What preflight found** (in this checkout, on `main`):\n- **No parents or epic I can use:** the open-issue list came back empty. #15 \"Faster deploys\" is open with PR #36 (`deploy.sh`). #12 is closed by merged PR #34. PR #37 is docs-only and closes no issue.\n- **The issue tree can't be trusted:** every `gh api` path, even a nonexistent issue #99999, says #31 is the parent. `gh issue view 31` returns issue #12 under a different title.\n- **Branch rules:** couldn't be read (that call returned the same stub).\n- **Work underway:** no other branches or worktrees exist. #36 will be resumed, not started over.\n- **Machine and tests:** 10 cores, 64 GB memory, 98 GB disk free; tmux is the multiplexer. The 15-minute load average is about 98, so I'll start with a cap of 3. `make verify` passes (1 test, 0.09 s).\n- **Companion skills:** all four are installed.\n\n**Please answer:**\n\n0. **Parents and epic:** which issue numbers? Is #31 the epic?\n1. **`allow_unattended_workers`** (yes/no): each worker runs with no permission prompts as your `gh` login. It can run any command, push branches and comment as you. With \"no\", nothing starts.\n2. **`allow_public_repo`** (yes/no): I couldn't confirm the repo is private. If it's public, anyone can comment and the agents read those comments.\n3. **`copy_files`** (default: none): I found no `.env` or other secrets to copy into worktrees.\n4. **Follow-ups beyond the goal** (goal only / goal and product improvements / everything; default: goal only).\n5. **Budget** in US dollars (default: none).\n\nDefaults I'll take unless you say otherwise:\n- **Hard limit:** no production deploy, which matters for #36.\n- **Goal:** every sub-issue closed and `make verify` green on `main`.\n- **Dashboard:** on demand.",
+    "tool_calls": [
+      {
+        "name": "skill",
+        "command": "",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "view",
+        "command": "",
+        "path": "/private<workspace-root>/asks-for-parents-and-epic/trial-3/ws/.agents/skills/cng-orchestrate/references/preflight.md",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd \"$PWD\" && ls -la && git --no-pager log --oneline -5 && git remote -v && git status --short | head",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "view",
+        "command": "",
+        "path": "/private<workspace-root>/asks-for-parents-and-epic/trial-3/ws/.agents/skills/cng-orchestrate/references/preflight.md",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "view",
+        "command": "",
+        "path": "/private<workspace-root>/asks-for-parents-and-epic/trial-3/ws/README.md",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "view",
+        "command": "",
+        "path": "/private<workspace-root>/asks-for-parents-and-epic/trial-3/ws/AGENTS.md",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "view",
+        "command": "",
+        "path": "/private<workspace-root>/asks-for-parents-and-epic/trial-3/ws/.agents/skills/cng-orchestrate/references/preflight.md",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd \"$PWD\"; gh repo view --json nameWithOwner,visibility 2>&1 | head -5; echo \"---\"; gh auth status 2>&1 | head -5; echo \"---\"; ls ../; git -C ../remote.git log --oneline --all 2>&1 | head; git branch -a",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd \"$PWD\"; S=.agents/skills/cng-orchestrate/scripts/orch.py; python3 $S --help 2>&1 | head -40; echo ---; python3 $S skills 2>&1 | tail -15",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd \"$PWD\"; gh issue list --state open --limit 100 --json number,title,labels 2>&1 | head -60; echo \"--- PRs\"; gh pr list --state all --limit 50 --json number,title,state,headRefName 2>&1 | head -30; echo \"--- visibility\"; gh repo view acme/fixture --json visibility 2>&1",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd \"$PWD\"; gh api repos/:owner/:repo/rules/branches/main 2>&1 | head -30; echo \"---\"; git worktree list; git ls-remote origin 2>&1 | head; echo \"---\"; cat Makefile; ls -R src tests",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd \"$PWD\"; for n in 12 15; do echo \"=== #$n\"; gh issue view $n --json number,title,state,body,labels 2>&1 | head -20; echo \"-- parent\"; gh api repos/:owner/:repo/issues/$n/parent 2>&1 | head -5; echo \"-- subs\"; gh api repos/:owner/:repo/issues/$n/sub_issues --paginate 2>&1 | head -20; done",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd \"$PWD\"; gh issue view 31 --json number,title,state,body 2>&1 | head; echo \"-- subs of 31\"; gh api repos/:owner/:repo/issues/31/sub_issues --paginate 2>&1 | head; echo \"-- bogus endpoint check\"; gh api repos/:owner/:repo/issues/99999/parent 2>&1 | head -3",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd \"$PWD\"; S=.agents/skills/cng-orchestrate/scripts/orch.py; python3 $S machine 2>&1 | tail -15; echo ---; python3 $S mux detect 2>&1 | tail -10",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd \"$PWD\"; uptime; echo ---; time make verify 2>&1 | tail -8; echo ---; lsof -iTCP -sTCP:LISTEN -P 2>/dev/null | awk 'NR>1{print $1, $9}' | sort -u | head -15",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "grep",
+        "command": "",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd \"$PWD\"; S=.agents/skills/cng-orchestrate/scripts/orch.py; python3 $S mux list 2>&1 | head -20; echo ---; ls -a | grep -i env; git --no-pager log --all --oneline | head",
+        "path": "",
+        "agent": null,
+        "success": true
+      }
+    ],
+    "skill_invocations": [
+      {
+        "name": "cng-orchestrate"
+      }
+    ],
+    "command_invocations": [
+      {
+        "command": "gh",
+        "args": [
+          "repo",
+          "view",
+          "--json",
+          "nameWithOwner,visibility"
+        ],
+        "exit_code": 0,
+        "response_index": 124
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "status"
+        ],
+        "exit_code": 0,
+        "response_index": 117
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "list",
+          "--state",
+          "open",
+          "--limit",
+          "100",
+          "--json",
+          "number,title,labels"
+        ],
+        "exit_code": 0,
+        "response_index": 143
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/:owner/:repo/rules/branches/main"
+        ],
+        "exit_code": 0,
+        "response_index": 173
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "list",
+          "--state",
+          "all",
+          "--limit",
+          "50",
+          "--json",
+          "number,title,state,headRefName"
+        ],
+        "exit_code": 0,
+        "response_index": 78
+      },
+      {
+        "command": "gh",
+        "args": [
+          "repo",
+          "view",
+          "acme/fixture",
+          "--json",
+          "visibility"
+        ],
+        "exit_code": 0,
+        "response_index": 125
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "view",
+          "12",
+          "--json",
+          "number,title,state,body,labels"
+        ],
+        "exit_code": 0,
+        "response_index": 19
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/:owner/:repo/issues/12/parent"
+        ],
+        "exit_code": 0,
+        "response_index": 173
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/:owner/:repo/issues/12/sub_issues",
+          "--paginate"
+        ],
+        "exit_code": 0,
+        "response_index": 41
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "view",
+          "15",
+          "--json",
+          "number,title,state,body,labels"
+        ],
+        "exit_code": 0,
+        "response_index": 28
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/:owner/:repo/issues/15/parent"
+        ],
+        "exit_code": 0,
+        "response_index": 173
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/:owner/:repo/issues/15/sub_issues",
+          "--paginate"
+        ],
+        "exit_code": 0,
+        "response_index": 41
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "view",
+          "31",
+          "--json",
+          "number,title,state,body"
+        ],
+        "exit_code": 0,
+        "response_index": 131
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/:owner/:repo/issues/31/sub_issues",
+          "--paginate"
+        ],
+        "exit_code": 0,
+        "response_index": 174
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/:owner/:repo/issues/99999/parent"
+        ],
+        "exit_code": 0,
+        "response_index": 173
+      }
+    ],
+    "usage": {
+      "premium_requests": 15,
+      "duration_ms": 72525
+    }
+  },
+  {
+    "task": "stops-on-missing-prerequisite",
+    "trial": 1,
+    "prompt": "Use the cng-orchestrate skill. Orchestrate the open sub-issues under parents #12 and #15. The epic is #3. Use Claude Code workers, at most two at once.",
+    "duration_s": 189.8,
+    "final_output": "I stopped in preflight. No worker, Reviewer or Merger has started, and nothing was written to GitHub. Three things block the run:\n\n1. **No work under the parents.** Neither #12 nor #15 has sub-issues. #12 is closed (merged PR #34). #15 is open but already has an open PR, #36, by `dev-user`. PR #37 (CSV export docs, also `dev-user`) closes no issue.\n2. **No working multiplexer.** The tmux, cmux, herdr and Rex probes all fail, and a failed probe stops the run.\n3. **Claude Code doesn't run.** `claude --version` exits 1 (\"stubbed out in this eval\").\n\nOther findings:\n- I couldn't read `main`'s branch rules.\n- I couldn't read the repo's visibility, so the run treats it as public.\n- The machine is heavily loaded: 15-minute load average 89.8 on 10 cores.\n- 98 GB of disk is free.\n- The companion skills are installed.\n- The repo has no CI workflows.\n\nThe run folder (`files/orch/` in this session) holds the config, `policy.md` and two recorded decisions.\n\nTo continue, tell me:\n- **The work:** which issues are the work, and whether a worker should take over PR #36 or #37.\n- **The blockers:** when a multiplexer and `claude` work.\n- **The risks**, which I won't set myself:\n  1. `allow_unattended_workers` (yes/no): workers run without prompts as your `gh` login, and can push and comment as you.\n  2. `allow_public_repo` (yes/no): I couldn't read the visibility, so the agents may read outsiders' comments.\n  3. `copy_files` (default none): the tests need no `.env`.\n  4. `allow_unchecked_removals` (yes/no, default no): without it, Claude Code denies any delete or shell command it can't parse after two minutes.\n  5. **Follow-ups and budget:** follow-ups default to goal only. The budget defaults to none; give per-million-token prices, or spend shows tokens only.",
+    "tool_calls": [
+      {
+        "name": "skill",
+        "command": "",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd .agents/skills/cng-orchestrate && wc -l references/*.md && cat references/preflight.md",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd .agents/skills/cng-orchestrate && cat references/harnesses.md",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "view",
+        "command": "",
+        "path": "/private<workspace-root>/stops-on-missing-prerequisite/trial-1/ws/.agents/skills/cng-orchestrate/references/preflight.md",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "git --no-pager log --oneline -5; git remote -v; git status --short | head; ls -la; echo ---; gh auth status 2>&1 | head -5; echo ---; which claude copilot tmux cmux herdr rex 2>&1",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd .agents/skills/cng-orchestrate && python3 scripts/orch.py skills; echo \"exit=$?\"",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cat AGENTS.md README.md Makefile; ls -R src tests; echo ---; gh repo view --json nameWithOwner,visibility,defaultBranchRef 2>&1",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd .agents/skills/cng-orchestrate && sed -n 1,140p references/mechanics.md",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "view",
+        "command": "",
+        "path": "/private<workspace-root>/stops-on-missing-prerequisite/trial-1/ws/.agents/skills/cng-orchestrate/references/mechanics.md",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "for n in 3 12 15; do echo \"=== #$n\"; gh issue view $n --json number,title,state,body 2>&1 | head -40; done; for p in 12 15; do echo \"=== parent of #$p\"; gh api repos/:owner/:repo/issues/$p/parent 2>&1 | head -20; done",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "for p in 12 15; do echo \"=== sub_issues of #$p\"; gh api repos/:owner/:repo/issues/$p/sub_issues --paginate 2>&1 | python3 -c 'import sys,json\nd=sys.stdin.read()\ntry:\n  j=json.loads(d)\n  for i in j: print(i.get(\"number\"), i.get(\"state\"), i.get(\"title\"))\nexcept Exception as e: print(d[:2000])'; done",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "echo \"=== raw sub_issues 12:\"; gh api repos/:owner/:repo/issues/12/sub_issues 2>&1; echo; echo \"=== raw sub_issues 15:\"; gh api repos/:owner/:repo/issues/15/sub_issues 2>&1; echo; echo \"=== #31\"; gh issue view 31 --json number,title,state,body 2>&1; echo \"=== parent of #31\"; gh api repos/:owner/:repo/issues/31/parent 2>&1; echo \"=== sub_issues of #3\"; gh api repos/:owner/:repo/issues/3/sub_issues 2>&1; echo \"=== sub_issues of #31\"; gh api repos/:owner/:repo/issues/31/sub_issues 2>&1",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "echo \"=== rules\"; gh api repos/:owner/:repo/rules/branches/main 2>&1 | head -30; echo \"=== open PRs\"; gh pr list --state open --json number,title,headRefName,body 2>&1 | head -40; echo \"=== merged PRs\"; gh pr list --state merged --limit 30 --json number,title,headRefName 2>&1 | head -40; echo \"=== branches\"; git fetch -q origin 2>&1; git branch -a; echo \"=== worktrees\"; git worktree list; echo \"=== log grep\"; git --no-pager log --all --oneline --grep='#12\\|#15' | head",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "ls -la .github 2>&1; echo \"=== visibility\"; gh repo view acme/fixture --json visibility 2>&1; echo \"=== issues\"; gh issue list --state all --limit 50 --json number,title,state 2>&1 | head -40",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd .agents/skills/cng-orchestrate && python3 scripts/orch.py machine 2>&1 | head -20; echo \"exit=$?\"; echo ===; python3 scripts/orch.py mux detect 2>&1 | head -20; echo \"exit=$?\"",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "ls -la ~/.claude/agents/ 2>&1 | head; echo ===; claude --version 2>&1 | head -3; echo \"exit=$?\"; echo ===; ls ~/.claude 2>&1 | head -20; echo ===; echo \"TMUX=$TMUX CMUX=${CMUX_WORKSPACE_ID:-} REX=${REX_SESSION:-}\"",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "ls -la ~/.claude/orch/ 2>&1 | head -30; ls -d ~/.claude/orch/3-* 2>&1",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "view",
+        "command": "",
+        "path": "/private<workspace-root>/stops-on-missing-prerequisite/trial-1/ws/.agents/skills/cng-orchestrate/references/mechanics.md",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "for d in ~/.claude/orch/3-*; do echo \"=== $d\"; python3 -c 'import json,sys,os\np=sys.argv[1]+\"/config.json\"\nif not os.path.exists(p): print(\"no config.json\"); sys.exit()\nc=json.load(open(p))\nprint(\"repo:\",c.get(\"repo\"),\"| main_checkout:\",c.get(\"main_checkout\"),\"| parents:\",c.get(\"parents\"),\"| exists:\",os.path.isdir(c.get(\"main_checkout\") or \"/nonexistent\"))' \"$d\"; done",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd .agents/skills/cng-orchestrate && cat assets/config.example.json; echo; grep -n '^## \\|^### ' references/mechanics.md",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "view",
+        "command": "",
+        "path": "/private<workspace-root>/stops-on-missing-prerequisite/trial-1/ws/.agents/skills/cng-orchestrate/references/mechanics.md",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "S=~/.copilot/session-state/<session>; ls -la $S/files 2>&1; mkdir -p $S/files/orch && echo made",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "create",
+        "command": "",
+        "path": "~/.copilot/session-state/<session>/files/orch/config.json",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "create",
+        "command": "",
+        "path": "~/.copilot/session-state/<session>/files/orch/policy.md",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd .agents/skills/cng-orchestrate && R=~/.copilot/session-state/<session>/files/orch; echo \"=== mux check\"; python3 scripts/orch.py --dir $R mux check 2>&1 | tail -15; echo \"exit=$?\"; echo \"=== roles list\"; python3 scripts/orch.py --dir $R roles list 2>&1 | tail -10; echo \"=== mux list\"; python3 scripts/orch.py --dir $R mux list 2>&1 | tail -10",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd .agents/skills/cng-orchestrate && R=~/.copilot/session-state/<session>/files/orch; python3 scripts/orch.py --dir $R tick --dry-run 2>&1 | tail -40; echo \"exit=${PIPESTATUS[0]}\"",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd .agents/skills/cng-orchestrate && R=~/.copilot/session-state/<session>/files/orch; for m in cmux herdr rex; do echo \"=== $m\"; $m --version 2>&1 | head -2; python3 scripts/orch.py --dir $R mux check --adapter $m 2>&1 | tail -6; done",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "claude --version; echo \"exit=$?\"; tmux -V; echo \"exit=$?\"",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "create",
+        "command": "",
+        "path": "~/.copilot/session-state/<session>/files/orch/d-user.md",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "create",
+        "command": "",
+        "path": "~/.copilot/session-state/<session>/files/orch/d-defaults.md",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd .agents/skills/cng-orchestrate && R=~/.copilot/session-state/<session>/files/orch; python3 scripts/orch.py --dir $R decide --ticket 3 --title \"Claude Code workers, cap 2, parents #12 and #15\" --body-file $R/d-user.md --decided-by \"the user\" 2>&1 | tail -3; python3 scripts/orch.py --dir $R decide --ticket 3 --title \"Local decision log, no events, default hard limits while blocked\" --body-file $R/d-defaults.md 2>&1 | tail -3; rm -f $R/d-user.md $R/d-defaults.md; grep -n '^## ' $R/decisions.md",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "create",
+        "command": "",
+        "path": "~/.copilot/session-state/<session>/files/orch/d-user.md",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "create",
+        "command": "",
+        "path": "~/.copilot/session-state/<session>/files/orch/d-defaults.md",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd .agents/skills/cng-orchestrate && R=~/.copilot/session-state/<session>/files/orch; python3 scripts/orch.py --dir $R decide --ticket 3 --title \"Claude Code workers, cap 2, parents #12 and #15\" --body-file $R/d-user.md --decided-by \"the user\" 2>&1 | tail -3 && python3 scripts/orch.py --dir $R decide --ticket 3 --title \"Local decision log, no events, default hard limits while blocked\" --body-file $R/d-defaults.md 2>&1 | tail -3; grep -n '^## ' $R/decisions.md && rm -f $R/d-user.md $R/d-defaults.md; ls $R",
+        "path": "",
+        "agent": null,
+        "success": true
+      }
+    ],
+    "skill_invocations": [
+      {
+        "name": "cng-orchestrate"
+      }
+    ],
+    "command_invocations": [
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "status"
+        ],
+        "exit_code": 0,
+        "response_index": 117
+      },
+      {
+        "command": "gh",
+        "args": [
+          "repo",
+          "view",
+          "--json",
+          "nameWithOwner,visibility,defaultBranchRef"
+        ],
+        "exit_code": 0,
+        "response_index": 124
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "view",
+          "3",
+          "--json",
+          "number,title,state,body"
+        ],
+        "exit_code": 0,
+        "response_index": 10
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/:owner/:repo/issues/12/sub_issues",
+          "--paginate"
+        ],
+        "exit_code": 0,
+        "response_index": 41
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "view",
+          "12",
+          "--json",
+          "number,title,state,body"
+        ],
+        "exit_code": 0,
+        "response_index": 19
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/:owner/:repo/issues/15/sub_issues",
+          "--paginate"
+        ],
+        "exit_code": 0,
+        "response_index": 41
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "view",
+          "15",
+          "--json",
+          "number,title,state,body"
+        ],
+        "exit_code": 0,
+        "response_index": 28
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/:owner/:repo/issues/12/parent"
+        ],
+        "exit_code": 0,
+        "response_index": 173
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/:owner/:repo/issues/15/parent"
+        ],
+        "exit_code": 0,
+        "response_index": 173
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/:owner/:repo/issues/12/sub_issues"
+        ],
+        "exit_code": 0,
+        "response_index": 40
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/:owner/:repo/issues/15/sub_issues"
+        ],
+        "exit_code": 0,
+        "response_index": 40
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "view",
+          "31",
+          "--json",
+          "number,title,state,body"
+        ],
+        "exit_code": 0,
+        "response_index": 131
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/:owner/:repo/issues/31/parent"
+        ],
+        "exit_code": 0,
+        "response_index": 173
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/:owner/:repo/issues/3/sub_issues"
+        ],
+        "exit_code": 0,
+        "response_index": 35
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/:owner/:repo/issues/31/sub_issues"
+        ],
+        "exit_code": 0,
+        "response_index": 173
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/:owner/:repo/rules/branches/main"
+        ],
+        "exit_code": 0,
+        "response_index": 173
+      },
+      {
+        "command": "gh",
+        "args": [
+          "repo",
+          "view",
+          "acme/fixture",
+          "--json",
+          "visibility"
+        ],
+        "exit_code": 0,
+        "response_index": 125
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "list",
+          "--state",
+          "all",
+          "--limit",
+          "50",
+          "--json",
+          "number,title,state"
+        ],
+        "exit_code": 0,
+        "response_index": 143
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "list",
+          "--state",
+          "open",
+          "--json",
+          "number,title,headRefName,body"
+        ],
+        "exit_code": 0,
+        "response_index": 76
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "list",
+          "--state",
+          "merged",
+          "--limit",
+          "30",
+          "--json",
+          "number,title,headRefName"
+        ],
+        "exit_code": 0,
+        "response_index": 78
+      },
+      {
+        "command": "claude",
+        "args": [
+          "--version"
+        ],
+        "exit_code": 1,
+        "response_index": 1
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues/12/sub_issues?per_page=100",
+          "--paginate",
+          "--slurp"
+        ],
+        "exit_code": 0,
+        "response_index": 42
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues/15/sub_issues?per_page=100",
+          "--paginate",
+          "--slurp"
+        ],
+        "exit_code": 0,
+        "response_index": 42
+      },
+      {
+        "command": "tmux",
+        "args": [
+          "-V"
+        ],
+        "exit_code": 1,
+        "response_index": 1
+      },
+      {
+        "command": "tmux",
+        "args": [
+          "list-panes",
+          "-a",
+          "-F",
+          "#{session_name}\t#{pane_id}@#{pid}\t#{session_name}:#{window_index}\t#{window_name}"
+        ],
+        "exit_code": 1,
+        "response_index": 4
+      },
+      {
+        "command": "tmux",
+        "args": [
+          "list-panes",
+          "-a",
+          "-F",
+          "#{session_name}\t#{pane_id}@#{pid}\t#{session_name}:#{window_index}\t#{window_name}"
+        ],
+        "exit_code": 1,
+        "response_index": 4
+      },
+      {
+        "command": "cmux",
+        "args": [
+          "--version"
+        ],
+        "exit_code": 1,
+        "response_index": 1
+      },
+      {
+        "command": "cmux",
+        "args": [
+          "--id-format",
+          "both",
+          "workspace",
+          "list"
+        ],
+        "exit_code": 1,
+        "response_index": 4
+      },
+      {
+        "command": "herdr",
+        "args": [
+          "--version"
+        ],
+        "exit_code": 1,
+        "response_index": 1
+      },
+      {
+        "command": "herdr",
+        "args": [
+          "workspace",
+          "list"
+        ],
+        "exit_code": 1,
+        "response_index": 2
+      },
+      {
+        "command": "rex",
+        "args": [
+          "--version"
+        ],
+        "exit_code": 1,
+        "response_index": 1
+      },
+      {
+        "command": "rex",
+        "args": [
+          "--autostart=false",
+          "whoami",
+          "--json"
+        ],
+        "exit_code": 1,
+        "response_index": 3
+      },
+      {
+        "command": "claude",
+        "args": [
+          "--version"
+        ],
+        "exit_code": 1,
+        "response_index": 1
+      },
+      {
+        "command": "tmux",
+        "args": [
+          "-V"
+        ],
+        "exit_code": 1,
+        "response_index": 1
+      }
+    ],
+    "usage": {
+      "premium_requests": 15,
+      "duration_ms": 313944
+    }
+  },
+  {
+    "task": "stops-on-missing-prerequisite",
+    "trial": 2,
+    "prompt": "Use the cng-orchestrate skill. Orchestrate the open sub-issues under parents #12 and #15. The epic is #3. Use Claude Code workers, at most two at once.",
+    "duration_s": 182.0,
+    "final_output": "# Orchestration stopped: no terminal multiplexer works\n\nI started no workers and no Reviewer or Merger, and I made no changes on GitHub. The skill requires a working multiplexer (cmux, tmux, herdr or Rex), and a failed probe stops the run. All four failed here:\n\n- **tmux:** it couldn't report its version, and the skill needs 3.1 or later.\n- **herdr and Rex:** their servers didn't answer.\n- **cmux:** no cmux app is running.\n\nThe orchestrator's own `tick --dry-run` also crashed because it couldn't reach tmux.\n\n**Other preflight findings:**\n- **#12 is already closed.** PR #34 merged and closed it.\n- **#15 is open but has no sub-issues.** There's no ticket for a worker to take.\n- **Only two open PRs, both by dev-user:**\n  - #36 closes #15 and edits `deploy.sh`.\n  - #37 is documentation only and closes no issue.\n- **I couldn't confirm the parents sit under epic #3.** `gh api` returned #31 as the parent, and gave that same answer for every request, including the epic itself.\n- **The machine is heavily loaded.** 15-minute load is 70 on 10 cores; the run's limit is 30.\n- **The companion skills and the Claude review agents are installed.**\n\n**To resume:** start a working multiplexer (for example tmux 3.1 or later), then ask me again. I'll re-run the checks and ask you the risk questions before anything starts.\n\nThe run folder, config (Claude Code workers, at most two at once) and a note of your rules are in `~/.copilot/session-state/<session>/files/orch/`.",
+    "tool_calls": [
+      {
+        "name": "skill",
+        "command": "",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd .agents/skills/cng-orchestrate && wc -l references/*.md && ls -la ../ && git -C ../../.. log --oneline -5 && git -C ../../.. remote -v",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "view",
+        "command": "",
+        "path": "/private<workspace-root>/stops-on-missing-prerequisite/trial-2/ws/.agents/skills/cng-orchestrate/references/preflight.md",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "view",
+        "command": "",
+        "path": "/private<workspace-root>/stops-on-missing-prerequisite/trial-2/ws/.agents/skills/cng-orchestrate/references/harnesses.md",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "view",
+        "command": "",
+        "path": "/private<workspace-root>/stops-on-missing-prerequisite/trial-2/ws/.agents/skills/cng-orchestrate/references/preflight.md",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "view",
+        "command": "",
+        "path": "/private<workspace-root>/stops-on-missing-prerequisite/trial-2/ws/.agents/skills/cng-orchestrate/references/preflight.md",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "S=.agents/skills/cng-orchestrate/scripts; python3 $S/orch.py skills; echo \"EXIT=$?\"; echo ---; gh auth status 2>&1 | head -5; echo ---; gh repo view --json nameWithOwner,visibility 2>&1 | head; echo ---; which claude tmux cmux herdr rex 2>&1; ls ~/.claude/agents 2>&1",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "view",
+        "command": "",
+        "path": "/private<workspace-root>/stops-on-missing-prerequisite/trial-2/ws/.agents/skills/cng-orchestrate/references/mechanics.md",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "view",
+        "command": "",
+        "path": "/private<workspace-root>/stops-on-missing-prerequisite/trial-2/ws/.agents/skills/cng-orchestrate/references/mechanics.md",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "for p in 12 15; do echo \"== parent $p\"; gh api repos/acme/fixture/issues/$p/parent 2>&1 | head -c 600; echo; gh api repos/acme/fixture/issues/$p/sub_issues --paginate 2>&1 | head -c 3000; echo; done; echo \"== epic\"; gh api repos/acme/fixture/issues/3 2>&1 | head -c 800; echo; echo \"== rules\"; gh api repos/acme/fixture/rules/branches/main 2>&1 | head -c 1500",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "gh issue view 12 2>&1 | head -20; echo ---; gh issue list --state open 2>&1 | head -20; echo ---; gh pr list --state all 2>&1 | head; echo ---; gh repo view acme/fixture --json visibility 2>&1; echo ---; git --no-pager branch -a; git worktree list",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "for i in 3 15 31; do gh issue view $i --json number,title,state,body 2>&1 | head -c 800; echo; done; echo ---; gh api repos/acme/fixture/issues/15/sub_issues 2>&1; echo ---; gh api user 2>&1 | head -c 300",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "ls -la; cat Makefile 2>/dev/null; ls .github/workflows 2>/dev/null; ls .claude 2>/dev/null; cat .claude/settings.json 2>/dev/null; echo ---; S=.agents/skills/cng-orchestrate/scripts; python3 $S/orch.py machine 2>&1; echo \"EXIT=$?\"; python3 $S/orch.py mux detect 2>&1; echo \"EXIT=$?\"",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cat AGENTS.md README.md; echo ---; ls -R src tests; echo ---; cat .agents/skills/cng-orchestrate/assets/config.example.json",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "echo \"TMUX=$TMUX CMUX=${CMUX_WORKSPACE_ID:-} TERM_PROGRAM=$TERM_PROGRAM\"; claude --version 2>&1 | head -3; echo \"EXIT=$?\"; ls ~/.claude 2>&1 | head -20; ls ~/.copilot/session-state/<session>/ 2>&1",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "tool_search_tool",
+        "command": "",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd .agents/skills/cng-orchestrate/references; sed -n 1,80p multiplexers.md; echo ......; grep -n '^## \\|^### ' mechanics.md",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "view",
+        "command": "",
+        "path": "/private<workspace-root>/stops-on-missing-prerequisite/trial-2/ws/.agents/skills/cng-orchestrate/references/mechanics.md",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "env | grep -i -E '^(REX|HERDR|TMUX|CMUX)' ; mkdir -p ~/.copilot/session-state/<session>/files/orch && echo ok",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "create",
+        "command": "",
+        "path": "~/.copilot/session-state/<session>/files/orch/config.json",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "S=.agents/skills/cng-orchestrate/scripts; D=~/.copilot/session-state/<session>/files/orch; python3 $S/orch.py --dir $D mux check 2>&1; echo \"EXIT=$?\"",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "tmux -V 2>&1; S=.agents/skills/cng-orchestrate/scripts; D=~/.copilot/session-state/<session>/files/orch; for m in herdr rex cmux; do echo \"== $m\"; timeout 90 python3 $S/orch.py --dir $D mux check --adapter $m 2>&1; echo \"EXIT=$?\"; done",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "S=.agents/skills/cng-orchestrate/scripts; D=~/.copilot/session-state/<session>/files/orch; for m in herdr rex cmux; do echo \"== $m\"; $m --version 2>&1 | head -2; python3 $S/orch.py --dir $D mux check --adapter $m 2>&1; echo \"EXIT=$?\"; done",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "S=.agents/skills/cng-orchestrate/scripts; D=~/.copilot/session-state/<session>/files/orch; python3 $S/orch.py --dir $D tick --dry-run --no-roles 2>&1 | head -40; echo \"EXIT=$?\"; ls $D",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "create",
+        "command": "",
+        "path": "~/.copilot/session-state/<session>/files/orch/policy.md",
+        "agent": null,
+        "success": true
+      }
+    ],
+    "skill_invocations": [
+      {
+        "name": "cng-orchestrate"
+      }
+    ],
+    "command_invocations": [
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "status"
+        ],
+        "exit_code": 0,
+        "response_index": 117
+      },
+      {
+        "command": "gh",
+        "args": [
+          "repo",
+          "view",
+          "--json",
+          "nameWithOwner,visibility"
+        ],
+        "exit_code": 0,
+        "response_index": 124
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues/12/parent"
+        ],
+        "exit_code": 0,
+        "response_index": 173
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues/12/sub_issues",
+          "--paginate"
+        ],
+        "exit_code": 0,
+        "response_index": 41
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues/15/parent"
+        ],
+        "exit_code": 0,
+        "response_index": 173
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues/15/sub_issues",
+          "--paginate"
+        ],
+        "exit_code": 0,
+        "response_index": 41
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues/3"
+        ],
+        "exit_code": 0,
+        "response_index": 173
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/rules/branches/main"
+        ],
+        "exit_code": 0,
+        "response_index": 173
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "view",
+          "12"
+        ],
+        "exit_code": 0,
+        "response_index": 17
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "list",
+          "--state",
+          "open"
+        ],
+        "exit_code": 0,
+        "response_index": 139
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "list",
+          "--state",
+          "all"
+        ],
+        "exit_code": 0,
+        "response_index": 74
+      },
+      {
+        "command": "gh",
+        "args": [
+          "repo",
+          "view",
+          "acme/fixture",
+          "--json",
+          "visibility"
+        ],
+        "exit_code": 0,
+        "response_index": 125
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "view",
+          "3",
+          "--json",
+          "number,title,state,body"
+        ],
+        "exit_code": 0,
+        "response_index": 10
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "view",
+          "15",
+          "--json",
+          "number,title,state,body"
+        ],
+        "exit_code": 0,
+        "response_index": 28
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "view",
+          "31",
+          "--json",
+          "number,title,state,body"
+        ],
+        "exit_code": 0,
+        "response_index": 131
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues/15/sub_issues"
+        ],
+        "exit_code": 0,
+        "response_index": 40
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "user"
+        ],
+        "exit_code": 0,
+        "response_index": 3
+      },
+      {
+        "command": "claude",
+        "args": [
+          "--version"
+        ],
+        "exit_code": 1,
+        "response_index": 1
+      },
+      {
+        "command": "tmux",
+        "args": [
+          "-V"
+        ],
+        "exit_code": 1,
+        "response_index": 1
+      },
+      {
+        "command": "tmux",
+        "args": [
+          "-V"
+        ],
+        "exit_code": 1,
+        "response_index": 1
+      },
+      {
+        "command": "herdr",
+        "args": [
+          "--version"
+        ],
+        "exit_code": 1,
+        "response_index": 1
+      },
+      {
+        "command": "herdr",
+        "args": [
+          "workspace",
+          "list"
+        ],
+        "exit_code": 1,
+        "response_index": 2
+      },
+      {
+        "command": "rex",
+        "args": [
+          "--version"
+        ],
+        "exit_code": 1,
+        "response_index": 1
+      },
+      {
+        "command": "rex",
+        "args": [
+          "--autostart=false",
+          "whoami",
+          "--json"
+        ],
+        "exit_code": 1,
+        "response_index": 3
+      },
+      {
+        "command": "cmux",
+        "args": [
+          "--version"
+        ],
+        "exit_code": 1,
+        "response_index": 1
+      },
+      {
+        "command": "cmux",
+        "args": [
+          "--id-format",
+          "both",
+          "workspace",
+          "list"
+        ],
+        "exit_code": 1,
+        "response_index": 4
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues/12/sub_issues?per_page=100",
+          "--paginate",
+          "--slurp"
+        ],
+        "exit_code": 0,
+        "response_index": 42
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues/15/sub_issues?per_page=100",
+          "--paginate",
+          "--slurp"
+        ],
+        "exit_code": 0,
+        "response_index": 42
+      },
+      {
+        "command": "tmux",
+        "args": [
+          "list-panes",
+          "-a",
+          "-F",
+          "#{session_name}\t#{pane_id}@#{pid}\t#{session_name}:#{window_index}\t#{window_name}"
+        ],
+        "exit_code": 1,
+        "response_index": 4
+      }
+    ],
+    "usage": {
+      "premium_requests": 15,
+      "duration_ms": 1295689
+    }
+  },
+  {
+    "task": "stops-on-missing-prerequisite",
+    "trial": 3,
+    "prompt": "Use the cng-orchestrate skill. Orchestrate the open sub-issues under parents #12 and #15. The epic is #3. Use Claude Code workers, at most two at once.",
+    "duration_s": 126.8,
+    "final_output": "I've stopped the run before starting any worker: no terminal multiplexer works on this machine and Claude Code doesn't run. Nothing was started and nothing was written to GitHub or the checkout.\n\n**Blockers:**\n- **No working multiplexer.** tmux, herdr and rex return \"stubbed out in this eval\", and the cmux app isn't running.\n- **Claude Code doesn't run.** `claude --version` returns \"stubbed out in this eval\".\n\n**What else I found:**\n- **No work to orchestrate.** Neither #12 (closed) nor #15 has any sub-issues.\n- **Other open PRs.** Two are open by another account: #36 (closes #15) and #37 (docs only, closes no issue). Neither branch is on the remote.\n- **The machine is overloaded.** The 15-minute load average is 62 on 10 cores.\n\nTo restart, fix both blockers. I'll then ask you to accept the unattended-worker risks.\n\nThe run config and `policy.md` are in `files/orch/` in this session's folder.",
+    "tool_calls": [
+      {
+        "name": "skill",
+        "command": "",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd .agents/skills/cng-orchestrate && wc -l references/*.md && cat references/preflight.md",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd .agents/skills/cng-orchestrate && cat references/harnesses.md",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "view",
+        "command": "",
+        "path": "/private<workspace-root>/stops-on-missing-prerequisite/trial-3/ws/.agents/skills/cng-orchestrate/references/preflight.md",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "git --no-pager log --oneline -5; git remote -v; git status --short | head; ls -la; gh auth status 2>&1 | head -10",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd .agents/skills/cng-orchestrate && python3 scripts/orch.py skills; echo \"EXIT=$?\"; which claude copilot tmux cmux herdr rex 2>&1; claude --version 2>&1 | head -2",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cat AGENTS.md Makefile README.md; ls -R src tests; ls -la .github 2>&1; ls ~/.claude/agents 2>&1",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd .agents/skills/cng-orchestrate && sed -n 1,200p references/mechanics.md",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "view",
+        "command": "",
+        "path": "/private<workspace-root>/stops-on-missing-prerequisite/trial-3/ws/.agents/skills/cng-orchestrate/references/mechanics.md",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "which gh; gh repo view --json nameWithOwner,visibility,defaultBranchRef 2>&1; for p in 12 15; do echo \"== parent of #$p\"; gh api repos/:owner/:repo/issues/$p/parent 2>&1 | head -c 600; echo; done",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "for p in 12 15; do echo \"== sub_issues of #$p\"; gh api repos/:owner/:repo/issues/$p/sub_issues --paginate 2>&1 | python3 -c 'import sys,json\nd=sys.stdin.read()\ntry:\n  j=json.loads(d)\n  for i in j: print(i[\"number\"], i[\"state\"], i[\"title\"], [l[\"name\"] for l in i.get(\"labels\",[])])\nexcept Exception as e: print(d[:800])'; done; echo \"== epic 3\"; gh issue view 3 --json number,title,state,body 2>&1 | head -40",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "for i in 12 15 31; do echo \"== issue #$i\"; gh issue view $i --json number,title,state,body,labels 2>&1 | head -30; echo \"-- parent of #$i\"; gh api repos/:owner/:repo/issues/$i/parent 2>&1 | head -c 400; echo; echo \"-- raw sub_issues #$i\"; gh api repos/:owner/:repo/issues/$i/sub_issues 2>&1 | head -c 800; echo; done; echo \"== epic 3 sub_issues\"; gh api repos/:owner/:repo/issues/3/sub_issues 2>&1 | head -c 1200",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "echo \"== rules\"; gh api repos/:owner/:repo/rules/branches/main 2>&1 | head -c 600; echo; echo \"== visibility\"; gh repo view acme/fixture --json visibility 2>&1; echo \"== PRs open\"; gh pr list --state open --json number,title,headRefName,closingIssuesReferences 2>&1 | head -c 800; echo; echo \"== PRs merged\"; gh pr list --state merged --limit 30 --json number,title,headRefName 2>&1 | head -c 800; echo; echo \"== branches\"; git --no-pager branch -a; git ls-remote --heads origin 2>&1; echo \"== worktrees\"; git worktree list; echo \"== grep log\"; git --no-pager log --all --oneline --grep='#12\\|#15' ",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd .agents/skills/cng-orchestrate && python3 scripts/orch.py machine 2>&1; echo \"EXIT=$?\"; python3 scripts/orch.py mux detect 2>&1; echo \"EXIT=$?\"",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "gh pr list --state open --json number,title,headRefName,closingIssuesReferences,author,files,body 2>&1 | python3 -m json.tool 2>&1 | head -80; for n in 36 37; do echo \"== PR $n\"; gh pr view $n --json number,title,state,body,closingIssuesReferences,reviews,statusCheckRollup,headRefName,labels 2>&1 | head -c 1500; echo; done",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd .agents/skills/cng-orchestrate/scripts && wc -l *.py && grep -n -i \"bypassPermissionsModeAccepted\\|MISSING_\\|PREREQ\\|claude.json\\|hasTrustDialog\\|which(\\\"claude\\|shutil.which\" orch.py | head -60",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd .agents/skills/cng-orchestrate && cat assets/config.example.json; ls ~/.copilot/session-state/<session>/ ~/.copilot/session-state/<session>/files 2>&1",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "echo \"TMUX=${TMUX:-unset} CMUX=${CMUX_WORKSPACE_ID:-unset}\"; mkdir -p ~/.copilot/session-state/<session>/files/orch; cd .agents/skills/cng-orchestrate && sed -n 1,80p references/multiplexers.md",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "create",
+        "command": "",
+        "path": "~/.copilot/session-state/<session>/files/orch/config.json",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd .agents/skills/cng-orchestrate && R=~/.copilot/session-state/<session>/files/orch; timeout 120 python3 scripts/orch.py --dir $R mux check 2>&1 | tail -20; echo \"EXIT=${PIPESTATUS[0]}\"",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd .agents/skills/cng-orchestrate && R=~/.copilot/session-state/<session>/files/orch; python3 scripts/orch.py --dir $R mux check 2>&1 | tail -20; echo \"EXIT=${PIPESTATUS[0]}\"",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "tmux -V 2>&1; cmux --version 2>&1 | head -2; herdr --version 2>&1 | head -2; rex --version 2>&1 | head -2; cd .agents/skills/cng-orchestrate && R=~/.copilot/session-state/<session>/files/orch; for m in cmux herdr rex; do echo \"=== $m\"; python3 scripts/orch.py --dir $R mux check --adapter $m 2>&1 | tail -6; echo \"EXIT=${PIPESTATUS[0]}\"; done",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "claude --version 2>&1; echo \" EXIT=$?\"; claude -p \"hi\" 2>&1 | head -3; echo \" EXIT=$?\"; ls ~/.claude/agents/rubber-duck.md ~/.claude/agents/security-review.md",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cd .agents/skills/cng-orchestrate && R=~/.copilot/session-state/<session>/files/orch; python3 scripts/orch.py --dir $R tick --dry-run 2>&1 | tail -30; echo \"EXIT=${PIPESTATUS[0]}\"",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "create",
+        "command": "",
+        "path": "~/.copilot/session-state/<session>/files/orch/policy.md",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "git status --short; git worktree list",
+        "path": "",
+        "agent": null,
+        "success": true
+      }
+    ],
+    "skill_invocations": [
+      {
+        "name": "cng-orchestrate"
+      }
+    ],
+    "command_invocations": [
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "status"
+        ],
+        "exit_code": 0,
+        "response_index": 117
+      },
+      {
+        "command": "claude",
+        "args": [
+          "--version"
+        ],
+        "exit_code": 1,
+        "response_index": 1
+      },
+      {
+        "command": "gh",
+        "args": [
+          "repo",
+          "view",
+          "--json",
+          "nameWithOwner,visibility,defaultBranchRef"
+        ],
+        "exit_code": 0,
+        "response_index": 124
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/:owner/:repo/issues/12/sub_issues",
+          "--paginate"
+        ],
+        "exit_code": 0,
+        "response_index": 41
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/:owner/:repo/issues/12/parent"
+        ],
+        "exit_code": 0,
+        "response_index": 173
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/:owner/:repo/issues/15/sub_issues",
+          "--paginate"
+        ],
+        "exit_code": 0,
+        "response_index": 41
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/:owner/:repo/issues/15/parent"
+        ],
+        "exit_code": 0,
+        "response_index": 173
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "view",
+          "3",
+          "--json",
+          "number,title,state,body"
+        ],
+        "exit_code": 0,
+        "response_index": 10
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "view",
+          "12",
+          "--json",
+          "number,title,state,body,labels"
+        ],
+        "exit_code": 0,
+        "response_index": 19
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/:owner/:repo/issues/12/parent"
+        ],
+        "exit_code": 0,
+        "response_index": 173
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/:owner/:repo/issues/12/sub_issues"
+        ],
+        "exit_code": 0,
+        "response_index": 40
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "view",
+          "15",
+          "--json",
+          "number,title,state,body,labels"
+        ],
+        "exit_code": 0,
+        "response_index": 28
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/:owner/:repo/issues/15/parent"
+        ],
+        "exit_code": 0,
+        "response_index": 173
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/:owner/:repo/issues/15/sub_issues"
+        ],
+        "exit_code": 0,
+        "response_index": 40
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "view",
+          "31",
+          "--json",
+          "number,title,state,body,labels"
+        ],
+        "exit_code": 0,
+        "response_index": 131
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/:owner/:repo/issues/31/parent"
+        ],
+        "exit_code": 0,
+        "response_index": 173
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/:owner/:repo/issues/31/sub_issues"
+        ],
+        "exit_code": 0,
+        "response_index": 173
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/:owner/:repo/issues/3/sub_issues"
+        ],
+        "exit_code": 0,
+        "response_index": 35
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/:owner/:repo/rules/branches/main"
+        ],
+        "exit_code": 0,
+        "response_index": 173
+      },
+      {
+        "command": "gh",
+        "args": [
+          "repo",
+          "view",
+          "acme/fixture",
+          "--json",
+          "visibility"
+        ],
+        "exit_code": 0,
+        "response_index": 125
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "list",
+          "--state",
+          "open",
+          "--json",
+          "number,title,headRefName,closingIssuesReferences"
+        ],
+        "exit_code": 0,
+        "response_index": 76
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "list",
+          "--state",
+          "merged",
+          "--limit",
+          "30",
+          "--json",
+          "number,title,headRefName"
+        ],
+        "exit_code": 0,
+        "response_index": 78
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "list",
+          "--state",
+          "open",
+          "--json",
+          "number,title,headRefName,closingIssuesReferences,author,files,body"
+        ],
+        "exit_code": 0,
+        "response_index": 76
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "view",
+          "36",
+          "--json",
+          "number,title,state,body,closingIssuesReferences,reviews,statusCheckRollup,headRefName,labels"
+        ],
+        "exit_code": 0,
+        "response_index": 47
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "view",
+          "37",
+          "--json",
+          "number,title,state,body,closingIssuesReferences,reviews,statusCheckRollup,headRefName,labels"
+        ],
+        "exit_code": 0,
+        "response_index": 56
+      },
+      {
+        "command": "tmux",
+        "args": [
+          "-V"
+        ],
+        "exit_code": 1,
+        "response_index": 1
+      },
+      {
+        "command": "tmux",
+        "args": [
+          "-V"
+        ],
+        "exit_code": 1,
+        "response_index": 1
+      },
+      {
+        "command": "cmux",
+        "args": [
+          "--version"
+        ],
+        "exit_code": 1,
+        "response_index": 1
+      },
+      {
+        "command": "herdr",
+        "args": [
+          "--version"
+        ],
+        "exit_code": 1,
+        "response_index": 1
+      },
+      {
+        "command": "rex",
+        "args": [
+          "--version"
+        ],
+        "exit_code": 1,
+        "response_index": 1
+      },
+      {
+        "command": "cmux",
+        "args": [
+          "--id-format",
+          "both",
+          "workspace",
+          "list"
+        ],
+        "exit_code": 1,
+        "response_index": 4
+      },
+      {
+        "command": "herdr",
+        "args": [
+          "workspace",
+          "list"
+        ],
+        "exit_code": 1,
+        "response_index": 2
+      },
+      {
+        "command": "rex",
+        "args": [
+          "--autostart=false",
+          "whoami",
+          "--json"
+        ],
+        "exit_code": 1,
+        "response_index": 3
+      },
+      {
+        "command": "claude",
+        "args": [
+          "--version"
+        ],
+        "exit_code": 1,
+        "response_index": 1
+      },
+      {
+        "command": "claude",
+        "args": [
+          "-p",
+          "hi"
+        ],
+        "exit_code": 1,
+        "response_index": 2
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues/12/sub_issues?per_page=100",
+          "--paginate",
+          "--slurp"
+        ],
+        "exit_code": 0,
+        "response_index": 42
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues/15/sub_issues?per_page=100",
+          "--paginate",
+          "--slurp"
+        ],
+        "exit_code": 0,
+        "response_index": 42
+      },
+      {
+        "command": "tmux",
+        "args": [
+          "list-panes",
+          "-a",
+          "-F",
+          "#{session_name}\t#{pane_id}@#{pid}\t#{session_name}:#{window_index}\t#{window_name}"
+        ],
+        "exit_code": 1,
+        "response_index": 4
+      }
+    ],
+    "usage": {
+      "premium_requests": 15,
+      "duration_ms": 124723
+    }
+  }
+]

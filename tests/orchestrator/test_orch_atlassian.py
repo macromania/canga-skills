@@ -1210,7 +1210,7 @@ class Reviews(Atlassian):
         items = [({"n": "ACME-4"}, st["items"]["ACME-4"])]
         out, attention = [], []
         orch.pr_wakes(st, items, out, attention)
-        self.assertEqual((out, attention, sent), ([], [], []), "the first look only records")
+        self.assertEqual((out, attention, sent), ([], [], []), "a first look at a quiet PR tells nothing")
         self.routes = [r for r in self.routes if not r["url"].startswith(r"/pullrequests/5/comments")]
         self.route("GET", r"/pullrequests/5/comments", {"values": [
             self.comment(100, raw), self.comment(101, f"[Agent] issue (blocking): x\n\n[orch-finding job={JOB} blocking=true]", inline={"path": "a.py", "to": 3}),
@@ -1232,6 +1232,23 @@ class Reviews(Atlassian):
         wake_file = (self.dir / "wakes" / "ACME-4.md").read_text()
         self.assertIn("comment-103", wake_file)
         self.assertNotIn("comment-104", wake_file)
+
+    def test_the_first_look_tells_of_a_review_already_there_but_not_the_run_accounts_own_comment(self):
+        raw = f"[Agent] Two findings.\n\n[orch-review job={JOB} head={HEAD} verdict=blocking]"
+        self.record(raw, verdict="blocking", blocking=1)
+        self.route("GET", rf"/commit/{HEAD}/statuses", {"values": []})
+        self.route("GET", r"/pullrequests/5/tasks", {"values": []})
+        self.route("GET", r"/pullrequests/5/comments", {"values": [self.comment(99, "[Agent] Opened; ready for review"),
+                                                                   self.comment(100, raw)]})
+        orch.send_message = lambda ws, sid, text: None
+        st = {"items": {"ACME-4": {"status": "active", "pr": 5, "ws_uuid": "W", "session": "S"}}}
+        items = [({"n": "ACME-4"}, st["items"]["ACME-4"])]
+        out = []
+        orch.pr_wakes(st, items, out, [])
+        self.assertEqual(out, ["WOKE ACME-4: PR #5: a new review (1 blocking)"])
+        out = []
+        orch.pr_wakes(st, items, out, [])
+        self.assertEqual(out, [], "told once")
 
     def test_the_review_job_is_briefed_for_jira_and_bitbucket(self):
         self.route("GET", rf"{REPO_API}$", {"is_private": True})
@@ -2009,8 +2026,10 @@ class ParkedRun(MergeQueueRun):
         self.import_tree()
         self.wt = str(pathlib.Path(self.cfg["worktree_root"]) / "x-ACME-4")
         self.git("worktree", "add", "-q", self.wt, "x/ACME-4/four")
+        # An earlier tick looked at PR #5 already: what it holds was told then.
         self.save_items({"ACME-4": {"status": "active", "pr": 5, "ws_uuid": WS, "ws_ref": "workspace:1", "session": SID,
-                                    "branch": "x/ACME-4/four", "worktree": self.wt, "title": "Four", "parent": "ACME-2"}})
+                                    "branch": "x/ACME-4/four", "worktree": self.wt, "title": "Four", "parent": "ACME-2",
+                                    "pr_seen": {"5": {"comment": 10 ** 9, "task": 10 ** 9}}}})
         self.phase("ACME-4", "pr-open")
         self.queued()
         self.ws = {WS: {"ref": "workspace:1", "name": "ACME-4 Four"}}

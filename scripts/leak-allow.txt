@@ -18,3 +18,5 @@ noreply@anthropic\.com
 ^Co-authored-by: ([A-Za-z0-9-]+) <2471683\+\1@users\.noreply\.github\.com>\s*$
 # Test fixtures: PR numbers chosen to contain "404" (tests/orchestrator/test_orch_run.py).
 PR #(?:404|3404)\b
+# Eval output: an issue number an agent made up to probe the mocked `gh` (evals/cng-orchestrate/results/2026-12-15-msc).
+nonexistent issue #99999\b

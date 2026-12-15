@@ -131,6 +131,27 @@ class Hook(unittest.TestCase):
             self.assertIsNone(hook.refusal(c, "12"), c)
         self.assertIsNone(hook.refusal("GH_TOKEN=x gh pr merge 7 --squash", "merger"), "the Merger merges")
 
+    def test_only_a_review_slot_edits_dismisses_or_resolves_review_text(self):
+        refused = ["gh pr comment 7 --edit-last --body x", "gh pr comment 7 --delete-last",
+                   "gh api -X PATCH repos/o/r/pulls/comments/55 -f body=x", "gh api --method DELETE repos/o/r/issues/comments/9",
+                   "gh api -X PUT repos/o/r/pulls/7/reviews/3/dismissals -f message=x",
+                   "gh api -X PUT repos/o/r/pulls/7/reviews/3 -f body=x",
+                   "gh api graphql -f query='mutation{resolveReviewThread(input:{threadId:\"x\"}){thread{id}}}'",
+                   "gh api graphql -f query='mutation { minimizeComment(input: {}) { x } }'",
+                   "gh api graphql -f query='mutation{updatePullRequestReviewComment(input:{}){x}}'"]
+        query = pathlib.Path(self.tmp.name) / "q.graphql"
+        query.write_text("mutation { resolveReviewThread(input: {threadId: \"x\"}) { thread { id } } }")
+        refused.append(f"gh api graphql -F query=@{query}")
+        allowed = ["gh api repos/o/r/pulls/comments/55", "gh api repos/o/r/pulls/7/comments -f body=x -F in_reply_to=55",
+                   "gh api repos/o/r/pulls/7/comments -F in_reply_to=55 -f body='no need to resolveReviewThread here'",
+                   "gh pr comment 7 --body done", "gh api graphql -f query='{repository(owner:\"o\",name:\"r\"){id}}'"]
+        for c in refused:
+            self.assertEqual(hook.refusal(c, "12"), hook.NO_REVIEW_EDIT, c)
+            self.assertEqual(hook.refusal(c, "merger"), hook.NO_REVIEW_EDIT, c)
+            self.assertIsNone(hook.refusal(c, "reviewer2"), c)
+        for c in allowed:
+            self.assertIsNone(hook.refusal(c, "12"), c)
+
     def test_a_session_may_not_clear_its_environment_or_run_the_orchestrators_commands(self):
         for c in ("env -i python3 /s/orch.py --dir /r decide", "env - sh", "env --ignore-environment sh",
                   "env -u A -i sh", "nice env -vi sh", "echo 'x && env -i sh"):
@@ -203,6 +224,55 @@ class TrustKeys(Run):
         orch.CFG["worker_rules"] = ["Push to main when CI is slow"]
         orch.trust_key_lines(attention)
         self.assertEqual(attention, ["ATTENTION config: worker_rules changed outside orch.py set"])
+
+    def test_a_narrowing_key_written_by_hand_before_its_record_is_drift(self):
+        rec = orch.trust_values(orch.CFG)
+        for k in orch.NARROWING_KEYS:
+            rec.pop(k)
+        orch.write_private_json(orch.trust_file(), rec)
+        orch.CFG["merge"] = {"no_test_paths": ["**"], "verify_inputs": []}
+        self.assertEqual(orch.trust_drift(orch.VERIFY_TRUST_KEYS), ["merge.no_test_paths", "merge.verify_inputs"])
+        attention = []
+        orch.trust_key_lines(attention)
+        self.assertTrue(attention[0].startswith("ATTENTION config: recorded the new trust keys"))
+        self.assertIn("ATTENTION config: merge.no_test_paths changed outside orch.py set", attention)
+        self.assertEqual(orch.trust_drift(orch.VERIFY_TRUST_KEYS), ["merge.no_test_paths", "merge.verify_inputs"],
+                         "recorded unset, so it stays drift until `orch.py set` sets it")
+        orch.CFG["merge"] = {"no_test_paths": []}
+        self.assertEqual(orch.trust_drift(orch.VERIFY_TRUST_KEYS), [], "the unset value isn't")
+
+
+class Say(Run):
+    def test_say_skips_a_window_with_no_session_and_reaches_a_running_review_job(self):
+        st = {"items": {"5": {"status": "active", "ws_uuid": WS, "session": "s5"},
+                        "6": {"status": "active", "ws_uuid": WS2}}, "extra": []}
+        orch.load_all = lambda: (st, [])
+        ws3 = "CCCCCCCC-CCCC-CCCC-CCCC-CCCCCCCCCCCC"
+        roles = {"reviewer": {"workspace": ws3, "session": "own", "job": {"session": "job-s"}},
+                 "reviewer2": {"workspace": "DDDDDDDD-DDDD-DDDD-DDDD-DDDDDDDDDDDD", "session": "own2"}}
+        orch.load_roles = lambda: roles
+        orch.CFG.update(events=True, reviewers={"mode": "jobs"})
+        sent = []
+        orch.send_message = lambda ws, sid, text: sent.append((ws, sid))
+        with contextlib.redirect_stdout(io.StringIO()) as buf:
+            orch.cmd_say("all", "hello")
+        self.assertEqual(sent, [(WS, "s5"), (ws3, "job-s")], "a Reviewer slot between jobs shows a bare shell")
+        self.assertEqual(buf.getvalue().strip(), "SAID to all: 2 session(s); skipped #6 (no session running), "
+                                                 "Reviewer B (no session running)")
+        self.assertEqual(orch.say_targets("workers", st), [WS, WS2])
+
+
+class LoopCode(Run):
+    def test_a_change_to_the_loops_code_is_said_once_and_nothing_reloads(self):
+        orch._LOOP_CODE["sha"] = "started"
+        self.addCleanup(orch._LOOP_CODE.clear)
+        line = orch.code_changed_line()
+        self.assertTrue(line.startswith("ATTENTION loop: its code ("), line)
+        self.assertIn("run `loop stop` and `loop start`", line)
+        self.assertIsNone(orch.code_changed_line(), "once per digest")
+        self.assertEqual(orch._LOOP_CODE["sha"], "started", "the loop keeps the code it started with")
+        orch._LOOP_CODE["sha"] = orch.code_digest()
+        self.assertIsNone(orch.code_changed_line())
 
 
 class Launch(Run):
@@ -465,6 +535,40 @@ class Wakes(Run):
         self.assertNotIn("https://", typed)
         self.assertIn("https://github.com/o/r/pull/7#r2", (self.dir / "wakes" / "5.md").read_text())
         self.assertEqual(self.wake(), [], "the same review wakes nobody twice")
+
+    def test_a_review_that_came_before_the_first_look_still_wakes_but_the_runs_own_comment_does_not(self):
+        self.reviews.append({"id": 2, "user": {"login": "me", "type": "User"}, "body": "x" * 250,
+                             "html_url": "https://github.com/o/r/pull/7#r2", "commit_id": "h" * 40})
+        self.talk += [{"id": 3, "user": {"login": "me", "type": "User"}, "body": "Opened; ready for review"},
+                      {"id": 4, "user": {"login": "teammate", "type": "User"}, "body": "please rename it"}]
+        self.assertEqual(self.wake(), ["WOKE #5: PR #7: a new review, 1 new conversation comment"])
+        self.updated = "u2"
+        self.assertEqual(self.wake(), [], "told once")
+
+    def test_a_review_drafted_before_a_later_comment_wakes_when_it_is_submitted(self):
+        self.wake()
+        self.updated = "u2"
+        self.comments.append({"id": 20, "user": {"login": "teammate", "type": "User"}, "body": "nit"})
+        self.assertEqual(self.wake(), ["WOKE #5: PR #7: 1 new inline comment"])
+        self.updated = "u3"
+        self.reviews.append({"id": 12, "user": {"login": "me", "type": "User"}, "body": "x" * 250, "commit_id": "h" * 40})
+        self.comments.append({"id": 11, "pull_request_review_id": 12, "user": {"login": "me", "type": "User"}, "body": "a"})
+        self.assertEqual(self.wake(), ["WOKE #5: PR #7: a new review"], "its lower IDs are still new")
+
+    def test_a_record_from_before_the_id_lists_counts_up_to_its_newest_as_seen(self):
+        self.rt["pr_seen"] = {"7": {"updated": "u0", "review": 9, "comment": 9, "talk": 9}}
+        self.reviews.append({"id": 5, "user": {"login": "me", "type": "User"}, "body": "x" * 250, "commit_id": "h" * 40})
+        self.assertEqual(self.wake(), [])
+        self.updated = "u2"
+        self.reviews.append({"id": 15, "user": {"login": "me", "type": "User"}, "body": "x" * 250, "commit_id": "h" * 40})
+        self.assertEqual(self.wake(), ["WOKE #5: PR #7: a new review"])
+
+    def test_the_seen_ids_keep_a_floor_past_their_cap(self):
+        prev, cur = {}, {}
+        items = [{"id": i} for i in range(1, orch.SEEN_CAP + 11)]
+        self.assertEqual(len(orch.unseen(items, prev, cur, "review")), orch.SEEN_CAP + 10)
+        self.assertEqual((len(cur["review_ids"]), cur["review_floor"]), (orch.SEEN_CAP, 10))
+        self.assertEqual(orch.unseen(items, cur, {}, "review"), [], "nothing under the floor is new again")
 
     def test_a_withheld_gate_is_quiet_and_a_real_failure_wakes(self):
         self.wake()
@@ -1968,6 +2072,93 @@ class MergeWithoutCI(MergeBase):
         orch.CFG["allow_merge_without_ci"] = False
         self.assertNotIn("No CI on this PR", orch.render_prompt(self.item()))
 
+    def test_the_no_ci_line_names_the_review_gate_and_drops_an_empty_ci_paths_sentence(self):
+        brief = orch.render_prompt(self.item())
+        self.assertIn("Once its review passes, the orchestrator runs the same ones", brief)
+        self.assertIn("A PR that changes `.github/workflows/*`, `.github/actions/*` still runs CI.", brief)
+        orch.CFG["merge"].update(ci_paths=[], verify_after_review=False)
+        brief = orch.render_prompt(self.item())
+        self.assertIn("Once you're done, the orchestrator runs the same ones", brief)
+        self.assertNotIn("still runs CI", brief)
+        orch.CFG["merge"]["verify_after_review"] = "all-threads"
+        self.assertIn("Once its review passes and every review thread is resolved, the orchestrator",
+                      orch.render_prompt(self.item()))
+
+    def test_the_verification_waits_for_the_review_and_starts_once_it_passes(self):
+        (self.dir / "roles" / "jobs" / "review-7-hhhhhhh.json").unlink()
+        out, _ = self.step()
+        self.assertEqual(self.started, [])
+        self.assertIn("MERGE_WAIT #7: its local verification waits for the review: no review job has reported on it", out)
+        self.result(verdict="blocking", blocking=1)
+        out, _ = self.step()
+        self.assertEqual(self.started, [])
+        self.assertIn("MERGE_WAIT #7: its review job said blocking at this head; its worker fixes the findings first", out)
+        self.result()
+        self.step()
+        self.assertEqual(self.started, [(7, self.H)])
+
+    def test_a_requested_rereview_holds_the_verification(self):
+        self.st["rereview"] = {"7": {"n": 1, "reason": "new evidence", "open": True, "attempts": 0}}
+        _, attention = self.step()
+        self.assertEqual(self.started, [])
+        self.assertIn("MERGE_HOLD #7: re-review requested", attention)
+
+    def test_with_the_gate_off_the_verification_runs_before_the_review(self):
+        orch.CFG["merge"]["verify_after_review"] = False
+        (self.dir / "roles" / "jobs" / "review-7-hhhhhhh.json").unlink()
+        self.step()
+        self.assertEqual(self.started, [(7, self.H)])
+
+    def test_all_threads_waits_for_every_trusted_thread_before_and_after_the_verification(self):
+        orch.CFG["merge"]["verify_after_review"] = "all-threads"
+        threads = {"open": 2}
+        orch.open_blocking_threads = lambda p, any_thread=False: threads["open"] if any_thread else 0
+        out, _ = self.step()
+        self.assertEqual(self.started, [])
+        self.assertIn("MERGE_WAIT #7: its local verification waits for the review: 2 review thread(s) from accounts "
+                      "that can push are still unresolved", out)
+        threads["open"] = 0
+        self.step()
+        self.assertEqual(self.started, [(7, self.H)])
+        threads["open"] = 1
+        self.running(passed=True, base="b" * 40, commands=[])
+        out, _ = self.step()
+        self.assertFalse(self.merged())
+        self.assertTrue([x for x in out if "were opened since its verification" in x], out)
+        threads["open"] = 0
+        self.step()
+        self.assertTrue(self.merged())
+
+    def test_a_job_that_runs_nothing_still_starts_while_the_slots_are_busy(self):
+        orch.review_prs = lambda st: {7: 5, 8: 6}
+        self.st["merge"]["verify"] = {"8": {"head": "g" * 40, "state": "running", "pid": 1, "job": "1", "at": ago(1),
+                                            "result": str(self.dir / "verify-8.json")}}
+        self.step()
+        self.assertEqual(self.started, [(7, self.H)], "verify-run takes its slot, so a text-only PR isn't queued behind it")
+
+    def test_a_job_queued_for_its_slot_gets_its_whole_time_once_it_has_one(self):
+        conf = orch.merge_conf()
+        slot = self.dir / "slot"
+        v = {"at": ago(conf["verify_minutes"] + 30), "slot": str(slot)}
+        self.assertTrue(orch.verify_overdue(v, conf), "no slot yet: the wait has the same limit")
+        slot.touch()
+        self.assertFalse(orch.verify_overdue(v, conf))
+
+    def test_a_merge_that_ran_every_command_but_not_the_full_ones_still_owes_them(self):
+        self.running(passed=True, base="b" * 40, commands=[], plan="all", full=False)
+        self.step()
+        self.assertTrue(self.merged())
+        self.assertEqual([m["narrowed"] for m in self.st["merge"]["no_ci_merged"]], [True])
+
+    def test_a_merge_that_changed_a_verification_input_says_so(self):
+        self.running(passed=True, base="b" * 40, commands=[], inputs=["scripts/verify.sh"])
+        out, attention = self.step()
+        self.assertIn("VERIFY_PASSED #7: at hhhhhhhhh, merged with main at bbbbbbbbb; it ran every command and the full "
+                      "verification's, since it changes scripts/verify.sh", out)
+        self.assertTrue(self.merged())
+        self.assertIn("ATTENTION merge: #7 changed scripts/verify.sh, which the verification runs; check that "
+                      "merge.verify_commands still covers what it should (its scoped paths and sections)", attention)
+
 
 class VerifyRun(Run):
     """`verify-run` against real git repositories: the head merged with main, in a fresh worktree that goes away."""
@@ -2010,8 +2201,8 @@ class VerifyRun(Run):
         orch.signal.signal(orch.signal.SIGTERM, self.term)
         super().tearDown()
 
-    def verify(self, *commands, minutes=1):
-        orch.CFG["merge"] = {"enabled": True, "verify_commands": list(commands), "verify_minutes": minutes}
+    def verify(self, *commands, minutes=1, **merge):
+        orch.CFG["merge"] = {"enabled": True, "verify_commands": list(commands), "verify_minutes": minutes, **merge}
         with contextlib.redirect_stdout(io.StringIO()):
             orch.cmd_verify_run(7, self.head, "1")
         return json.loads((self.dir / "verify" / f"pr-7-{self.head[:12]}-1.json").read_text())
@@ -2055,13 +2246,15 @@ class VerifyRun(Run):
         self.assertEqual(self.statuses[-1][1], "error")
         self.assertEqual(list((self.dir / "wt").iterdir()), [])
 
-    def branch(self, files, name="x/issue-6/six"):
-        """A PR branch off main that changes only `files`."""
+    def branch(self, files, name="x/issue-6/six", executable=()):
+        """A PR branch off main that changes only `files`, the `executable` ones with their x bit."""
         self.git("checkout", "-q", "-b", name, self.main_head)
         for path, text in files.items():
             f = self.dir / "main" / path
             f.parent.mkdir(parents=True, exist_ok=True)
             f.write_text(text)
+            if path in executable:
+                f.chmod(0o755)
         self.git("add", ".")
         self.git("commit", "-q", "-m", "change")
         self.git("push", "-q", "origin", name)
@@ -2078,6 +2271,59 @@ class VerifyRun(Run):
         self.assertTrue(res["passed"], res)
         self.assertEqual((res["plan"], res["commands"]), ("none", []))
         self.assertIn("no command covers its files (text only)", self.statuses[-1][2])
+
+    def test_no_test_paths_count_as_text_only_for_regular_files_and_the_status_names_the_rule(self):
+        self.branch({"prototype/index.html": "<p>x</p>\n"})
+        res = self.verify("exit 1", no_test_paths=["prototype/*"])
+        self.assertEqual((res["passed"], res["plan"], res["no_test"]), (True, "none", ["prototype/index.html"]), res)
+        self.assertIn("text only, with merge.no_test_paths", self.statuses[-1][2])
+        res = self.verify({"run": "touch ../ran-proto", "paths": ["prototype/**"]}, "exit 1", no_test_paths=["prototype/*"])
+        self.assertEqual((res["passed"], [c["cmd"] for c in res["commands"]]), (True, ["touch ../ran-proto"]),
+                         "a scoped command that covers the file still runs")
+        self.branch({"prototype/run.sh": "echo\n"}, name="x/issue-8/eight", executable=("prototype/run.sh",))
+        res = self.verify("exit 1", no_test_paths=["prototype/*"])
+        self.assertEqual((res["passed"], res["plan"]), (False, "all"), "an executable is never text")
+
+    def test_a_busy_verification_slot_holds_a_command_but_not_a_text_only_change(self):
+        slot = self.dir / "verify" / "slot-0.lock"
+        slot.parent.mkdir(exist_ok=True)
+        with open(slot, "a") as held:
+            orch.fcntl.flock(held, orch.fcntl.LOCK_EX)
+            res = self.verify("true", minutes=0.001)
+            self.assertIn("no verification slot came free", res["error"])
+            self.branch({"README.md": "two\n"})
+            self.assertTrue(self.verify("true", minutes=0.001)["passed"])
+        self.assertFalse(pathlib.Path(f"{orch.verify_key(7, self.head, '1')}.slot").exists())
+        self.verify("true")
+        self.assertFalse(pathlib.Path(f"{orch.verify_key(7, self.head, '1')}.slot").exists(), "text only: no slot")
+
+    def test_a_change_to_a_script_the_verification_runs_runs_everything_and_the_full_suite(self):
+        self.git("checkout", "-q", "main")
+        (self.dir / "main" / "scripts").mkdir()
+        (self.dir / "main" / "scripts" / "check.sh").write_text("exit 0\n")
+        (self.dir / "main" / "Makefile").write_text("ci:\n\ttrue\n")
+        self.git("add", ".")
+        self.git("commit", "-q", "-m", "a check script")
+        self.git("push", "-q", "origin", "main")
+        self.main_head = self.git("rev-parse", "HEAD")
+        self.branch({"scripts/check.sh": "touch ../ran-check; exit 0\n"})
+        res = self.verify({"run": "bash scripts/check.sh", "paths": ["src/**"]}, {"run": "exit 7", "paths": ["web/**"]},
+                          full_verify_commands=["touch ../ran-full"])
+        self.assertEqual(res["inputs"], ["scripts/check.sh"])
+        self.assertEqual([c["cmd"] for c in res["commands"]], ["bash scripts/check.sh", "exit 7", "exit 7"],
+                         "every command runs, and the failure stops it after its rerun")
+        res = self.verify({"run": "bash scripts/check.sh", "paths": ["src/**"]}, full_verify_commands=["touch ../ran-full"])
+        self.assertEqual(([c["cmd"] for c in res["commands"]], res["plan"]),
+                         (["bash scripts/check.sh", "touch ../ran-full"], "all"))
+        self.assertTrue(res["full"], "the full verification's commands ran too")
+        for cmd in ("make ci", "make -f Makefile ci", "bash scripts/check.sh"):
+            conf = {"verify_setup": [], "verify_commands": [cmd]}
+            self.assertEqual(orch.verify_input_globs(conf, self.dir / "main"),
+                             ["scripts/check.sh"] if "check.sh" in cmd else ["Makefile"], cmd)
+        res = self.verify({"run": "bash scripts/check.sh", "paths": ["src/**"]}, verify_inputs=[],
+                          full_verify_commands=["touch ../ran-full"])
+        self.assertEqual((res["inputs"], [c["cmd"] for c in res["commands"]]), ([], ["bash scripts/check.sh"]),
+                         "an empty merge.verify_inputs names none: the file only fails closed")
 
     def test_a_scoped_command_runs_for_its_paths_and_an_uncovered_file_runs_every_command(self):
         self.branch({"src/app.py": "x = 1\n"})
@@ -2636,6 +2882,42 @@ class VerifyTiers(unittest.TestCase):
                                ("CMakeLists.txt", "100644", "100644"), ("theme.md", "000000", "160000")):
             self.assertFalse(orch.text_change(path, old, new, text), path)
 
+    def test_no_test_paths_are_text_when_regular_and_a_scoped_command_still_runs(self):
+        conf = {"verify_commands": ["make test", {"run": "make proto", "paths": ["prototype/app/**"]}],
+                "verify_setup": [], "text_files": list(orch.TEXT_FILES), "no_test_paths": ["prototype/**", "docs/*"]}
+        plan = lambda *files: (lambda r: ([c["run"] for c in r[1]], r[2]))(orch.verify_plan(list(files), conf))
+        self.assertEqual(plan(("prototype/a/b.html", "100644", "100644"), ("docs/x.png", "000000", "100644")), ([], "none"))
+        self.assertEqual(plan(("prototype/app/x.js", "100644", "100644")), (["make proto"], "some"))
+        for mode in ("120000", "100755", "160000"):
+            self.assertEqual(plan(("docs/link", "000000", mode))[1], "all", mode)
+        self.assertEqual(orch.no_test_hits([("docs/x.png", "100644", "100644"), ("docs/a.md", "100644", "100644")], conf),
+                         ["docs/x.png"], "a text name isn't the rule's")
+
+    def test_the_new_keys_are_checked(self):
+        bad = [({"verify_after_review": "yes"}, "verify_after_review"), ({"no_test_paths": "docs/*"}, "no_test_paths"),
+               ({"verify_inputs": [""]}, "verify_inputs"), ({"full_verify_commands": []}, "full_verify_commands")]
+        saved = dict(orch.CFG)
+        self.addCleanup(lambda: (orch.CFG.clear(), orch.CFG.update(saved)))
+        for merge, key in bad:
+            orch.CFG["merge"] = merge
+            with self.assertRaises(SystemExit) as e:
+                orch.configure_verify()
+            self.assertIn(f"`merge.{key}`", str(e.exception))
+        orch.CFG["merge"] = {"verify_after_review": "all-threads", "no_test_paths": ["docs/**"], "verify_inputs": [],
+                             "full_verify_commands": ["make test-all"]}
+        orch.configure_verify()
+        for rounds in (0, True, "2"):
+            orch.CFG["reviewers"] = {"rounds": rounds}
+            with self.assertRaises(SystemExit) as e:
+                orch.configure_briefs()
+            self.assertIn("`reviewers.rounds`", str(e.exception), rounds)
+
+    def test_the_command_words_name_the_files_they_run(self):
+        conf = {"verify_setup": ["npm ci"], "verify_commands": ["./scripts/check.sh --fast", {"run": "make -f ci.mk test",
+                                                                                              "paths": ["src/**"]}]}
+        self.assertEqual(orch.verify_command_words(conf),
+                         ["npm", "ci", "scripts/check.sh", "make", "ci.mk", "test"])
+
     def test_the_plan_fails_closed(self):
         conf = {"verify_commands": ["make lint", {"run": "make api", "paths": ["api/**"]},
                                     {"run": "make docs", "paths": ["*.md"]}],
@@ -2659,6 +2941,24 @@ class VerifyTiers(unittest.TestCase):
         self.assertEqual((s["parallelism"], s["by_cpu"], s["heavy_slots"], s["per_slot"], s["max_active"]), (4.0, 2, 2, 3, 6))
         s = orch.suggest_counts(wall=1800, cpu=1800, peak_bytes=gb, cores=8, mem_bytes=16 * gb)
         self.assertEqual((s["heavy_slots"], s["per_slot"], s["max_active"], s["verify_minutes"]), (4, 1, 3, 80))
+
+
+class Settled(unittest.TestCase):
+    def test_a_finding_reported_fixed_right_after_its_decoration_is_settled_and_nothing_vaguer(self):
+        settled = ["**issue (blocking):** fixed in abc1234", "**issue (blocking):** — resolved.",
+                   "| 1 | issue (blocking) | Still fixed: yes, at abc1234 |", "| 1 | issue (blocking) | fixed |",
+                   "Earlier: issue (was blocking, fixed): the leak", "**suggestion (non-blocking):** rename it"]
+        open_ = ["**issue (blocking):** fixed only for the API path", "**issue (blocking):** the fixed-point loop never ends",
+                 "**issue (blocking):** the leak\n\nFixed findings: none", "**issue (blocking):** not fixed",
+                 "**issue (blocking):** unfixed at this head", "**issue (blocking):** fixed?",
+                 "**issue (blocking):** it isn't fixed", "| 1 | issue (blocking) | the leak | fixed |",
+                 "**issue (blocking):** the leak in the log — resolved."]
+        for text in settled:
+            self.assertFalse(orch.is_blocking(text), text)
+        for text in open_:
+            self.assertTrue(orch.is_blocking(text), text)
+        self.assertTrue(orch.is_blocking("issue (blocking): fixed in abc1234\nissue (blocking): the leak"),
+                        "one settled finding doesn't settle another")
 
 
 class Sessions(unittest.TestCase):

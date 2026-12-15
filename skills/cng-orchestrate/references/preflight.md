@@ -203,9 +203,9 @@ read it from. On a run with `"tracker": "jira"` and `"forge": "bitbucket"`, read
        on your checklist instead.
     5. allow_merge_without_ci (yes/no, default no): each PR now runs CI just
        before it merges, and again after every rebase or fix. With "yes", once
-       a PR's worker is done, I run <commands> on the PR's head merged with
-       main, in a fresh worktree on this machine. The PR merges when those
-       pass and its review passes. No CI runs on the PR. A local run misses
+       a PR's worker is done and its review passes, I run <commands> on the
+       PR's head merged with main, in a fresh worktree on this machine. The
+       PR merges when those pass and its review still passes. No CI runs on the PR. A local run misses
        what only CI has: <e.g. "the Linux runner and the Postgres service">,
        and secrets CI holds that this machine doesn't. PRs that change CI
        itself (<ci_paths>) still run CI. <Either "main's CI runs after each
@@ -218,9 +218,12 @@ read it from. On a run with `"tracker": "jira"` and `"forge": "bitbucket"`, read
        Each run is a full install and test suite on this machine, so more at
        once merges faster but loads it harder. A PR that changes only text
        (<the text_files list, e.g. ".md, .rst, .adoc and LICENSE files">) runs
-       no command and takes no slot. <When you scope commands to paths: "<cmd>
-       runs only for <paths>; a file no scoped command covers runs every
-       command.">  A failed command reruns once; a pass then merges and goes
+       no command and takes no slot. <When the repository has files no test
+       reads, such as a prototype or image folder: "Should a PR that changes
+       only <paths> run no command either? A scoped command that covers one
+       still runs.">  <When you scope commands to paths: "<cmd> runs only for
+       <paths>; a file no scoped command covers runs every command.">  A
+       failed command reruns once; a pass then merges and goes
        in the backlog as a flaky check. Before the run ends, every command runs
        once on main.
     6. multiplexer adapter (yes/no), only when you wrote one: I wrote an
@@ -254,7 +257,9 @@ read it from. On a run with `"tracker": "jira"` and `"forge": "bitbucket"`, read
     `npm ci`, because the worktree starts empty. Write the number of runs at
     once as `merge.verify_slots`, or leave it out for 1. Suggest that number
     from step 7's `orch.py machine` reading. Don't suggest more than the run's
-    `heavy_slots`, because each run holds one of them. For a yes to the adapter, write `multiplexer`
+    `heavy_slots`, because each run holds one of them. Write the paths the user
+    agreed run no test as `merge.no_test_paths`, and leave it out otherwise.
+    For a yes to the adapter, write `multiplexer`
     and `multiplexer_sha256` (the digest `mux check` printed). Record the answer with `orch.py decide`, naming
     the user as who decided. An answer covers this run folder: a resumed run
     whose decisions already record it doesn't ask again. If a start later

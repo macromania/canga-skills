@@ -25,6 +25,7 @@ of the run's session variables, and `bb-review` or `bb-resolve` from a session t
 a running job. Any error lets the session carry on: a hook must never stop the work it observes.
 """
 
+import contextlib
 import json
 import os
 import re
@@ -45,6 +46,9 @@ MERGE_MAIN = "Never merge main into a branch. " + REBASE_HELP
 NO_MERGE = "Only the Merger or the orchestrator merges a PR in this run. Leave it open and say in your status that it's ready."
 NO_UPDATE = "No process updates a PR branch from main; the branch's author rebases it. " + REBASE_HELP
 NO_COPILOT = "Request no Copilot (AI) review: the run's Reviewer sessions review every PR."
+NO_REVIEW_EDIT = ("Only a review job edits, deletes or dismisses a review or a review comment, or resolves a review "
+                  "thread: the merge reads them as the reviewers and people wrote them. Reply on the thread or post a "
+                  "new comment instead.")
 NO_BB_MERGE = ("Only the orchestrator's merge step adds a PR to Bitbucket's merge queue or takes one out; a direct "
                "merge call merges at once when the queue isn't active. Leave the PR open and say in your status that "
                "it's ready.")
@@ -89,12 +93,19 @@ MAIN_REF = re.compile(r"^(?:[\w.-]+/)?main$|^FETCH_HEAD$|^refs/(?:heads|remotes/
 GH_VALUE_OPTIONS = {"-R", "--repo", "--hostname"}
 MERGE_API = re.compile(r"pulls/\d+/merge\b|\b(?:mergePullRequest|enablePullRequestAutoMerge)\b")
 UPDATE_API = re.compile(r"pulls/\d+/update-branch\b|\bupdatePullRequestBranch\b")
+# Every session signs in as the same account, so a worker could edit a reviewer's comment to read "fixed". REST paths
+# count only with a method that writes; the GraphQL mutations by name.
+REVIEW_EDIT_PATH = re.compile(r"(?:^|/)(?:pulls/comments/\d+|issues/comments/\d+|pulls/\d+/reviews/\d+(?:/dismissals)?)/?(?:$|\?)")
+REVIEW_EDIT_MUTATION = re.compile(
+    r"\b(?:updatePullRequestReview(?:Comment)?|deletePullRequestReview(?:Comment)?|dismissPullRequestReview|"
+    r"updateIssueComment|deleteIssueComment|resolveReviewThread|unresolveReviewThread|minimizeComment)\b")
 # Unreadable shell (an unclosed quote) is checked as plain text, across lines.
 RAW = (
     (re.compile(r"\bgh\b[\s\S]*?\bpr\s+merge\b|\bgh\b[\s\S]*?(?:pulls/\d+/merge\b|mergePullRequest|enablePullRequestAutoMerge)"), NO_MERGE),
     (re.compile(r"\bgh\b[\s\S]*?(?:\bpr\s+update-branch\b|pulls/\d+/update-branch\b|updatePullRequestBranch)"), NO_UPDATE),
     (re.compile(r"\bgit\b[\s\S]*?\bmerge\s+(?:\S+\s+)*(?:[\w.-]+/)?main\b"), MERGE_MAIN),
     (re.compile(r"\benv(?:\s+-\S*|\s+[A-Za-z_]\w*=\S*)*\s+(?:-\w*i\w*|-|--ignore-environment)(?=\s|$)"), NO_ENV_CLEAR),
+    (re.compile(r"\bgh\b[\s\S]*?" + REVIEW_EDIT_MUTATION.pattern), NO_REVIEW_EDIT),
 )
 
 
@@ -223,12 +234,45 @@ def git_refusal(args):
     return None
 
 
-def gh_refusal(args, merger):
+def gh_api_method(rest):
+    """The HTTP method a `gh api` call uses: its `-X`/`--method`, else POST with a field, else GET."""
+    for k, a in enumerate(rest):
+        if a in ("-X", "--method") and k + 1 < len(rest):
+            return rest[k + 1].upper()
+        if a.startswith("--method="):
+            return a.split("=", 1)[1].upper()
+        if a.startswith("-X") and len(a) > 2:
+            return a[2:].upper()
+    fields = ("-f", "-F", "--field", "--raw-field", "--input")
+    return "POST" if any(a in fields or a.startswith(tuple(f + "=" for f in fields[2:])) for a in rest) else "GET"
+
+
+def graphql_text(rest):
+    """What a `gh api graphql` call sends: its arguments, and the files its fields read (`query=@file`), as far as
+    they can be read. Empty for any other call: a REST body that names a mutation is text, not a mutation."""
+    if rest[:2] != ["api", "graphql"]:
+        return ""
+    parts = list(rest)
+    for k, a in enumerate(rest):
+        value = a.split("=", 1)[1] if "=" in a else ""
+        if a == "--input" and k + 1 < len(rest):
+            value = "@" + rest[k + 1]
+        if value.startswith("@") and value != "@-":
+            with contextlib.suppress(OSError):
+                with open(os.path.expanduser(value[1:]), errors="replace") as fh:
+                    parts.append(fh.read(1 << 20))
+    return " ".join(parts)
+
+
+def gh_refusal(args, merger, review_slot=False):
     i = 0
     while i < len(args) and args[i].startswith("-"):
         i += 2 if args[i] in GH_VALUE_OPTIONS else 1
     rest = args[i:]
     text = " ".join(rest)
+    if not review_slot and (rest[:2] == ["pr", "comment"] and any(a.startswith(("--edit-last", "--delete-last"))
+                                                                   for a in rest)):
+        return NO_REVIEW_EDIT
     if rest[:2] == ["pr", "merge"] and not merger:
         return NO_MERGE
     if rest[:2] == ["pr", "update-branch"]:
@@ -242,6 +286,10 @@ def gh_refusal(args, merger):
             return NO_UPDATE
         if re.search(r"requested_reviewers", text) and re.search(r"copilot", text, re.I):
             return NO_COPILOT
+        if not review_slot and (REVIEW_EDIT_MUTATION.search(graphql_text(rest)) or (
+                gh_api_method(rest) in ("PATCH", "PUT", "DELETE")
+                and any(REVIEW_EDIT_PATH.search(a) for a in rest if not a.startswith("-")))):
+            return NO_REVIEW_EDIT
     return None
 
 
@@ -350,7 +398,8 @@ def refusal(command, target, depth=0, bitbucket=None, run_dir="", notify=frozens
     parts = words_of(command)
     if parts is None:
         for pattern, reason in RAW:
-            if pattern.search(command) and not (merger and reason == NO_MERGE):
+            if pattern.search(command) and not (merger and reason == NO_MERGE) \
+                    and not (target in REVIEW_SLOTS and reason == NO_REVIEW_EDIT):
                 return reason
         return NO_NOTIFY if named_in_text(command, notify) else None
     for words in parts:
@@ -370,7 +419,7 @@ def refusal(command, target, depth=0, bitbucket=None, run_dir="", notify=frozens
         if name == "git":
             reason = git_refusal(args)
         elif name == "gh":
-            reason = gh_refusal(args, merger)
+            reason = gh_refusal(args, merger, target in REVIEW_SLOTS)
         elif depth < 3 and name in SHELLS and "-c" in args[:-1]:
             reason = refusal(args[args.index("-c") + 1], target, depth + 1, bitbucket, run_dir, notify)
         elif depth < 3 and name == "eval":
