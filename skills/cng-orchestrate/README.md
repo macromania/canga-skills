@@ -90,7 +90,14 @@ npx skills add macromania/canga-skills -g \
 5. **The tick.** It runs every 10 minutes, or only when something happens, with
    `events: true`. It restarts stalled sessions, deals reviews, rebases conflicts,
    watches budgets and disk, and wakes the orchestrator only for lines that need
-   judgment.
+   judgment. It also checks that work moves. These wake the orchestrator:
+   - a failed merge run nobody answered within 15 minutes;
+   - a wait that holds other tickets while worker slots sit free;
+   - nothing moving for 30 minutes.
+
+   A worker whose PR waits on it is nudged with the reason. A worker that thinks a
+   failure is a false alarm asks for a rerun with a `RERUN:` question, not in a
+   status note nobody reads.
 6. **Follow-ups.** Workers and reviews sort every follow-up as `blocks-goal`,
    `improves-product` or `tooling-nit`. By default only `blocks-goal` ones become
    work, for at most two rounds; the rest go in one backlog for you, an issue on a
@@ -270,6 +277,9 @@ A full run needs a disposable repository and remains a manual pilot.
 - **The loop runs the code it started with.** When the skill changes on disk
   during a run, the loop says so once and keeps going; restart it to use the
   new code.
+- **Progress is checked once per full tick.** A stall shows up within a tick of its
+  threshold, and `loop status` says `WATCH_STALE` when no full tick ran, as under
+  a low GitHub rate limit.
 - **A budget pause stops new work, not running work.** Sessions already running
   finish their step, and the spend is read once a tick, so a run can pass a
   checkpoint by what those sessions spend meanwhile. Under Claude Code, a dollar

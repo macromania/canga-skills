@@ -167,8 +167,8 @@ def session_commands(target, bitbucket):
 
 def orch_refusal(sub, allowed):
     may = ", ".join(sorted(allowed)) or "no orch.py command"
-    return (f"`orch.py {sub}` isn't one of this session's commands; it may run {may}. Say what you need in your status "
-            "note or a question file.")
+    return (f"`orch.py {sub}` isn't one of this session's commands; it may run {may}. Write what you need in your "
+            "question file: a status note reaches nobody.")
 
 
 def clears_environment(words):
@@ -449,6 +449,57 @@ def bitbucket_settings(run_dir, cfg=None):
     return bb if isinstance(bb, dict) else {}
 
 
+# The collection a `gh api` POST adds a comment to: an issue's conversation, or a PR's review comments.
+COMMENTS_PATH = re.compile(r"/?repos/([\w.-]+/[\w.-]+)/(?:issues|pulls)/(\d+)/comments")
+CREATED_URL = re.compile(r"https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)#(issuecomment|discussion_r)-?(\d+)")
+
+
+def posted_comment(command, text):
+    """The comment a worker's own command created, as {repo, pr, kind, id}, or None. The command, read as the shell
+    reads it, must run exactly one `gh` call besides `gh auth`, and that call must post: `gh pr comment`, or a `gh api`
+    POST to a comments collection. Only the created object counts: `gh pr comment` prints its new comment's address as
+    its whole last line, and `gh api` prints the created object, whose top-level `html_url` and `id` name it. A link
+    inside a body, a read, or anything else names nothing, so nobody else's comment is ever taken for the worker's."""
+    parts = words_of(command or "")
+    if parts is None:
+        return None
+    calls, posting = 0, []
+    for words in parts:
+        name, args = program(words)
+        if name != "gh":
+            continue
+        i = 0
+        while i < len(args) and args[i].startswith("-"):
+            i += 2 if args[i] in GH_VALUE_OPTIONS else 1
+        rest = args[i:]
+        if rest[:1] == ["auth"]:
+            continue
+        calls += 1
+        if rest[:2] == ["pr", "comment"]:
+            posting.append(("pr", None, rest[2] if len(rest) > 2 and rest[2].isdigit() else None))
+        elif rest[:1] == ["api"] and gh_api_method(rest) == "POST":
+            path = next((m for m in (COMMENTS_PATH.fullmatch(a) for a in rest[1:]) if m), None)
+            if path:
+                posting.append(("api", path.group(1), path.group(2)))
+    if calls != 1 or len(posting) != 1:
+        return None
+    how, repo, named = posting[0]
+    text = (text or "").strip()
+    if how == "pr":
+        url = CREATED_URL.fullmatch(text.splitlines()[-1].strip() if text else "")
+    else:
+        try:
+            obj = json.loads(text)
+        except ValueError:
+            return None
+        url = CREATED_URL.fullmatch(str(obj.get("html_url") or "")) if isinstance(obj, dict) else None
+        if url and (obj.get("id") != int(url.group(4)) or url.group(1) != repo):
+            url = None
+    if not url or (named and int(named) != int(url.group(2))):
+        return None
+    return {"repo": url.group(1), "pr": int(url.group(2)), "kind": url.group(3), "id": int(url.group(4))}
+
+
 def response_text(data):
     """The tool's own output in a PostToolUse payload, without its input: a PR address quoted in a command's
     `--body` must not count as the PR it opened."""
@@ -517,6 +568,11 @@ def main(argv, stdin, env, out):
         record["message"] = str(data.get("message") or "")[:200]
     elif event == "post-bash":
         bitbucket = bitbucket_settings(run_dir) is not None
+        posted = None if bitbucket else posted_comment(command, response_text(data))
+        if posted:
+            record["posted"] = posted
+            append(run_dir, target, record)
+            return 0
         if bitbucket:
             # The repository's own PR tool, whatever its name: a command that creates a PR.
             if not (re.search(r"\bcreate\b", command) and re.search(r"\b(?:pr|pull-?requests?)\b", command, re.I)):
