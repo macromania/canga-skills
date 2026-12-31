@@ -131,6 +131,31 @@ class Hook(unittest.TestCase):
             self.assertIsNone(hook.refusal(c, "12"), c)
         self.assertIsNone(hook.refusal("GH_TOKEN=x gh pr merge 7 --squash", "merger"), "the Merger merges")
 
+    def test_the_hook_records_only_the_comment_a_workers_command_created(self):
+        url = "https://github.com/o/r/pull/7#issuecomment-123"
+        posted = {"repo": "o/r", "pr": 7, "kind": "issuecomment", "id": 123}
+        cases = [
+            ("gh pr comment 7 --body-file f", url + "\n", posted),
+            ("export GH_TOKEN=$(gh auth token --user me); gh pr comment 7 -b 'see https://github.com/o/r/pull/7#issuecomment-9'",
+             url, posted),
+            ("gh api repos/o/r/issues/7/comments -f body=x", json.dumps({"id": 123, "html_url": url, "body": "x"}), posted),
+            ("gh api repos/o/r/issues/7/comments -f body=x",
+             json.dumps({"id": 5, "html_url": "https://github.com/o/r/pull/7#issuecomment-5", "body": url}),
+             {**posted, "id": 5}),
+            ("gh pr comment 7 -b x && echo done", url + "\ndone", None),
+            ("gh pr comment 8 -b x", url, None),
+            ("gh api repos/o/r/issues/7/comments/123", json.dumps({"id": 123, "html_url": url}), None),
+            ("gh api -X GET repos/o/r/issues/7/comments -f per_page=1", json.dumps({"id": 123, "html_url": url}), None),
+            ("gh pr comment 7 -b x; gh pr comment 7 -b y", url, None),
+            ("gh api repos/o/r/issues/comments/123 --jq .html_url # gh pr comment 7", url, None),
+            ("gh api repos/other/r/issues/7/comments -f body=x", json.dumps({"id": 123, "html_url": url}), None),
+        ]
+        for command, output, want in cases:
+            self.assertEqual(hook.posted_comment(command, output), want, command)
+        run_hook("post-bash", {"tool_input": {"command": "gh pr comment 7 --body-file f"}, "tool_response": {"stdout": url}},
+                 self.env)
+        self.assertEqual(self.events()[-1]["posted"], posted)
+
     def test_only_a_review_slot_edits_dismisses_or_resolves_review_text(self):
         refused = ["gh pr comment 7 --edit-last --body x", "gh pr comment 7 --delete-last",
                    "gh api -X PATCH repos/o/r/pulls/comments/55 -f body=x", "gh api --method DELETE repos/o/r/issues/comments/9",
@@ -569,6 +594,22 @@ class Wakes(Run):
         self.assertEqual(len(orch.unseen(items, prev, cur, "review")), orch.SEEN_CAP + 10)
         self.assertEqual((len(cur["review_ids"]), cur["review_floor"]), (orch.SEEN_CAP, 10))
         self.assertEqual(orch.unseen(items, cur, {}, "review"), [], "nothing under the floor is new again")
+
+    def test_a_comment_the_worker_posted_itself_wakes_nobody_and_anyone_elses_still_does(self):
+        self.wake()
+        events = self.dir / "events" / "5.ndjson"
+        events.parent.mkdir(exist_ok=True)
+        events.write_text(json.dumps({"event": "post-bash", "posted": {"repo": "o/r", "pr": 7, "kind": "issuecomment",
+                                                                        "id": 30}}) + "\n"
+                          + json.dumps({"event": "post-bash", "posted": {"repo": "other/r", "pr": 7,
+                                                                         "kind": "issuecomment", "id": 31}}) + "\n")
+        self.updated = "u2"
+        self.talk.append({"id": 30, "user": {"login": "me", "type": "User"}, "body": "## Local verification"})
+        self.assertEqual(self.wake(), [], "its own post")
+        self.updated = "u3"
+        self.talk.append({"id": 31, "user": {"login": "me", "type": "User"}, "body": "a reviewer's note"})
+        self.assertEqual(self.wake(), ["WOKE #5: PR #7: 1 new conversation comment"],
+                         "a record for another repository names nothing here")
 
     def test_a_withheld_gate_is_quiet_and_a_real_failure_wakes(self):
         self.wake()
@@ -1547,6 +1588,15 @@ class Merge(MergeBase):
         self.step()
         self.assertFalse(self.merged())
 
+    def test_a_failed_ci_gate_waits_out_loud_and_wakes_after_15_minutes(self):
+        self.st["merge"]["ci"]["7"] = {"head": "h" * 40, "state": "failed", "since": ago(40), "failed_at": ago(16)}
+        out, attention = self.step()
+        self.assertIn("MERGE_WAIT #7: its CI gate failed at hhhhhhhhh; it waits for a push, or `merge-retry 7 "
+                      "--false-alarm` if the failure isn't the PR's", out)
+        self.assertEqual(attention, ["CI_WAITING #7: its CI gate failed 16 min ago at hhhhhhhhh; no push and no retry, "
+                                     "and no `RERUN:` question from #5"])
+        self.assertFalse(self.merged())
+
     def test_a_blocking_list_counts_its_findings(self):
         self.result(blocking=["a finding"])
         self.step()
@@ -2149,6 +2199,131 @@ class MergeWithoutCI(MergeBase):
         self.step()
         self.assertTrue(self.merged())
         self.assertEqual([m["narrowed"] for m in self.st["merge"]["no_ci_merged"]], [True])
+
+    def failed(self, minutes, **extra):
+        """PR #7's local verification failed `minutes` ago at its head, and its worker was told."""
+        self.st["merge"]["verify"] = {"7": {"head": self.H, "state": "failed", "told": True, "failed_at": ago(minutes),
+                                            "job": "1", "log": "/run/verify/pr-7.log", **extra}}
+
+    def test_a_failed_verification_waits_out_loud_and_wakes_the_orchestrator_after_15_minutes(self):
+        self.failed(5)
+        out, attention = self.step()
+        self.assertIn("MERGE_WAIT #7: its local verification failed at hhhhhhhhh; it waits for a push, or "
+                      "`merge-retry 7 --false-alarm` if the failure isn't the PR's", out)
+        self.assertEqual(attention, [], "a worker answers a failure within minutes")
+        self.failed(20)
+        _, attention = self.step()
+        self.assertEqual(attention, ["VERIFY_WAITING #7: its local verification failed 20 min ago at hhhhhhhhh (log "
+                                     "/run/verify/pr-7.log); no push and no retry, and no `RERUN:` question from #5"])
+        _, attention = self.step()
+        self.assertTrue(attention[0].startswith("VERIFY_WAITING #7"), "it stays until something moves")
+        q = orch.files_for(5)["q"]
+        q.parent.mkdir(parents=True, exist_ok=True)
+        q.write_text("RERUN: #7 a system banner covered the screen; the test passed 10 of 10 on a rerun\n")
+        _, attention = self.step()
+        self.assertTrue(attention[0].endswith("#5 asked for a rerun 0 min ago: answer it"), attention)
+        self.failed(61)
+        self.st["merge"]["waits"] = {}
+        _, attention = self.step()
+        self.assertIn("MERGE_STALLED #7: its local verification failed at hhhhhhhhh; it waits for a push, or "
+                      "`merge-retry 7 --false-alarm` if the failure isn't the PR's, for 61 min at hhhhhhhhh", attention)
+        self.started = []
+        self.step()
+        self.assertEqual(self.started, [], "a failed head waits for a push or a retry")
+
+    def test_a_failed_record_from_before_failed_at_counts_from_its_result(self):
+        res = self.dir / "verify-7.json"
+        res.write_text(json.dumps({"pr": 7, "head": self.H, "finished_at": ago(30)}))
+        self.failed(0, result=str(res))
+        del self.st["merge"]["verify"]["7"]["failed_at"]
+        _, attention = self.step()
+        self.assertTrue(attention[0].startswith("VERIFY_WAITING #7: its local verification failed 30 min ago"), attention)
+
+    def test_a_failure_its_worker_never_heard_of_still_wakes_the_orchestrator(self):
+        self.failed(20, told=False)
+        orch.send_message = lambda ws, sid, text: (_ for _ in ()).throw(RuntimeError("its session isn't running"))
+        out, attention = self.step()
+        self.assertIn("WAKE_DEFERRED #5: couldn't tell the worker that PR #7's local verification failed: its session "
+                      "isn't running", out)
+        self.assertTrue(attention[0].endswith("#5 hasn't been told: its session didn't take the message"), attention)
+
+    def test_a_chain_slower_than_the_failure_threshold_doesnt_hide_the_failure(self):
+        self.failed(20)
+        orch.CFG.update(max_active=3, loop={"chain_minutes": 60})
+        six = orch.defaults({"n": 6, "lane": "code", "parent": 1, "slug": "six", "title": "Six", "after": [5]}, None)
+        self.st["items"]["6"] = {"status": "queued"}
+        out, attention = [], []
+        orch.merge_step(self.st, [(self.item(), self.st["items"]["5"]), (six, self.st["items"]["6"])], out, attention)
+        self.assertEqual([x.split(":")[0] for x in attention], ["VERIFY_WAITING #7"])
+
+    def test_a_snoozed_pr_only_says_it_waits(self):
+        self.failed(61)
+        self.st["watch"] = {"snoozed": {"#7": {"until": (datetime.now(timezone.utc) + timedelta(minutes=30)).strftime(
+            "%Y-%m-%dT%H:%M:%SZ"), "reason": "the owner decides"}}}
+        out, attention = self.step()
+        self.assertEqual(attention, [])
+        self.assertTrue([x for x in out if x.startswith("MERGE_WAIT #7") and "(snoozed: the owner decides" in x], out)
+
+    def test_a_stall_that_holds_other_items_wakes_sooner(self):
+        self.failed(11)
+        orch.CFG["max_active"] = 3
+        six = orch.defaults({"n": 6, "lane": "code", "parent": 1, "slug": "six", "title": "Six", "after": [5]}, None)
+        self.st["items"]["6"] = {"status": "queued"}
+        out, attention = [], []
+        orch.merge_step(self.st, [(self.item(), self.st["items"]["5"]), (six, self.st["items"]["6"])], out, attention)
+        self.assertEqual([x.split(":")[0] for x in attention], ["BLOCKED_CHAIN #7"])
+        self.assertIn("1 item(s) (#6) wait on #5, whose PR #7 has waited 11 min at hhhhhhhhh", attention[0])
+        self.assertIn("2 worker slot(s) are free", attention[0])
+        orch.CFG["max_active"] = 1
+        out, attention = [], []
+        orch.merge_step(self.st, [(self.item(), self.st["items"]["5"]), (six, self.st["items"]["6"])], out, attention)
+        self.assertEqual(attention, [], "with no free slot, nothing could start sooner")
+
+    def test_the_failure_message_names_the_rerun_question(self):
+        self.running(passed=False, base="b" * 40, failed={"cmd": "make test", "exit": 2})
+        self.step()
+        self.assertIn("starting `RERUN: #7`", self.sent[0][1])
+        self.assertIn("A status note reaches nobody.", self.sent[0][1])
+
+    def test_a_rerun_request_names_the_failed_run_from_the_state(self):
+        self.failed(3)
+        orch.save_state(self.st)
+        q = orch.files_for(5)["q"]
+        q.parent.mkdir(parents=True, exist_ok=True)
+        for first in ("RERUN: #7 a system banner covered the screen", "FALSE ALARM: #7 a system banner covered the screen"):
+            q.write_text(first + "\n")
+            self.assertEqual(orch.rerun_request(5, {"pr": 7}),
+                             "RERUN_REQUEST #5: #7 a system banner covered the screen; PR #7's local verification failed "
+                             "at hhhhhhhhh (log /run/verify/pr-7.log)")
+
+    def test_a_false_alarm_retry_keeps_every_hold_and_answers_the_worker(self):
+        self.failed(20)
+        orch.save_state(self.st)
+        q = orch.files_for(5)["q"]
+        q.parent.mkdir(parents=True, exist_ok=True)
+        q.write_text("RERUN: #7 a system banner covered the screen\n")
+        with contextlib.redirect_stdout(io.StringIO()) as buf:
+            orch.cmd_merge_retry(7, false_alarm=True)
+        self.assertEqual(buf.getvalue().strip(), "MERGE_RETRY #7: a false alarm at hhhhhhhhh (local verification); every "
+                                                 "hold stays, and its run starts again when a slot frees; answered #5's "
+                                                 "rerun request")
+        st = json.loads((self.dir / "state.json").read_text())
+        self.assertNotIn("7", st["merge"]["verify"])
+        self.assertNotIn("hold_cleared", st["merge"], "a proof retry acknowledges no comment")
+        self.assertEqual([(a["pr"], a["why"]) for a in st["merge"]["false_alarms"]], [(7, "#7 a system banner covered the screen")])
+        self.assertFalse(orch.question_pending(5))
+        self.assertIn("starts again at the same head when a slot frees", orch.files_for(5)["a"].read_text())
+        with self.assertRaises(SystemExit) as e:
+            orch.cmd_merge_retry(7, false_alarm=True)
+        self.assertIn("has no failed merge run at its head", str(e.exception))
+        with contextlib.redirect_stdout(io.StringIO()):
+            orch.cmd_merge_retry(7)
+        self.assertIn("7", json.loads((self.dir / "state.json").read_text())["merge"]["hold_cleared"])
+
+    def test_a_flaky_pass_counts_as_a_false_alarm(self):
+        self.running(passed=True, base="b" * 40, commands=[], flaky={"index": 1, "of": 1})
+        self.step()
+        self.assertEqual([a["pr"] for a in self.st["merge"]["false_alarms"]], [7])
 
     def test_a_merge_that_changed_a_verification_input_says_so(self):
         self.running(passed=True, base="b" * 40, commands=[], inputs=["scripts/verify.sh"])
@@ -2895,7 +3070,8 @@ class VerifyTiers(unittest.TestCase):
 
     def test_the_new_keys_are_checked(self):
         bad = [({"verify_after_review": "yes"}, "verify_after_review"), ({"no_test_paths": "docs/*"}, "no_test_paths"),
-               ({"verify_inputs": [""]}, "verify_inputs"), ({"full_verify_commands": []}, "full_verify_commands")]
+               ({"verify_inputs": [""]}, "verify_inputs"), ({"full_verify_commands": []}, "full_verify_commands"),
+               ({"failed_minutes": 0}, "failed_minutes")]
         saved = dict(orch.CFG)
         self.addCleanup(lambda: (orch.CFG.clear(), orch.CFG.update(saved)))
         for merge, key in bad:
@@ -2906,6 +3082,11 @@ class VerifyTiers(unittest.TestCase):
         orch.CFG["merge"] = {"verify_after_review": "all-threads", "no_test_paths": ["docs/**"], "verify_inputs": [],
                              "full_verify_commands": ["make test-all"]}
         orch.configure_verify()
+        orch.CFG["loop"] = {"chain_minutes": True}
+        with self.assertRaises(SystemExit) as e:
+            orch.configure_verify()
+        self.assertIn("`loop.chain_minutes`", str(e.exception))
+        orch.CFG.pop("loop")
         for rounds in (0, True, "2"):
             orch.CFG["reviewers"] = {"rounds": rounds}
             with self.assertRaises(SystemExit) as e:
@@ -2959,6 +3140,144 @@ class Settled(unittest.TestCase):
             self.assertTrue(orch.is_blocking(text), text)
         self.assertTrue(orch.is_blocking("issue (blocking): fixed in abc1234\nissue (blocking): the leak"),
                         "one settled finding doesn't settle another")
+
+
+class ProgressWatch(Run):
+    def setUp(self):
+        super().setUp()
+        self.st = {"items": {"5": {"status": "active", "session": "s"}}, "watch": {"moved_at": ago(31)}}
+        self.items = [(self.item(), self.st["items"]["5"])]
+        self.addCleanup(setattr, orch, "events_age_minutes", orch.events_age_minutes)
+        orch.events_age_minutes = lambda sid: 25
+        orch.load_roles = lambda: {}
+        orch.read_screen = lambda ws, lines=6: ""
+
+    def watch(self):
+        out, attention = [], []
+        orch.progress_watch(self.st, self.items, out, attention)
+        return attention
+
+    def test_nothing_moving_with_work_open_and_nothing_running_wakes_the_orchestrator(self):
+        self.assertEqual(self.watch(), ["NO_PROGRESS: nothing moved for 31 min; 1 item(s) open (#5), and no verification, "
+                                        "CI, review job or worker is running"])
+        findings = json.loads((self.dir / "logs" / "watch.json").read_text())["findings"]
+        self.assertTrue(findings[0].startswith("NO_PROGRESS"))
+
+    def test_a_running_verification_a_busy_worker_a_held_run_or_a_snooze_is_no_stall(self):
+        self.st["merge"] = {"verify": {"7": {"state": "running"}}}
+        self.assertEqual(self.watch(), [], "a verification runs")
+        self.st["merge"] = {}
+        orch.events_age_minutes = lambda sid: 2
+        self.assertEqual(self.watch(), [], "the worker is busy")
+        orch.events_age_minutes = lambda sid: 25
+        orch.read_screen = lambda ws, lines=6: "✻ Running… (12m 3s · esc to interrupt)"
+        self.assertEqual(self.watch(), [], "a long, quiet command still shows on its screen")
+        orch.read_screen = lambda ws, lines=6: ""
+        self.st["items"]["5"]["ci"] = {"head": "h" * 40, "state": "running"}
+        self.assertEqual(self.watch(), [], "its PR's CI runs")
+        self.st["items"]["5"].pop("ci")
+        self.st["items"]["5"]["status"] = "held"
+        self.assertEqual(self.watch(), [], "a held item waits on purpose")
+        six = orch.defaults({"n": 6, "lane": "code", "parent": 1, "slug": "six", "title": "Six", "after": [5]}, None)
+        self.st["items"]["6"] = {"status": "queued"}
+        self.items.append((six, self.st["items"]["6"]))
+        self.assertEqual(self.watch(), [], "so does one that waits on it")
+        self.st["items"]["5"]["status"] = "active"
+        self.st["watch"]["snoozed"] = {"run": {"until": (datetime.now(timezone.utc) + timedelta(minutes=5)).strftime(
+            "%Y-%m-%dT%H:%M:%SZ"), "reason": "the owner tests on a phone"}}
+        self.assertEqual(self.watch(), [])
+
+    def test_progress_is_what_moved_not_a_wake_or_a_nudge(self):
+        orch.note_progress(self.st, ["WOKE #5: PR #7: 1 new conversation comment", "NUDGED #5: silent 25 min"])
+        self.assertEqual(self.st["watch"]["moved_at"], ago(31))
+        orch.note_progress(self.st, ["VERIFY_START #7: at hhhhhhhhh, in a fresh worktree"])
+        self.assertLess(orch.minutes_since(self.st["watch"]["moved_at"]), 1)
+        self.assertEqual(self.watch(), [])
+
+    def test_a_second_confirmed_false_alarm_is_said_once(self):
+        self.st["watch"]["moved_at"] = ago(0)
+        self.st["merge"] = {"false_alarms": [{"pr": 17, "at": "2026-12-30T23:54:03Z", "why": "a banner"}]}
+        self.assertEqual(self.watch(), [])
+        self.st["merge"]["false_alarms"].append({"pr": 18, "at": "2026-12-31T06:35:26Z", "why": "the same banner"})
+        self.assertEqual(self.watch(), ["FALSE_ALARM_AGAIN: 2 merge runs failed on false alarms this run (#17 at 23:54Z: "
+                                        "a banner; #18 at 06:35Z: the same banner); the flaky check's fix now blocks "
+                                        "merging: queue it as a blocks-goal item"])
+        self.assertEqual(self.watch(), [], "once per false alarm")
+
+    def test_loop_status_prints_the_findings_or_says_the_watch_is_stale(self):
+        self.st["watch"]["moved_at"] = ago(0)
+        self.st["merge"] = {"waiting_now": {"7": {"head": "h" * 40, "why": "its CI gate failed at hhhhhhhhh", "since": ago(61)}}}
+        self.watch()
+        (self.dir / "loop.json").write_text(json.dumps({"pid": os.getpid(), "last_round": ago(1), "last_tick": ago(1)}))
+
+        def status():
+            with contextlib.redirect_stdout(io.StringIO()) as buf:
+                orch.cmd_loop("status")
+            return buf.getvalue().splitlines()
+
+        lines = status()
+        self.assertTrue(lines[0].startswith("LOOP_OK"))
+        self.assertEqual(lines[1], "MERGE_STALLED #7: its CI gate failed at hhhhhhhhh, for 61 min at hhhhhhhhh")
+        w = json.loads((self.dir / "logs" / "watch.json").read_text())
+        (self.dir / "logs" / "watch.json").write_text(json.dumps({**w, "at": ago(40)}))
+        self.assertEqual(status()[1], "WATCH_STALE: progress was last checked 40 min ago, and a full tick runs every "
+                                      "10 min; read the loop's workspace")
+
+    def test_snooze_takes_a_pr_or_the_run_with_a_reason_and_ends_with_off(self):
+        orch.save_state({"items": {}})
+        with contextlib.redirect_stdout(io.StringIO()) as buf:
+            orch.cmd_snooze("#7", 30, "the owner decides the copy")
+        self.assertTrue(buf.getvalue().startswith("SNOOZED #7 until "))
+        st = json.loads((self.dir / "state.json").read_text())
+        self.assertTrue(orch.snoozed(st, "#7").startswith("the owner decides the copy, until "))
+        for subject, minutes, reason in (("7", 30, "x"), ("#7", 0, "x"), ("#7", 30, None)):
+            with self.assertRaises(SystemExit):
+                orch.cmd_snooze(subject, minutes, reason)
+        with contextlib.redirect_stdout(io.StringIO()):
+            orch.cmd_snooze("#7", 30, None, off=True)
+        self.assertIsNone(orch.snoozed(json.loads((self.dir / "state.json").read_text()), "#7"))
+
+
+class OwedNudge(Run):
+    def setUp(self):
+        super().setUp()
+        for name in ("pr_for_branch", "known_finished", "set_ws_status", "events_age_minutes"):
+            self.addCleanup(setattr, orch, name, getattr(orch, name))
+        orch.pr_for_branch = lambda branch: {"number": 7, "state": "OPEN"}
+        orch.known_finished = lambda p, active=False: None
+        orch.set_ws_status = lambda ws, text: None
+        orch.events_age_minutes = lambda sid: 25
+        s = orch.files_for(5)["s"]
+        s.parent.mkdir(parents=True, exist_ok=True)
+        s.write_text(json.dumps({"phase": "review-loop", "pr": 7}) + "\n")
+        self.it = self.item()
+        self.it["_state"] = "OPEN"
+        self.rt = {"status": "active", "ws_uuid": "W", "session": "sid-5", "pr": 7, "spawned_at": ago(300)}
+
+    def check(self, owes):
+        out, attention = [], []
+        orch.check_worker(self.it, self.rt, {"W": {}}, "copilot --session-id sid-5 -i go", out, attention, owes=owes)
+        return [x for x in out if x.startswith("NUDGED")]
+
+    def test_an_idle_worker_whose_pr_waits_on_it_is_nudged_with_the_reason_even_in_the_review_loop(self):
+        self.assertEqual(self.check(None), [], "a quiet worker in the review loop waits for a wake")
+        st = {"merge": {"verify": {"7": {"state": "failed", "told": True, "head": "h" * 40}}}}
+        owes = orch.pr_owed_by_worker(st, self.rt)
+        self.assertEqual(owes, (7, "its local verification failed at hhhhhhhhh"))
+        self.assertEqual(self.check(owes), ["NUDGED #5: silent 25 min; PR #7 waits on it: its local verification failed "
+                                            "at hhhhhhhhh"])
+        self.assertIn("starting `RERUN: #7`", self.sent[-1][1])
+        self.assertEqual(self.check(owes), [], "once per 20 minutes")
+
+    def test_a_pr_waits_on_its_worker_only_for_a_failure_or_a_blocking_review_at_its_head(self):
+        self.assertIsNone(orch.pr_owed_by_worker({"merge": {"verify": {"7": {"state": "failed", "head": "h" * 40}}}}, self.rt),
+                          "not before the worker was told")
+        self.assertIsNone(orch.pr_owed_by_worker({"merge": {"verify": {"7": {"state": "running"}}}}, self.rt))
+        blocking = {"review_results": {"7": {"verdict": "blocking", "job_head": "h" * 40}},
+                    "review_heads": {"7": {"head": "h" * 40}}}
+        self.assertEqual(orch.pr_owed_by_worker(blocking, self.rt), (7, "its review at hhhhhhhhh has blocking findings"))
+        blocking["review_heads"]["7"]["head"] = "g" * 40
+        self.assertIsNone(orch.pr_owed_by_worker(blocking, self.rt), "a push answered it")
 
 
 class Sessions(unittest.TestCase):

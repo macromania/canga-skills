@@ -261,13 +261,16 @@ workspace as the one to wake, and opens a workspace that runs `loop run`. Run
 `wake` (sent within the repeat window), or `info`; add `--local` for a local round. When the loop wakes you, read
 `logs/wake-latest.txt` and act on its lines as tick.md says; re-read
 `policy.md` only on `POLICY_CHANGED` or after your context was compacted. Keep
-one watchdog schedule, every 60 minutes, with this prompt:
+one watchdog schedule, every 20 minutes, with this prompt:
 
 ```text
 Orchestrator watchdog: run `python3 <skill folder>/scripts/orch.py --dir <run folder> loop status`.
 If it prints LOOP_STOPPED, run `loop stop` (an error is fine), then `loop start` from this workspace. If it prints
-LOOP_STALLED, end each command it names with `kill <pid>`, or read the loop's workspace when it names none. Otherwise say nothing.
+LOOP_STALLED, end each command it names with `kill <pid>`, or read the loop's workspace when it names none. Act on
+every other line it prints as tick.md says. Otherwise say nothing.
 ```
+
+A live loop isn't proof the work moves: snooze a deliberate wait (`orch.py snooze`) rather than ignore its line.
 
 Without `events`, create the tick with `manage_schedule`, interval `10m` (under
 Claude Code, `CronCreate` with cron `*/10 * * * *`, recurring), and this prompt,
@@ -278,11 +281,8 @@ Orchestrator tick for <parents>. Follow <skill folder>/references/tick.md
 with run folder <run folder>, and the user's rules in <run folder>/policy.md.
 ```
 
-A Claude Code recurring task deletes itself seven days after it's created, the
-tick's included. Write the date you created it in `policy.md`, and create it
-again before the seventh day. A Reviewer, Merger, or worker whose schedule
-expires goes quiet, and the health check's nudge tells it to create its schedule
-again.
+A Claude Code recurring task, the tick's and the watchdog's included, deletes itself after seven days: write
+its date in `policy.md` and create it again before then (`references/harnesses.md`).
 
 ## Report progress
 

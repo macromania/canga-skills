@@ -107,7 +107,14 @@ review-loop session starts from that file alone. Its rules:
   step ends.
 - **No Copilot (AI) review requests:** the Reviewer sessions review every PR.
 - **Status:** one JSON line with `phase`, `pr`, `prs` (every other PR the worker
-  opened), and `note`.
+  opened), and `note`. It is a record: nobody acts on it. Anything the worker
+  needs from the orchestrator or the owner goes in its question file, which wakes
+  the orchestrator. On one run, two PRs waited over two hours on a rerun request
+  written in a status note.
+- **A failed merge run that isn't the change's:** a timeout, a system banner, or
+  load on the shared machine, in a test the change can't affect. The worker
+  reruns only that test, posts the result on the PR, pushes nothing, and writes
+  its question file starting `RERUN: #<pr>`. The failure message says so too.
 - **Follow-ups:** sorted first as `blocks-goal`, `improves-product` or
   `tooling-nit`. One of a class in `followups.queue` is filed as `cng-implement`
   says, as a sub-issue of the ticket (with Jira, under `jira.followups_parent`),

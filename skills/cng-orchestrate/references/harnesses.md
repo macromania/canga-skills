@@ -19,7 +19,7 @@ same way in both. What differs:
 | Session log | `~/.copilot/session-state/<id>/events.jsonl` | `~/.claude/projects/<folder>/<id>.jsonl`, where the folder is the start directory with each non-alphanumeric character replaced by `-`; sub-agents write to `<id>/subagents/` beside it |
 | Proof a schedule exists | a `session.schedule_created` event with no later `session.schedule_cancelled` | a `CronCreate` tool call with no later `CronDelete` |
 | Hooks | a checkout's `.claude/settings.local.json`, under Claude Code's event names; `Notification` doesn't run | a checkout's `.claude/settings.local.json`, every event |
-| Recurring prompt | `manage_schedule`, interval `5m` | `CronCreate`, cron `*/5 * * * *`, recurring. It deletes itself seven days after it's created |
+| Recurring prompt | `manage_schedule`, interval `5m` | `CronCreate`, cron `*/5 * * * *`, recurring. It deletes itself seven days after it's created. A Reviewer, Merger or worker whose schedule expires goes quiet, and the health check's nudge tells it to create the schedule again |
 | Asking the user | `ask_user` | `AskUserQuestion` and plan mode, which `orch.py` turns off for every worker and role |
 | Spend | AI credits, from `~/.copilot/session-store.db` | tokens, summed from the session logs and priced with `usage` |
 | Run folder | `<session>/files/orch/` | a folder you make, such as `~/.claude/orch/<epic>-<date>/`: Claude Code gives a session no files folder |

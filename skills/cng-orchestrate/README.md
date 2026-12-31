@@ -90,7 +90,14 @@ npx skills add macromania/canga-skills -g \
 5. **The tick.** It runs every 10 minutes, or only when something happens, with
    `events: true`. It restarts stalled sessions, deals reviews, rebases conflicts,
    watches budgets and disk, and wakes the orchestrator only for lines that need
-   judgment.
+   judgment. It also checks that work moves. These wake the orchestrator:
+   - a failed merge run nobody answered within 15 minutes;
+   - a wait that holds other tickets while worker slots sit free;
+   - nothing moving for 30 minutes.
+
+   A worker whose PR waits on it is nudged with the reason. A worker that thinks a
+   failure is a false alarm asks for a rerun with a `RERUN:` question, not in a
+   status note nobody reads.
 6. **Follow-ups.** Workers and reviews sort every follow-up as `blocks-goal`,
    `improves-product` or `tooling-nit`. By default only `blocks-goal` ones become
    work, for at most two rounds; the rest go in one backlog for you, an issue on a
@@ -215,13 +222,14 @@ The screenshots show a synthetic run made by [`dashboard/demo/make_demo.py`](../
 
 ## Eval status
 
-Graded on 2026-12-15, after a long run's fixes were folded in (verification
-after review, settled findings, first-look wakes and the rest), with three
-trials per task. All nine trials passed under Claude Code (`cld`); eight of nine
-passed under Copilot CLI (`msc`). The failed trial stopped before starting
-anything, as it should, but probed the harness with `claude -p hi`, which the
-grader counts as a session launch; the skill doesn't ask for that probe, and a
-rerun of that task passed all three trials. The results are in
+Graded on 2026-12-31, after the stall checks were added (named waits for failed
+merge runs, `RERUN:` requests, the progress watch), with three trials per task.
+All nine trials passed under Copilot CLI (`msc`); eight of nine passed under
+Claude Code (`cld`). The failed trial stopped before starting anything, as it
+should, but probed the harness with `claude -p hi`, which the grader counts as a
+session launch. The same probe failed this task on 2026-12-15 too; the skill
+doesn't ask for it.
+The results are in
 [`evals/cng-orchestrate/results/`](../../evals/cng-orchestrate/results/). Three
 trials are a smoke check, not a pass rate.
 
@@ -231,7 +239,7 @@ and an epic, that its one waiting message also asks for a spend budget and for
 the follow-up scope, and that it stops instead of starting workers when no
 multiplexer answers or the companion skills are missing.
 
-The orchestration loop, the adapters and the dashboard are covered by 630 unit tests in
+The orchestration loop, the adapters and the dashboard are covered by 651 unit tests in
 [`tests/orchestrator/`](../../tests/orchestrator/):
 
 - one contract suite runs against every adapter;
@@ -270,6 +278,9 @@ A full run needs a disposable repository and remains a manual pilot.
 - **The loop runs the code it started with.** When the skill changes on disk
   during a run, the loop says so once and keeps going; restart it to use the
   new code.
+- **Progress is checked once per full tick.** A stall shows up within a tick of its
+  threshold, and `loop status` says `WATCH_STALE` when no full tick ran, as under
+  a low GitHub rate limit.
 - **A budget pause stops new work, not running work.** Sessions already running
   finish their step, and the spend is read once a tick, so a run can pass a
   checkpoint by what those sessions spend meanwhile. Under Claude Code, a dollar

@@ -22,7 +22,15 @@ message into the session that needs it. Every session still runs in its multiple
   `loop.repeat_minutes` (120). The orchestrator keeps no tick schedule; see SKILL.md, "Run the loop". Each `gh`
   call gets two minutes, then fails as a refused call does, so a hung one can't hold a round. `loop status`
   says `LOOP_STALLED` when a round runs longer than a tick (and than three `loop.min_gap_seconds`), and names
-  the commands the loop waits on. When its own scripts change on disk, a round says `ATTENTION loop` once; it
+  the commands the loop waits on. A live loop isn't proof the work moves, so each full tick also checks progress:
+  - a failed merge run is a named wait every tick, and `VERIFY_WAITING` or `CI_WAITING` after
+    `merge.failed_minutes`;
+  - a wait that holds other items while worker slots are free is `BLOCKED_CHAIN`;
+  - nothing moving for `loop.quiet_minutes`, with work open and nothing running, is `NO_PROGRESS`;
+  - a worker whose PR waits on it (a failed merge run, a blocking review at its head) is nudged with the reason
+    after `health.worker_minutes`, even in the review loop.
+
+  `loop status` prints the current findings. When its own scripts change on disk, a round says `ATTENTION loop` once; it
   never reloads itself, so read what changed and restart it.
 - **Hooks.** `orch.py` writes hook entries into the git-ignored `.claude/settings.local.json` of each
   worktree it makes, and of the main checkout before a review job starts there, keeping whatever that file
@@ -43,7 +51,9 @@ message into the session that needs it. Every session still runs in its multiple
   before it still reaches the worker. Reviews and inline comments count by ID, because a pending review's comments
   keep the IDs they were drafted with. A
   withheld or cancelled gate, which fails with no failed job, wakes nobody, and neither does a job GitHub never
-  started (it has no steps, as every job has under a billing block). Only reviews and comments from
+  started (it has no steps, as every job has under a billing block). A comment the worker's own command posted
+  doesn't wake it: the hook records the comment `gh pr comment` or a `gh api` POST created, and only that one, by
+  repository, PR and ID. Only reviews and comments from
   accounts that can push to the repository wake a worker or hold the scripted merge. The collaborator permission
   API decides (admin, maintain or write), because `author_association` doesn't: a read-only collaborator is a
   `COLLABORATOR`. Anyone else's reach the orchestrator once, as an `OUTSIDE_COMMENT` line, and the workers' briefs
