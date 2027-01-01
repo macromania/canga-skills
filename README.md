@@ -49,6 +49,8 @@ npx skills add macromania/canga-skills -g                     # pick interactive
 
 Add `-a claude-code` (or `-a github-copilot`, `-a codex`, `-a cursor`) to
 install for one agent only. Leave out `-g` to install into the current project.
+To install exactly a version you reviewed, pin a commit or tag in the address:
+`npx skills add https://github.com/macromania/canga-skills/tree/<commit> -g --skill cng-plan`.
 
 ## Evals
 

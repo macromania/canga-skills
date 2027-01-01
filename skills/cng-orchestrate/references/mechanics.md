@@ -174,7 +174,9 @@ Each `tick`:
    `followups.rounds`, is `NEW` with its class and round; any other goes to the
    backlog (`BACKLOG`, a status outside the run's stories that counts as settled),
    and one that may block the goal past the round cap also raises `ATTENTION`. A
-   classed issue another account filed is held with `ATTENTION`, and a later change
+   classed issue another account filed is held with `ATTENTION`, and so is any issue
+   filed by an account that can't push (read once per account from the
+   collaborator permission API; Jira issues aren't checked). A later change
    to an item's class raises `ATTENTION` and changes nothing. A decision index,
    the human checklist or the backlog issue is held at once, with a `HELD` line. Their own sub-issues
    are the owner's records, and the tick skips them, but it reads below each
