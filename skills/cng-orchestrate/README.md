@@ -280,7 +280,7 @@ the follow-up scope and whether to start the Manager, and that it stops
 instead of starting workers when no multiplexer answers or the companion
 skills are missing.
 
-The orchestration loop, the adapters and the dashboard are covered by 663 unit tests in
+The orchestration loop, the adapters and the dashboard are covered by 679 unit tests in
 [`tests/orchestrator/`](../../tests/orchestrator/):
 
 - one contract suite runs against every adapter;

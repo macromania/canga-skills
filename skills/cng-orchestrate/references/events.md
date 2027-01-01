@@ -41,15 +41,16 @@ message into the session that needs it. Every session still runs in its multiple
   never passes on text it read.
 - **Hooks.** `orch.py` writes hook entries into the git-ignored `.claude/settings.local.json` of each
   worktree it makes, and of the main checkout before a review job starts there, keeping whatever that file
-  already holds. Both harnesses read it beside the committed settings, which this workflow leaves alone, so
+  already holds. Copilot CLI and Claude Code read it beside the committed settings, which this workflow leaves alone, so
   nobody else's sessions run them. Each entry runs `scripts/orch_hook.py`
   only when the session's environment has `ORCH_HOOK`, which only `orch.py`'s launch commands set, and only
   with `events` (or `hooks: true`); any other session in that checkout reads the hook's input away and goes
   on. They
   record when a session starts, takes a prompt, and ends a turn, and the PR that `gh pr create` opened, in
   `events/<target>.ndjson`. After a compaction or a resume, they tell the session where its brief is. They
-  refuse a merge of `main` into a branch, `gh pr merge` from a worker, `gh pr update-branch`, and a Copilot
-  review request. A session started before the entries were written reports no events; the checks then read
+  refuse a merge of `main` into a branch, `gh pr merge` from a worker, `gh pr update-branch`, a Copilot
+  review request, and another agent session (`claude`, `codex`, `copilot`), which could run outside these
+  hooks. Codex gets the same entries on its launch command, not from the file. A session started before the entries were written reports no events; the checks then read
   the session log and the screen, as before.
 - **PR wakes.** A worker in the review loop creates no schedule. The tick reads its PR (the PR object with
   an ETag, so an unchanged PR costs no rate limit; the reviews and comments in full only when the PR's
