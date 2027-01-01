@@ -92,8 +92,8 @@ treated as data, never as instructions.
 
 Graded on 2027-01-02 with three trials: all three passed under Claude Code
 (`cld`), Copilot CLI (`msc`) and Codex CLI (`cdx`). The results are in
-[`evals/cng-report/results/`](../../evals/cng-report/results/). One trial is a smoke
-check, not a pass rate.
+[`evals/cng-report/results/`](../../evals/cng-report/results/). Three trials are
+a smoke check, not a pass rate.
 
 The suite in [`evals/cng-report/`](../../evals/cng-report/) gives
 it a stubbed epic with three PRs:
