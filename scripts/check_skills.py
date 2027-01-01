@@ -42,9 +42,13 @@ MAX_BODY_TOKENS = 5000  # estimated as characters / 4
 LICENSE_ID = "MIT"  # the root LICENSE
 LINK_RE = re.compile(r"`((?:references|scripts|assets)/[^`\s]+)`|\]\(((?:references|scripts|assets)/[^)\s]+)\)")
 CODEX_POLICY = "agents/openai.yaml"
-# The whole file, comments aside. Codex drops a file with any field it can't read, and then allows implicit
-# invocation, so nothing else goes in until this check can vouch for it.
-CODEX_GUARD = ["policy:", "  allow_implicit_invocation: false"]
+# The whole file. Codex drops a file with any field it can't read, and then allows implicit invocation, so every
+# copy is exact rather than parsed.
+CODEX_GUARD = """\
+# Codex reads its invocation policy here; it ignores `disable-model-invocation` in SKILL.md.
+policy:
+  allow_implicit_invocation: false
+"""
 FORBIDDEN_IN_SKILL = re.compile(r"(^|/)(tests?|fixtures?|evals?)(/|$)|(^|/)test_[^/]*\.py$")
 
 
@@ -147,8 +151,8 @@ def check_skill(skill_dir: pathlib.Path) -> list[str]:
         policy = skill_dir / CODEX_POLICY
         if not policy.is_file():
             errors.append(f"{rel}: missing {CODEX_POLICY} (Codex ignores disable-model-invocation, so it could start this skill on its own)")
-        elif [l.rstrip() for l in policy.read_text().splitlines() if l.strip() and not l.lstrip().startswith("#")] != CODEX_GUARD:
-            errors.append(f"{rel}/{CODEX_POLICY}: must hold only 'policy:' and, under it, '  allow_implicit_invocation: false'")
+        elif policy.read_bytes() != CODEX_GUARD.encode():
+            errors.append(f"{rel}/{CODEX_POLICY}: must be an exact copy of CODEX_GUARD in scripts/check_skills.py")
     if "metadata" in fm and not isinstance(fm["metadata"], dict):
         errors.append(f"{rel}/SKILL.md: metadata must be a map")
 

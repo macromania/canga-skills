@@ -37,8 +37,9 @@ fixtures and eval files never go there; `check_skills.py` enforces this.
     own. Do not delete them to quiet a validator, and write a literal `true`,
     never `"true"`.
   - Codex ignores both keys. A skill that sets `disable-model-invocation: true`
-    also carries `agents/openai.yaml` with `allow_implicit_invocation: false`
-    under `policy:`; Codex reads only that.
+    also carries `agents/openai.yaml`, which sets Codex's own
+    `allow_implicit_invocation: false`. Every copy is identical: Codex drops a
+    file it can't fully read, and then allows the skill to start.
   - Do not add `compatibility`: waza and the spec disagree about its type.
 - **Body.** Under 500 lines and about 5,000 tokens. Move detail into
   `references/` and say in `SKILL.md` when to read each file.

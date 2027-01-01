@@ -52,7 +52,7 @@ class Frontmatter(unittest.TestCase):
 
 class CheckSkill(unittest.TestCase):
     def make(self, root, folder, name, flag="true", readme=True, license_copy="MIT License\n", license_key="license: MIT",
-             codex_policy="policy:\n  allow_implicit_invocation: false\n"):
+             codex_policy=check_skills.CODEX_GUARD):
         d = root / "skills" / folder
         d.mkdir(parents=True)
         (d / "SKILL.md").write_text(SKILL_MD.format(name=name, flag=flag).replace("license: MIT", license_key))
@@ -90,11 +90,10 @@ class CheckSkill(unittest.TestCase):
 
     def test_an_on_demand_skill_needs_the_codex_guard(self):
         self.assertTrue(any("missing agents/openai.yaml" in e for e in self.run_check(folder="cng-x", name="cng-x", codex_policy=None)))
-        guard = "policy:\n  allow_implicit_invocation: false\n"
-        for weak in (guard.replace("false", "true"), guard.replace("  allow", "  # allow"), guard.replace("policy", "interface"),
-                     guard.replace("  allow", "  other:\n    allow"), guard + "  products: false\n", guard + 'interface:\n  display_name: "x\n'):
+        guard = check_skills.CODEX_GUARD
+        for weak in (guard.replace("false", "true"), guard.replace("false", "false\u00a0"), guard + "  products: false\n"):
             errs = self.run_check(folder="cng-x", name="cng-x", codex_policy=weak)
-            self.assertTrue(any("must hold only 'policy:'" in e for e in errs), weak)
+            self.assertTrue(any("must be an exact copy of CODEX_GUARD" in e for e in errs), weak)
 
     def test_a_skill_the_model_may_start_needs_no_codex_guard(self):
         self.assertEqual(self.run_check(folder="cng-x", name="cng-x", flag="false", codex_policy=None), [])
