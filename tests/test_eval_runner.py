@@ -241,14 +241,16 @@ class Isolation(unittest.TestCase):
             copy.parent.mkdir(parents=True)
             copy.write_text("old\n")
             with mock.patch.dict(os.environ, {"HOME": str(home), "PATH": "/usr/bin", "GH_TOKEN": "t", "GITHUB_TOKEN": "t",
-                                              "GH_ENTERPRISE_TOKEN": "t", "AWS_PROFILE": "p", "SSH_AUTH_SOCK": "/s"}, clear=True), \
+                                              "GH_ENTERPRISE_TOKEN": "t", "AWS_PROFILE": "p", "SSH_AUTH_SOCK": "/s",
+                                              "OPENAI_API_KEY": "k", "GOOGLE_APPLICATION_CREDENTIALS": "/c"}, clear=True), \
                     mock.patch.object(run, "codex_mcp_servers", lambda codex: ["cloud-x"]):
                 env = run.harness_env("cdx", trial / "shims", {}, trial)
                 argv, text = run.build_invocation("cdx", ["codex"], "cng-x", "go", False, trial)
                 self.assertIsNone(run.user_install_problem("cng-x", "cdx", True))
             self.assertEqual(env["PATH"], f"{trial / 'shims'}:/usr/bin")
             self.assertEqual(list(pathlib.Path(env["GH_CONFIG_DIR"]).iterdir()), [])
-            self.assertFalse({"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "AWS_PROFILE", "SSH_AUTH_SOCK"} & set(env))
+            self.assertFalse({"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "AWS_PROFILE", "SSH_AUTH_SOCK", "OPENAI_API_KEY",
+                              "GOOGLE_APPLICATION_CREDENTIALS"} & set(env))
             self.assertEqual((argv[:3], argv[-1], text), (["codex", "exec", "--json"], "$cng-x go", "$cng-x go"))
             self.assertIn("allow_login_shell=false", argv)
             self.assertIn('mcp_servers.cloud-x.enabled=false', argv)

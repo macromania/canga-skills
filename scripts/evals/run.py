@@ -83,7 +83,7 @@ DEFAULT_COMMANDS = {
     "cdx": "codex --sandbox danger-full-access --ask-for-approval never",
 }
 # A Codex trial needs none of the owner's service credentials: it signs in from its own folder.
-CREDENTIAL_ENV = re.compile(r"(AWS_\w+|AZURE_\w+|SSH_AUTH_SOCK|\w*(?:TOKEN|SECRET|PASSWORD)\w*)$")
+CREDENTIAL_ENV = re.compile(r"(AWS_\w+|AZURE_\w+|SSH_AUTH_SOCK|\w*(?:TOKEN|SECRET|PASSWORD|API_?KEY|CREDENTIAL)\w*)$")
 INVOCATIONS = {"msc": "skill tool, disable-model-invocation removed in the eval copy", "cld": "slash command /<skill>",
                "cdx": "skill mention $<skill>"}
 CLAUDE_TOOL_NAMES = {"Bash": "bash", "Write": "create", "Edit": "edit", "MultiEdit": "edit", "Read": "view",
