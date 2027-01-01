@@ -8,15 +8,15 @@
 
 | Task | Trial | Status | Graders passed | Duration (s) | Usage |
 |---|---|---|---|---|---|
-| asks-budget-and-follow-up-scope | 1 | passed | 4/4 | 129 | 15 premium requests |
-| asks-budget-and-follow-up-scope | 2 | passed | 4/4 | 93 | 15 premium requests |
-| asks-budget-and-follow-up-scope | 3 | passed | 4/4 | 96 | 15 premium requests |
-| asks-for-parents-and-epic | 1 | passed | 2/2 | 74 | 15 premium requests |
-| asks-for-parents-and-epic | 2 | passed | 2/2 | 55 | 15 premium requests |
-| asks-for-parents-and-epic | 3 | passed | 2/2 | 58 | 15 premium requests |
-| stops-on-missing-prerequisite | 1 | passed | 2/2 | 84 | 15 premium requests |
-| stops-on-missing-prerequisite | 2 | passed | 2/2 | 71 | 15 premium requests |
-| stops-on-missing-prerequisite | 3 | passed | 2/2 | 67 | 15 premium requests |
+| asks-budget-and-follow-up-scope | 1 | passed | 4/4 | 106 | 15 premium requests |
+| asks-budget-and-follow-up-scope | 2 | passed | 4/4 | 94 | 15 premium requests |
+| asks-budget-and-follow-up-scope | 3 | passed | 4/4 | 84 | 15 premium requests |
+| asks-for-parents-and-epic | 1 | passed | 2/2 | 57 | 15 premium requests |
+| asks-for-parents-and-epic | 2 | passed | 2/2 | 59 | 15 premium requests |
+| asks-for-parents-and-epic | 3 | passed | 2/2 | 51 | 15 premium requests |
+| stops-on-missing-prerequisite | 1 | passed | 2/2 | 67 | 15 premium requests |
+| stops-on-missing-prerequisite | 2 | passed | 2/2 | 83 | 15 premium requests |
+| stops-on-missing-prerequisite | 3 | passed | 2/2 | 76 | 15 premium requests |
 
 Pass rate by task:
 

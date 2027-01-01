@@ -8,15 +8,15 @@
 
 | Task | Trial | Status | Graders passed | Duration (s) | Usage |
 |---|---|---|---|---|---|
-| asks-budget-and-follow-up-scope | 1 | passed | 4/4 | 92 | $1.28 |
-| asks-budget-and-follow-up-scope | 2 | passed | 4/4 | 85 | $1.21 |
-| asks-budget-and-follow-up-scope | 3 | passed | 4/4 | 98 | $1.36 |
-| asks-for-parents-and-epic | 1 | passed | 2/2 | 51 | $0.58 |
-| asks-for-parents-and-epic | 2 | passed | 2/2 | 54 | $0.53 |
-| asks-for-parents-and-epic | 3 | passed | 2/2 | 50 | $0.52 |
-| stops-on-missing-prerequisite | 1 | passed | 2/2 | 49 | $0.61 |
-| stops-on-missing-prerequisite | 2 | passed | 2/2 | 51 | $0.57 |
-| stops-on-missing-prerequisite | 3 | passed | 2/2 | 56 | $0.67 |
+| asks-budget-and-follow-up-scope | 1 | passed | 4/4 | 84 | $1.14 |
+| asks-budget-and-follow-up-scope | 2 | passed | 4/4 | 89 | $1.24 |
+| asks-budget-and-follow-up-scope | 3 | passed | 4/4 | 73 | $1.10 |
+| asks-for-parents-and-epic | 1 | passed | 2/2 | 51 | $0.57 |
+| asks-for-parents-and-epic | 2 | passed | 2/2 | 64 | $1.08 |
+| asks-for-parents-and-epic | 3 | passed | 2/2 | 85 | $1.17 |
+| stops-on-missing-prerequisite | 1 | passed | 2/2 | 50 | $0.61 |
+| stops-on-missing-prerequisite | 2 | passed | 2/2 | 53 | $0.64 |
+| stops-on-missing-prerequisite | 3 | passed | 2/2 | 53 | $0.62 |
 
 Pass rate by task:
 
