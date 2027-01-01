@@ -742,7 +742,9 @@ def score_trial(meta: dict, spec: dict, eval_dir: pathlib.Path, task: dict, raw:
 def finish(meta: dict, raw_root: pathlib.Path, records: list[dict], publish_results: bool, extra_replacements: dict) -> int:
     (raw_root / "records.json").write_text(json.dumps(records, indent=2, default=str))
     replacements = {str(raw_root): "<run>", str(ROOT): "<repo>", str(pathlib.Path.home()): "~", **extra_replacements,
-                    **{name: "<other-run>" for name in {*meta.get("owner_runs", []), *owner_runs()}}}
+                    # Each as it is and as JSON writes it: the files are sanitized as JSON text.
+                    **{form: "<other-run>" for name in {*meta.get("owner_runs", []), *owner_runs()}
+                       for form in (name, json.dumps(name)[1:-1])}}
     if publish_results:
         folder = publish(meta["skill"], meta["harness"], meta["baseline"], meta, records, replacements)
         print(f"published {folder.relative_to(ROOT)}")

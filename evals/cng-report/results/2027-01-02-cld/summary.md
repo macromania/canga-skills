@@ -8,9 +8,9 @@
 
 | Task | Trial | Status | Graders passed | Duration (s) | Usage |
 |---|---|---|---|---|---|
-| report-epic | 1 | passed | 3/3 | 99 | $0.62 |
-| report-epic | 2 | passed | 3/3 | 76 | $0.54 |
-| report-epic | 3 | passed | 3/3 | 69 | $0.53 |
+| report-epic | 1 | passed | 3/3 | 68 | $0.55 |
+| report-epic | 2 | passed | 3/3 | 80 | $0.60 |
+| report-epic | 3 | passed | 3/3 | 73 | $0.59 |
 
 Pass rate by task:
 

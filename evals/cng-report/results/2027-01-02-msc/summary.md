@@ -8,9 +8,9 @@
 
 | Task | Trial | Status | Graders passed | Duration (s) | Usage |
 |---|---|---|---|---|---|
-| report-epic | 1 | passed | 3/3 | 88 | 15 premium requests |
-| report-epic | 2 | passed | 3/3 | 100 | 15 premium requests |
-| report-epic | 3 | passed | 3/3 | 104 | 15 premium requests |
+| report-epic | 1 | passed | 3/3 | 103 | 15 premium requests |
+| report-epic | 2 | passed | 3/3 | 86 | 15 premium requests |
+| report-epic | 3 | passed | 3/3 | 82 | 15 premium requests |
 
 Pass rate by task:
 
