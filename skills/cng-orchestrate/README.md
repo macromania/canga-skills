@@ -47,8 +47,9 @@ and you want them worked in parallel, reviewed and merged with little attention
 from you.
 
 Don't use it for one issue: run [`cng-plan`](../cng-plan/) and
-[`cng-implement`](../cng-implement/) yourself. For status updates on work in
-progress, use [`cng-report`](../cng-report/).
+[`cng-implement`](../cng-implement/) yourself. For plain-language updates while
+a run works, start [`cng-report`](../cng-report/) in another tab: the
+orchestrator never runs it, and its first report reminds you it's there.
 
 ## Install
 

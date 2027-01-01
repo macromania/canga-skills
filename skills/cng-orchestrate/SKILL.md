@@ -289,10 +289,12 @@ From the first worker on, every report starts with the table that
 `orch.py --dir <run folder> progress` prints, pasted as it is. It has eight rows:
 stories, remaining, in progress, PRs merged, PRs in review, AI spend against the
 budget, the estimated cost to finish, and the ETA, each from the run's own measured
-rates. It tells the user, at a glance, how far along the run is, what finishing
-should cost, and when. At 50%, 80% and 100% of the budget the run pauses
-(`BUDGET_PAUSE`): nothing new starts until the user says go on, and only their own
-word lifts it (`orch.py budget-ok`; past 100%, a larger budget).
+rates. At 50%, 80% and 100% of the budget the run pauses (`BUDGET_PAUSE`): nothing
+new starts until the user says go on, and only their own word lifts it
+(`orch.py budget-ok`; past 100%, a larger budget).
+
+In the first report, if the `cng-report` skill is installed, say once that
+`/cng-report` in another tab gives plain-language updates on the run.
 
 The run also has a read-only dashboard: the same numbers, plus the plan, the workers,
 each PR's stage, the Reviewers and the activity, in five dashboard types the user
@@ -302,7 +304,7 @@ switches between. Preflight step 10 asks how it runs. With
 Otherwise it is on demand: `progress` ends with the command that serves it. Paste
 that command for the user to run in a terminal of their own. Never run it yourself,
 not even in the background: the user chose on demand, so nothing listens until they
-start it. Every tick and round refreshes the page either way. To change the choice
+start it. To change the choice
 later, set `dashboard.serve`; the loop follows after its next round.
 `references/mechanics.md` says what it shows and how it is guarded.
 
