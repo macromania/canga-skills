@@ -111,12 +111,13 @@ class Hook(unittest.TestCase):
                   "env -S 'codex exec hi'", "env '-Scodex exec hi'", "env --split-string='A=1 codex exec hi'",
                   "env -C /tmp codex exec hi", "env -u X A=1 codex exec hi", "command codex exec hi",
                   "env -S '-C /tmp codex exec hi'", "env -vS 'codex exec hi'", "env -S \"-S 'codex exec hi'\"", "nice env -S 'A=1 codex' x", "npx -y @openai/codex exec hi",
-                  "npm exec @anthropic-ai/claude-code@latest -- -p hi"):
+                  "npm exec @anthropic-ai/claude-code@latest -- -p hi", "npm exec --yes --package=@openai/codex -- codex exec hi",
+                  "pnpm exec codex exec hi", "npx codex exec hi", r"env -S 'codex\_exec hi'"):
             self.assertEqual(hook.refusal(c, "12"), hook.NO_AGENT, c)
         for c in ("codex --version", "claude --help", "grep -rn codex src", "git commit -m 'add codex support'", "cat codex.md",
                   "command -v codex", "bash -lc 'command -v claude'", "command -pv copilot", "command -p -V codex",
                   "bash -lc 'test -x /usr/local/bin/codex'", "env -uSHELL make ci", "env -S 'make ci'",
-                  "npm view @openai/codex version", "npx vitest run"):
+                  "npm view @openai/codex version", "npx vitest run codex", "npm run test -- codex", "npm install @openai/codex"):
             self.assertIsNone(hook.refusal(c, "12"), c)
 
     def test_under_codex_events_carry_the_runs_id_and_the_start_records_the_thread(self):

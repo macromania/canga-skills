@@ -50,7 +50,7 @@ message into the session that needs it. Every session still runs in its multiple
   `events/<target>.ndjson`. After a compaction or a resume, they tell the session where its brief is. They
   refuse a merge of `main` into a branch, `gh pr merge` from a worker, `gh pr update-branch`, a Copilot
   review request, and another agent session (`claude`, `codex`, `copilot`), which could run outside these
-  hooks. Codex gets the same entries on its launch command, not from the file. A session started before the entries were written reports no events; the checks then read
+  hooks. They catch ordinary commands and are no sandbox. Codex gets the same entries on its launch command, not from the file. A session started before the entries were written reports no events; the checks then read
   the session log and the screen, as before.
 - **PR wakes.** A worker in the review loop creates no schedule. The tick reads its PR (the PR object with
   an ETag, so an unchanged PR costs no rate limit; the reviews and comments in full only when the PR's

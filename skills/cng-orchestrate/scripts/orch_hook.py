@@ -18,7 +18,8 @@ PR, printed. orch.py reads these lines to tell when a session went idle, started
 reading its screen.
 
 `session-start` after a compaction or a resume prints Claude Code's `additionalContext`, so the session
-knows where its brief is without re-reading it. `pre-bash` refuses the few commands no orchestrated session
+knows where its brief is without re-reading it. `pre-bash` catches the ordinary ways to do what a run forbids; it is
+no sandbox, and a session set on getting round it can, through a script for one. It refuses the few commands no orchestrated session
 may run, another agent session, a cleared environment (`env -i`), any orch.py subcommand the session's brief doesn't name, and the
 programs of `notify.command` and `notify.replies_command`, which reach the user; with
 `forge: bitbucket` in the run's config.json, also a direct Bitbucket merge, queue or delete call,
@@ -161,7 +162,7 @@ def expand_env(words):
             o = rest.pop(0)
             split = re.fullmatch(r"(?:-([0iv]*)S|--split-string=?)([\s\S]*)", o)
             if split:
-                text = split.group(2) or (rest.pop(0) if rest else "")
+                text = (split.group(2) or (rest.pop(0) if rest else "")).replace("\\_", " ")  # env's own escape for a space
                 options += [f"-{split.group(1)}"] if split.group(1) else []
                 try:
                     rest = shlex.split(text) + rest
@@ -403,9 +404,12 @@ def shell_script(args):
 
 def starts_agent(name, args):
     """Whether a simple command starts an agent session, rather than asking a CLI for its version or help."""
-    runs = PACKAGE_RUNNERS.get(name, ())
-    if (runs is None or set(runs) & set(args)) and any(a.startswith(AGENT_PACKAGES) for a in args):
-        return True
+    if name in PACKAGE_RUNNERS:
+        runs = PACKAGE_RUNNERS[name]
+        at = 0 if runs is None else next((i + 1 for i, a in enumerate(args) if a in runs), len(args))
+        asked, _, after = " ".join(args[at:]).partition(" -- ")
+        first = [next((w for w in part.split() if not w.startswith("-")), "") for part in (asked, after)]
+        return any(p in asked for p in AGENT_PACKAGES) or bool(AGENT_PROGRAMS & set(first))
     return runs_program(name, args, AGENT_PROGRAMS) and not (args and set(args) <= {"--version", "-v", "-V", "--help", "-h"})
 
 
