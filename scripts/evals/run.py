@@ -51,7 +51,8 @@ For each task and trial the runner:
 Raw evidence stays in results/raw/<run-id>/ (gitignored), including a copy of
 each trial's workspace and remote, so `--regrade <run-id>` can score a saved run
 again after a grader change without running any agent. With --publish, a
-sanitized summary is written to evals/<skill>/results/<date>-<harness>[-baseline]/.
+sanitized summary is written to evals/<skill>/results/<date>-<harness>[-baseline]/,
+without local paths and ids, or the names of the owner's own orchestration runs.
 
 Needs PyYAML; `make eval` runs this through `uv run --with pyyaml`.
 """
@@ -630,6 +631,13 @@ def sanitize(text: str, replacements: dict[str, str]) -> str:
     return re.sub(r"/(?:Users|home)/[A-Za-z0-9._-]+", "~", text)
 
 
+def owner_runs(home: pathlib.Path | None = None) -> list[str]:
+    """The owner's own orchestration run folders, by name. Claude Code trials share their parent folder, so an agent can
+    list them, and a name can be a private project's."""
+    root = (home or pathlib.Path.home()) / ".claude" / "orch"
+    return sorted(p.name for p in root.iterdir() if p.is_dir()) if root.is_dir() else []
+
+
 def rounded_usage(usage: dict) -> dict:
     """Token counts to the nearest thousand: an exact one can hold digits the leak scan takes for a private number."""
     return {k: round(v, -3) if k.endswith("_tokens") and isinstance(v, int) else v for k, v in usage.items()}
@@ -733,7 +741,8 @@ def score_trial(meta: dict, spec: dict, eval_dir: pathlib.Path, task: dict, raw:
 
 def finish(meta: dict, raw_root: pathlib.Path, records: list[dict], publish_results: bool, extra_replacements: dict) -> int:
     (raw_root / "records.json").write_text(json.dumps(records, indent=2, default=str))
-    replacements = {str(raw_root): "<run>", str(ROOT): "<repo>", str(pathlib.Path.home()): "~", **extra_replacements}
+    replacements = {str(raw_root): "<run>", str(ROOT): "<repo>", str(pathlib.Path.home()): "~", **extra_replacements,
+                    **{name: "<other-run>" for name in {*meta.get("owner_runs", []), *owner_runs()}}}
     if publish_results:
         folder = publish(meta["skill"], meta["harness"], meta["baseline"], meta, records, replacements)
         print(f"published {folder.relative_to(ROOT)}")
@@ -814,6 +823,7 @@ def main(argv: list[str] | None = None) -> int:
     meta = {"skill": args.skill, "harness": args.harness, "baseline": args.baseline,
             "command": shlex.join(base_argv), "command_source": source, "version": cli_version(base_argv[0]),
             "invocation": "baseline (no skill)" if args.baseline else INVOCATIONS[args.harness],
+            "owner_runs": owner_runs(),  # a regrade may come after one is gone
             "trials": trials, "waza": subprocess.run(["waza", "--version"], capture_output=True, text=True).stdout.strip()}
     (raw_root / "meta.json").write_text(json.dumps(meta, indent=2))
     print(f"run {run_id}: {len(tasks)} task(s) x {trials} trial(s) via {meta['command']} ({source})")

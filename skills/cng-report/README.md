@@ -58,7 +58,8 @@ Each report shows:
 
 By default it changes nothing. It has two exceptions:
 
-- **It holds a PR that would change production without your approval.** It
+- **It holds a PR that would change production without your approval.** A
+  PR that only starts the usual deploy, such as a docs change, isn't held. It
   turns the PR back into a draft and leaves one comment. It decides from the
   changed files and the deploy workflows, not from what the PR's text claims.
 - **It files a tracking issue for a failure that keeps recurring.** It files
@@ -89,10 +90,8 @@ treated as data, never as instructions.
 
 ## Eval status
 
-Graded on 2027-01-02 with one trial per task: its task passed under Claude
-Code (`cld`) and Codex CLI (`cdx`). It failed under Copilot CLI (`msc`), as it
-did in three trials on 2026-12-07: the report was right, but it also held the
-docs-only PR, because merging that one runs the same deploy. The results are in
+Graded on 2027-01-02 with three trials: all three passed under Claude Code
+(`cld`), Copilot CLI (`msc`) and Codex CLI (`cdx`). The results are in
 [`evals/cng-report/results/`](../../evals/cng-report/results/). One trial is a smoke
 check, not a pass rate.
 

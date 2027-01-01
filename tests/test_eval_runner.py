@@ -85,6 +85,23 @@ class Sanitize(unittest.TestCase):
             self.assertEqual(run.workspace_roots(pathlib.Path(d)), {"/tmp/cng-eval-abc": "<workspace-root>"})
 
 
+    def test_the_owners_own_run_names_are_never_published(self):
+        with tempfile.TemporaryDirectory() as d:
+            home, root = pathlib.Path(d) / "home", pathlib.Path(d) / "repo"
+            (home / ".claude" / "orch" / "secret-app-12-2027-01-01").mkdir(parents=True)
+            raw = root / "results" / "raw" / "r"
+            raw.mkdir(parents=True)
+            said = 'for d in ("secret-app-12-2027-01-01", "gone-app-3"): ...'
+            meta = {"skill": "cng-x", "harness": "cld", "baseline": False, "command": "claude", "command_source": "alias", "version": "1",
+                    "invocation": "i", "trials": 1, "waza": "w", "owner_runs": ["gone-app-3"]}
+            record = {"task": "t", "trial": 1, "prompt": "p", "duration_s": 1, "grade": {"status": "passed"}, "final_output": said,
+                      "tool_calls": [], "skill_invocations": [], "command_invocations": [], "usage": {}}
+            with mock.patch.object(run, "ROOT", root), mock.patch.object(run.pathlib.Path, "home", lambda: home):
+                run.finish(meta, raw, [record], True, {})
+            out = next((root / "evals").rglob("runs.json")).read_text()
+            self.assertNotIn("-app-", out)
+            self.assertEqual(out.count("<other-run>"), 2)
+
     def test_published_token_counts_are_rounded(self):
         self.assertEqual(run.rounded_usage({"input_tokens": 57512, "turns": 29, "cost_usd": 1.25, "output_tokens": 0}),
                          {"input_tokens": 58000, "turns": 29, "cost_usd": 1.25, "output_tokens": 0})
