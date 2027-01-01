@@ -42,7 +42,6 @@ MAX_BODY_TOKENS = 5000  # estimated as characters / 4
 LICENSE_ID = "MIT"  # the root LICENSE
 LINK_RE = re.compile(r"`((?:references|scripts|assets)/[^`\s]+)`|\]\(((?:references|scripts|assets)/[^)\s]+)\)")
 CODEX_POLICY = "agents/openai.yaml"
-CODEX_GUARD = re.compile(r"^policy:[ \t]*(?:#.*)?\n(?:(?:[ \t]+.*|[ \t]*#.*|[ \t]*)\n)*?[ \t]+allow_implicit_invocation:[ \t]*false[ \t]*(?:#.*)?$", re.M)
 FORBIDDEN_IN_SKILL = re.compile(r"(^|/)(tests?|fixtures?|evals?)(/|$)|(^|/)test_[^/]*\.py$")
 
 
@@ -97,6 +96,27 @@ def _scalar(raw: str):
     return raw
 
 
+def parse_codex_metadata(text: str) -> dict[str, dict]:
+    """agents/openai.yaml, held to sections of `key: true|false|"text"` lines. Codex allows implicit invocation when
+    it can't read the file or the key isn't directly under `policy:`, so anything less plain is refused, not guessed at."""
+    data: dict[str, dict] = {}
+    section = None
+    for line in text.splitlines():
+        if re.fullmatch(r" *(#.*)?", line):
+            continue
+        if m := re.fullmatch(r"([a-z_]+):", line):
+            if m.group(1) in data:
+                raise ValueError(f"repeats {m.group(1)!r}")
+            section = data[m.group(1)] = {}
+        elif (m := re.fullmatch(r'  ([a-z_]+): (true|false|"[^"\\]*")', line)) and section is not None:
+            if m.group(1) in section:
+                raise ValueError(f"repeats {m.group(1)!r}")
+            section[m.group(1)] = _scalar(m.group(2))
+        else:
+            raise ValueError(f"cannot parse line: {line!r}")
+    return data
+
+
 def eval_skill_field(eval_yaml: pathlib.Path) -> str | None:
     for line in eval_yaml.read_text().splitlines():
         m = re.match(r"^skill:\s*[\"']?([^\"'\s#]+)", line)
@@ -145,8 +165,12 @@ def check_skill(skill_dir: pathlib.Path) -> list[str]:
         policy = skill_dir / CODEX_POLICY
         if not policy.is_file():
             errors.append(f"{rel}: missing {CODEX_POLICY} (Codex ignores disable-model-invocation, so it could start this skill on its own)")
-        elif not CODEX_GUARD.search(policy.read_text()):
-            errors.append(f"{rel}/{CODEX_POLICY}: must set 'allow_implicit_invocation: false' under 'policy:'")
+        else:
+            try:
+                if parse_codex_metadata(policy.read_text()).get("policy", {}).get("allow_implicit_invocation") is not False:
+                    errors.append(f"{rel}/{CODEX_POLICY}: must set 'allow_implicit_invocation: false' directly under 'policy:'")
+            except ValueError as exc:
+                errors.append(f"{rel}/{CODEX_POLICY}: {exc}; keep to sections of 'key: true|false|\"text\"' lines, indented by two spaces")
     if "metadata" in fm and not isinstance(fm["metadata"], dict):
         errors.append(f"{rel}/SKILL.md: metadata must be a map")
 

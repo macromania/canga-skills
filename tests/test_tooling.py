@@ -90,10 +90,14 @@ class CheckSkill(unittest.TestCase):
 
     def test_an_on_demand_skill_needs_the_codex_guard(self):
         self.assertTrue(any("missing agents/openai.yaml" in e for e in self.run_check(folder="cng-x", name="cng-x", codex_policy=None)))
+        guard = "  allow_implicit_invocation: false\n"
         for weak in ("policy:\n  allow_implicit_invocation: true\n", "policy:\n  # allow_implicit_invocation: false\n",
-                     "allow_implicit_invocation: false\n", "policy:\n  products: []\ninterface:\n  allow_implicit_invocation: false\n"):
+                     "interface:\n" + guard, "policy:\n  other:\n  " + guard, "policy:\n  other: |\n  " + guard,
+                     "policy:\n" + guard + "  allow_implicit_invocation: true\n", "policy:\n" + guard + 'interface:\n  display_name: "x\n',
+                     "policy:\n" + guard + "policy:\n", 'policy:\n  allow_implicit_invocation: "false"\n'):
             errs = self.run_check(folder="cng-x", name="cng-x", codex_policy=weak)
-            self.assertTrue(any("under 'policy:'" in e for e in errs), weak)
+            self.assertTrue(any("agents/openai.yaml:" in e for e in errs), weak)
+        self.assertEqual(self.run_check(folder="cng-x", name="cng-x", codex_policy='interface:\n  display_name: "X"\n\npolicy:\n' + guard), [])
 
     def test_a_skill_the_model_may_start_needs_no_codex_guard(self):
         self.assertEqual(self.run_check(folder="cng-x", name="cng-x", flag="false", codex_policy=None), [])
