@@ -36,7 +36,9 @@ For each task and trial the runner:
    allow_login_shell=false, because a login shell rebuilds PATH and finds the real
    commands. MCP servers that can reach GitHub are switched off
    (--strict-mcp-config, --disable-builtin-mcps); for cdx, every MCP server, app,
-   plugin and hook, and the owner's memories.
+   plugin and hook, the owner's memories, and credentials in the environment.
+   None of this is a sandbox: under every harness the agent runs as the owner, with
+   their files and network, so the tasks themselves must be safe to run.
    The terminal multiplexer's variables (tmux, screen, zellij, cmux, herdr, Rex)
    are dropped, so the agent never learns which one the owner runs the eval in,
    and so are those of an agent session the eval is started from.
@@ -80,6 +82,8 @@ DEFAULT_COMMANDS = {
     "cld": "claude --permission-mode auto --model claude-opus-5-5 --effort xhigh",
     "cdx": "codex --sandbox danger-full-access --ask-for-approval never",
 }
+# A Codex trial needs none of the owner's service credentials: it signs in from its own folder.
+CREDENTIAL_ENV = re.compile(r"(AWS_\w+|AZURE_\w+|SSH_AUTH_SOCK|\w*(?:TOKEN|SECRET|PASSWORD)\w*)$")
 INVOCATIONS = {"msc": "skill tool, disable-model-invocation removed in the eval copy", "cld": "slash command /<skill>",
                "cdx": "skill mention $<skill>"}
 CLAUDE_TOOL_NAMES = {"Bash": "bash", "Write": "create", "Edit": "edit", "MultiEdit": "edit", "Read": "view",
@@ -300,6 +304,8 @@ def build_invocation(harness: str, base: list[str], skill: str, prompt: str, bas
 
 def harness_env(harness: str, shim_dir: pathlib.Path, shim_env: dict, trial_dir: pathlib.Path) -> dict:
     env = {k: v for k, v in os.environ.items() if not MUX_ENV.match(k) and not SESSION_ENV.match(k)}
+    if harness == "cdx":
+        env = {k: v for k, v in env.items() if not CREDENTIAL_ENV.match(k)}
     env.update(shim_env)
     if harness in ("cld", "cdx"):
         env["PATH"] = f"{shim_dir}{os.pathsep}{env.get('PATH', '')}"
