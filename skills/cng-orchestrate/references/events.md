@@ -71,7 +71,7 @@ message into the session that needs it. Every session still runs in its multiple
   stops its session and starts a new one from `prompts/<n>-loop.md`, the loop and the rules without the
   plan and build steps. `worker_compact_at` (a fraction of the context window) makes a session compact
   earlier: `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` under Claude Code, `COPILOT_BACKGROUND_COMPACTION_THRESHOLD`
-  under Copilot.
+  under Copilot. Codex has no such setting here.
 - **Review jobs.** For each PR that waits for a full review, the loop starts a fresh Reviewer session in a
   kept Reviewer workspace with a short job brief (`roles/jobs/review-<pr>-<sha>.md`), one job per PR, and
   stops it when its result file appears. Reviewer B and C take jobs at `reviewers.thresholds`. A local round

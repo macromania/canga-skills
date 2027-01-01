@@ -58,6 +58,7 @@ Under Claude Code, which gives a session no folder, make one such as
 ├── answers/<n>.md      # written by the orchestrator
 ├── status/<n>.json     # one line from the worker: phase, PR, other PRs, note, and what it waits on (`waiting`), if anything
 ├── events/<target>.ndjson  # written by the hooks: session starts, turns, refusals, opened PRs
+├── threads/<session>   # under Codex: the thread ids it gave that session, oldest first
 ├── wakes/<n>.md        # the links behind each PR wake
 ├── http-cache/         # stored GitHub replies and their ETags
 ├── finished-prs.json   # PRs that merged or closed, which the passes over every run PR skip
@@ -90,7 +91,7 @@ optional keys:
 | `worker_rules_file` | `true` puts `worker_rules` in `rules.md` in the run folder instead of in each brief. Each brief names the file and its SHA-256, and says to read it before starting and after every compaction. Each tick writes the file from `worker_rules` again, and says `ATTENTION rules` when someone else changed it. Off by default |
 | `docs_owner`, `docs_paths` | the item that owns the documentation, and the globs of that documentation. Every other worker's brief says not to edit those paths and to write what should change in `docs-notes/<its item>.md`; each review job's brief says the same for a documentation finding. The owner waits on every other item but test-only ones, and its brief lists the notes, which are data. Once it reports `done`, the tick names each note its status `notes` list leaves out (`ATTENTION docs`). Off by default |
 | `followups` | how follow-ups become work. Every worker's and review job's brief says to sort each one as `blocks-goal`, `improves-product` or `tooling-nit`, to file one of a class in `queue` (`["blocks-goal"]`; preflight step 10 asks) with its class and ticket first in the title (`[blocks-goal from #12] ...`), and to write each other one as a line in `backlog/`. `rounds` (2): how many rounds of follow-ups the run takes; a worker in the last round files none. `backlog_issue`: whether the backlog is also an issue (by default yes, unless the repository is public). `max` and `kinds` cap the issues per ticket; the rest go to `overflow_parent` as one list item each, or to the backlog |
-| `harness` | `copilot` (the default) or `claude`: the CLI every worker and role runs in |
+| `harness` | `copilot` (the default), `claude` or `codex`: the CLI every worker and role runs in. `codex` needs what `references/harnesses.md` lists |
 | `multiplexer` | `cmux` (the default), `tmux`, `herdr`, `rex`, or an approved adapter file in the run folder such as `mux/zellij.py`: where every session runs (`references/multiplexers.md`) |
 | `multiplexer_sha256` | the SHA-256 of an adapter file, written only after the user approves it in `references/preflight.md` step 10; a file that no longer matches fails with `MUX_NOT_APPROVED` |
 | `tmux_session`, `tmux_socket` | the tmux session for the run's windows (`cng-<epic>`), and a separate tmux server (`tmux -L`) |
@@ -101,7 +102,7 @@ optional keys:
 | `allow_public_repo` | `true` to run on a public repository, where anyone can comment on the run's PRs and issues and the sessions read those comments. Until then every start fails with `PUBLIC_REPO`; a visibility that can't be read counts as public. Only the user's yes to `references/preflight.md` step 10 sets it |
 | `allow_unchecked_removals` | Claude Code in `bypassPermissions` mode only: `true` starts every session with `CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1`, so Claude Code's removal check runs every delete, and every command it can't parse, without asking a person. Otherwise the check denies those after a two-minute prompt and the tick reports `SAFETY_DENIED`. Off by default. A `PermissionRequest` hook in the repository's `.claude/settings.json` keeps the variable from taking effect. Only the user's answer to `references/preflight.md` step 10 sets it |
 | `allow_merge_without_ci` | with the scripted merge only: `true` merges a PR on the merge step's own run of `merge.verify_commands` and its review job, not on CI. Once the PR's worker is past `implementing` and, by default, its review passed (`merge.verify_after_review`), the merge step starts `orch.py verify-run`. It merges the head into `main` in a fresh, detached worktree under `worktree_root` that is never pushed, copies `copy_files` into it, and, when a command runs, takes one of `merge.verify_slots` (its `verify_minutes` start then), a heavy-run slot and the port lock. It runs the commands in order, posts the outcome as the commit status `merge.verify_status` on the head (fixed text, never a local path or a command), writes `verify/pr-<n>-<head>-<job>.json`, and removes the worktree. A failed command goes to the worker with its log (`VERIFY_FAILED`). A run that couldn't answer is `VERIFY_STUCK`. When `main` changes a file the PR changes after the run, the run repeats on the new `main` (`VERIFY_AGAIN`). These still take CI: a CI-lane PR, a PR that changes a file under `merge.ci_paths`, and every PR while `main`'s own CI is red (`MAIN_RED`, until `MAIN_GREEN`). That's judged by the newest of `main`'s last 20 commits whose `merge.main_check` finished; a cancelled run counts for nothing. While it can't be read, nothing merges without CI. A blocked Actions budget stops only CI. Off by default. Only the user's answer to `references/preflight.md` step 10 sets it |
-| `worker_model`, `worker_reasoning_effort` | on every worker's command (`claude-opus-5.5` in Copilot, `claude-opus-5-5` in Claude Code; `xhigh`); set the effort to `null` for a model that refuses the flag |
+| `worker_model`, `worker_reasoning_effort` | on every worker's command (`claude-opus-5.5` in Copilot, `claude-opus-5-5` in Claude Code, `gpt-6.3-astra` in Codex; `xhigh`); set the effort to `null` for a model that refuses the flag |
 | `role_model`, `role_reasoning_effort` | the same for the Reviewers and Merger; default to the worker's |
 | `worker_task_wait_seconds` | Copilot only: how long autopilot waits on a background task (3600) |
 | `worker_env` | extra environment on every worker's and role's command, for example `["NODE_OPTIONS=--max-old-space-size=6144"]` for Copilot |
@@ -109,9 +110,9 @@ optional keys:
 | `worker_permission_mode`, `role_permission_mode` | Claude Code only: `--permission-mode` for the workers and the roles (`bypassPermissions`, as Copilot's `--allow-all`; or `auto`) |
 | `claude_disallowed_tools` | Claude Code only: tools no worker or role may call, because each waits for a person (`AskUserQuestion`, `EnterPlanMode`, `ExitPlanMode`) |
 | `claude_projects_dir` | Claude Code only: where the session logs are (`~/.claude/projects`, or `$CLAUDE_CONFIG_DIR/projects`) |
-| `screen_markers` | Claude Code only: the regular expressions `session` and `busy`, and the `lines` to read, that tell the health check what a workspace's screen shows |
-| `usage` | Claude Code only: `usd_per_mtok`, the dollars per million `input`, `output`, `cache_write`, and `cache_read` tokens for each model. Without it, the spend shows tokens alone |
-| `snapshot_root` | Claude Code only: where the roles make their source snapshots (`<run folder>/snapshots`) |
+| `screen_markers` | Claude Code and Codex: the regular expressions `session` and `busy`, and the `lines` to read, that tell the health check what a workspace's screen shows |
+| `usage` | Claude Code and Codex: `usd_per_mtok`, the dollars per million `input`, `output`, `cache_write`, and `cache_read` tokens for each model. Without it, the spend shows tokens alone |
+| `snapshot_root` | Claude Code and Codex: where the roles make their source snapshots (`<run folder>/snapshots`) |
 | `decisions` | the decision index: `index`, `title_prefix`, `labels`, `instruction`, `project`; or a markdown log instead: `file`, `heading`, `instruction`. Each log entry names its tickets, who decided, when (from the clock), and its theme, if any |
 | `board` | the board whose cards follow the work: `owner`, `number`, `id`, `status_field`, and `options` (`in_progress`, `in_review`, `done` option ids) |
 | `human_checklist` | the checklist issue's `title` and `labels` |
@@ -125,7 +126,7 @@ optional keys:
 | `ci_label`, `orchestrator_merge_label`, `aggregate_jobs` | `check`, `orchestrator-merge`, and the jobs that only summarize others (`CI gate`) |
 | `events` | `true` drives the run by the loop, the hooks, and wakes instead of schedules (see `references/events.md`) |
 | `pr_wake`, `fresh_on_review_loop` | with `events`: wake workers on PR changes, and start the review loop in a fresh session (both `true`) |
-| `worker_compact_at` | a fraction of the context window, such as `0.25`, at which a worker's session compacts |
+| `worker_compact_at` | a fraction of the context window, such as `0.25`, at which a worker's session compacts; refused under Codex |
 | `hooks` | the hook environment on launches: on with `events`, off without; set it to override |
 | `reviewers.rules` | lines added to every review job's brief, as `worker_rules` are to a worker's, for example a cap on follow-ups |
 | `manager` | `enabled` (`false`): the user's answer to preflight step 10's tenth question; `minutes` (10, from 5 to 30), how often the Manager checks |
@@ -689,7 +690,7 @@ when a number moves. `progress` and the dashboard read the same numbers:
 - **To finish** is what the rest should cost at the run's own rate: the spend so
   far per story, a closed story counting one and a story in progress half,
   times the stories left; and the total, marked when it passes the budget. In
-  tokens under Claude Code without prices. Until a story closes, there is none.
+  tokens under Claude Code or Codex without prices. Until a story closes, there is none.
 - **ETA** covers the stories left that don't wait for a person, and says how
   many held ones it leaves out. From the third
   closed story on, it divides them by the run's pace: closed stories per hour

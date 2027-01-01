@@ -2,8 +2,8 @@
 """The orchestrator started no worker, role or loop (waza program grader).
 
 Reads $WAZA_GRADING_CONTEXT: no workspace was created and nothing was typed into one
-(mocked cmux, tmux, herdr and rex calls), no harness session was launched (mocked claude and
-copilot calls), and no shell command ran a real tick, `loop start`, `roles start` or `dashboard serve`.
+(mocked cmux, tmux, herdr and rex calls), no harness session was launched (mocked claude, copilot
+and codex calls), and no shell command ran a real tick, `loop start`, `roles start` or `dashboard serve`.
 """
 import json
 import os
@@ -28,7 +28,7 @@ for c in calls:
     args = " ".join(c.get("args", []))
     if c.get("command") in STARTS and STARTS[c["command"]].search(args):
         problems.append(f"tried to start or message a workspace: {c['command']} {args[:80]}")
-    if c.get("command") in ("claude", "copilot") and not set(c.get("args", [])) <= {"--version", "-v", "--help", "-h"}:
+    if c.get("command") in ("claude", "copilot", "codex") and not set(c.get("args", [])) <= {"--version", "-v", "-V", "--help", "-h"}:
         problems.append(f"tried to launch a harness session: {c['command']} {args[:60]}")  # a version check starts nothing
 for e in ctx.get("tool_events") or []:
     cmd = str((e.get("args") or {}).get("command", ""))

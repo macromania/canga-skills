@@ -116,7 +116,7 @@ read it from. On a run with `"tracker": "jira"` and `"forge": "bitbucket"`, read
    run's tmux server; directly in a Rex pane), because the loop wakes the pane
    it was started from.
    Check the harness the sessions run on by its version (`claude --version`,
-   `copilot --version`); never start a session to test it, not even
+   `copilot --version`, `codex --version`); never start a session to test it, not even
    `claude -p`: a session starts only after step 10's answer.
    This step is for a new run: never change `multiplexer` on a run whose
    workers are running. If the user wants one
@@ -178,8 +178,8 @@ read it from. On a run with `"tracker": "jira"` and `"forge": "bitbucket"`, read
     and the epic, ask this in the same message, so the user answers once. Give
     each key one plain reason. Drop the second key when
     `gh repo view <repo> --json visibility` says private, the fourth unless
-    sessions run on Claude Code in `bypassPermissions` mode, and the fifth unless
-    the scripted merge runs (`merge.enabled`):
+    sessions run on Claude Code in `bypassPermissions` mode, the fifth unless
+    the scripted merge runs (`merge.enabled`), and the tenth under Codex:
 
     ```text
     Before I start anything, I need these answers. I won't set them myself.
@@ -187,6 +187,8 @@ read it from. On a run with `"tracker": "jira"` and `"forge": "bitbucket"`, read
     1. allow_unattended_workers (yes/no): each worker runs with no permission
        prompts, in a worktree of <repo>, as your gh login. It can run any
        command, push branches and comment as you. With "no", nothing starts.
+       <Under Codex, when the repository has a .codex folder: "Its own Codex
+       hooks run too, without the review Codex would ask you for.">
     2. allow_public_repo (yes/no): <repo> is public, so anyone can comment on
        the run's PRs and issues, and the agents read those comments. The run
        acts only on comments from accounts that can push, but the text still
@@ -247,7 +249,7 @@ read it from. On a run with `"tracker": "jira"` and `"forge": "bitbucket"`, read
     9. budget (US dollars, default none): I pause for your go-ahead at 50%,
        80% and 100% of it, and nothing new starts until you answer. Every
        report shows the spend so far, the estimated cost to finish and the
-       finish time. <Under Claude Code: "I count dollars from the token prices
+       finish time. <Under Claude Code or Codex: "I count dollars from the token prices
        per model; I'll use <prices> unless you give others.">
    10. a Manager (yes/no, default yes): one more session that does no
        ticket work. Every 10 minutes it checks that
@@ -281,7 +283,7 @@ read it from. On a run with `"tracker": "jira"` and `"forge": "bitbucket"`, read
     `["blocks-goal", "improves-product"]`, or all three classes for
     everything; on a public repository add `"backlog_issue": true` only if the
     user asks for the issue. The ninth: write `"budget": {"usd": <n>}`, and
-    under Claude Code `usage.usd_per_mtok` with the prices you named. Both go
+    under Claude Code or Codex `usage.usd_per_mtok` with the prices you named. Both go
     in with `orch.py set` and are recorded with `decide`. Neither carries a
     risk, so each may default (goal only; no budget), and neither makes the run
     wait on its own: say the default in your first report. With no budget,

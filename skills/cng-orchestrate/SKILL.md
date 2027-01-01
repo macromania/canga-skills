@@ -2,8 +2,8 @@
 name: cng-orchestrate
 description: >-
   WORKFLOW SKILL, ON DEMAND ONLY - Take every open sub-issue under one or more
-  parent issues to a merged PR by running one Copilot CLI or Claude Code worker
-  per issue in its own terminal workspace (cmux, tmux, herdr or Rex) and git
+  parent issues to a merged PR by running one Copilot CLI, Claude Code or Codex
+  worker per issue in its own terminal workspace (cmux, tmux, herdr or Rex) and git
   worktree, on macOS, Linux or WSL, on a schedule or on events, until nothing is
   left. Writes no product code itself.
   USE FOR: nothing automatically. Run only when the user types /cng-orchestrate,
@@ -24,7 +24,8 @@ metadata:
 Take a set of issues from open to merged without doing the work yourself. Start
 one worker per issue, each in its own workspace of a terminal multiplexer (cmux,
 tmux, herdr or Rex; see `references/multiplexers.md`) and its own git worktree, in
-Copilot CLI or Claude Code (see `references/harnesses.md`).
+Copilot CLI, Claude Code or Codex CLI (see `references/harnesses.md`). Run this
+skill itself in one of the first two.
 Keep a fixed number running, choose a sane default whenever a choice comes up,
 collect whatever only a person can do in one checklist, and close each workspace
 when its ticket closes. Use this workflow when the user explicitly asks to run it.
@@ -38,14 +39,14 @@ The orchestrator writes no product code. Each role has its own skill or file:
 | Reviewer | the `cng-review-pr` skill, in a fresh session per PR head (`events: true`), or in a long-lived session; up to three | a full review of every PR in its epic |
 | Merger | `orch.py`'s merge step (`merge.enabled`), or the `cng-merge` skill in its own session | the `check` label, CI (or, with `allow_merge_without_ci`, its own local run), and the squash-merge |
 
-This skill's folder holds the script that does the mechanics and the reference
-files below. Find the folder first: it is the directory of this `SKILL.md`,
+This skill's folder holds the script and the reference files below. Find it
+first: it is the directory of this `SKILL.md`,
 after following symlinks (`npx skills` installs by symlink). Paths in this skill
 are relative to it.
 
 | Read | When |
 |---|---|
-| `references/harnesses.md` | before the first run, and whenever Copilot CLI and Claude Code behave differently |
+| `references/harnesses.md` | before the first run, and whenever the three CLIs behave differently |
 | `references/multiplexers.md` | in preflight, to choose and probe the multiplexer, or to write an adapter for one that has none |
 | `references/events.md` | when the run's config has `events: true` |
 | `references/preflight.md` | before starting the first worker |
@@ -334,7 +335,7 @@ nothing changed for three ticks, so a run that can't finish yet ticks less often
    - the decisions recorded, with the index issues or the decision log to review;
    - the human checklist issue;
    - hours from start to finish, lines changed, and the AI credits with their
-     dollar value (under Claude Code, the tokens, and their dollars when `usage`
+     dollar value (under Claude Code or Codex, the tokens, and their dollars when `usage`
      prices them).
 
 Claim an issue done only after GitHub reports it closed.

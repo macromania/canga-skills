@@ -31,7 +31,7 @@ that prevents it (`disable-model-invocation` in `SKILL.md`, and
 | `cng-plan`, `cng-implement`, `cng-review-pr` | Evaluated | Evaluated | Evaluated |
 | `cng-merge` | Evaluated | Evaluated | Evaluated. Runs one step at a time: the Codex CLI has no recurring prompts, so you run it again |
 | `cng-report` | Evaluated | Evaluated | Evaluated. Runs when you ask, for the same reason |
-| `cng-orchestrate` | Evaluated | Evaluated | Not supported: workers run in Copilot CLI or Claude Code |
+| `cng-orchestrate` | Evaluated | Evaluated | Workers only, in `events` mode: run the orchestrator itself in one of the other two |
 
 "Evaluated" means published results in [`evals/`](evals/). Other agents that read
 Agent Skills, such as Cursor, can install the skills, but nothing here tests them.

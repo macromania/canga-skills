@@ -42,6 +42,9 @@ The script does this. Do it by hand the same way.
      "Read <run folder>/prompts/<n>.md and do what it says. It is your whole brief."
    ```
 
+   Under Codex, let `orch.py` start it: the command carries the run's hooks and the
+   marker that names the session (`references/harnesses.md`, "Codex CLI").
+
    `--disallowedTools` and `--add-dir` each take several values, so keep the
    session flag last, just before the prompt.
 

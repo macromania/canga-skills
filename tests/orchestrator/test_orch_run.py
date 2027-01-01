@@ -14,11 +14,13 @@ import io
 import json
 import os
 import pathlib
+import shlex
 import sqlite3
 import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 import unittest
 import uuid
 from types import SimpleNamespace
@@ -1604,9 +1606,201 @@ class ClaudeHarness(RunDir):
         self.assertIn("deleted 2 snapshot", buf.getvalue())
 
     def test_an_unknown_harness_is_refused(self):
-        (self.dir / "config.json").write_text(json.dumps(dict(self.cfg, harness="codex")))
+        (self.dir / "config.json").write_text(json.dumps(dict(self.cfg, harness="gemini")))
         with self.assertRaises(SystemExit):
             orch.configure(str(self.dir))
+
+
+class CodexHarness(RunDir):
+    SID, THREAD, CHILD = (str(uuid.UUID(int=i, version=4)) for i in (1, 2, 3))
+
+    def setUp(self):
+        super().setUp()
+        home = self.dir / "codex"
+        home.mkdir()
+        orch.CFG.update({"harness": "codex", "events": True, "merge": {"enabled": True}, "gh_user": "me",
+                         "worker_env": [f"CODEX_HOME={home}"]})
+        self.home = home
+        self.trust(orch.CFG["main_checkout"])
+        orch.find_skill = lambda name: pathlib.Path("/skills") / name / "SKILL.md"
+        orch.load_roles = lambda: {}
+
+    def trust(self, folder, level="trusted"):
+        (self.home / "config.toml").write_text(f'model = "x"\n[projects."{folder}"]\ntrust_level = "{level}"\n\n[tui]\nx = 1\n')
+
+    def log(self, thread, lines, root=None):
+        f = self.home / "sessions" / "2027" / "01" / "02" / f"rollout-2027-01-02T00-00-00-{thread}.jsonl"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        meta = {"type": "session_meta", "payload": {"id": thread, "session_id": root or thread}}
+        f.write_text("".join(json.dumps(x) + "\n" for x in [meta, *lines]))
+        return f
+
+    def started(self, *threads):
+        (orch.DIR / "threads").mkdir(exist_ok=True)
+        (orch.DIR / "threads" / self.SID).write_text("".join(t + "\n" for t in threads))
+
+    def launched(self, **kw):
+        """(environment, arguments, settings) of a worker's launch, read as the shell and Codex read them."""
+        cmd = orch.worker_cmd({"n": 5, "worktree": "/w"}, {"session": self.SID}, **{"first": True, **kw})
+        words = shlex.split(cmd)
+        at = words.index("codex")
+        args = words[at + 1:]
+        settings = {}
+        for a, b in zip(args, args[1:]):
+            if a == "-c":
+                settings.update({b.split("=", 1)[0]: tomllib.loads(f"v={b.split('=', 1)[1]}")["v"]})
+        self.assertEqual(words[:3], ["cd", "/w", "&&"])
+        return dict(w.split("=", 1) for w in words[3:at]), args, settings
+
+    def test_a_new_worker_carries_its_session_its_hooks_and_no_shared_server(self):
+        env, args, settings = self.launched()
+        self.assertEqual((env["ORCH_SESSION"], env["ORCH_TARGET"]), (self.SID, "5"))
+        self.assertEqual(settings["shell_environment_policy.set.ORCH_SESSION"], self.SID)
+        self.assertEqual(settings["model_reasoning_effort"], "xhigh")
+        self.assertIs(settings["check_for_update_on_startup"], False, "the update question would stop it")
+        self.assertEqual({k for k in settings if k.startswith("hooks.")},
+                         {f"hooks.{e}" for e in ("SessionStart", "UserPromptSubmit", "Stop", "PreToolUse", "PostToolUse")})
+        self.assertEqual(settings["hooks.PreToolUse"], [{"matcher": "Bash", "hooks": [
+            {"type": "command", "timeout": 10, "command": orch.hook_command("pre-bash")}]}])
+        for flag in ("--no-daemon", "--dangerously-bypass-approvals-and-sandbox", "--dangerously-bypass-hook-trust"):
+            self.assertIn(flag, args)
+        self.assertEqual(args[args.index("--model") + 1], "gpt-6.3-astra")
+        self.assertTrue(args[-1].startswith("Read ") and args[-1].endswith("It is your whole brief."), args[-1])
+        self.assertNotIn("resume", args)
+        self.assertNotIn("projects", " ".join(settings), "trust is the user's decision")
+        self.assertTrue(orch.install_hooks(str(self.dir)))
+        self.assertFalse((self.dir / ".claude").exists(), "its hooks need no file in the checkout")
+
+    def test_a_restart_resumes_the_last_thread_that_still_has_a_log(self):
+        self.started(self.THREAD)
+        self.assertNotIn("resume", self.launched(first=False)[1], "no log: a new thread, from the brief")
+        self.log(self.THREAD, [])
+        args = self.launched(first=False)[1]
+        self.assertEqual((args[0], args[-2]), ("resume", self.THREAD))
+        self.assertTrue(args[-1].startswith("You were restarted."))
+
+    def test_only_an_id_from_the_run_folder_reaches_the_command(self):
+        self.started("x; gh pr merge 5", "--config=hooks.PreToolUse=[]", "ABCDEF00" + self.THREAD[8:])
+        self.assertEqual(orch.codex_threads(self.SID), [])
+        for name in orch.HARNESSES:
+            orch.CFG["harness"] = name
+            for bad in ("x; gh pr merge 5;:", "--allow-all", "$(id)", ""):
+                with self.subTest(harness=name, session=bad), self.assertRaisesRegex(RuntimeError, "session id"):
+                    orch.worker_cmd({"n": 5, "worktree": "/w"}, {"session": bad}, first=True)
+
+    def test_a_review_job_runs_in_codex_on_the_main_checkout(self):
+        cmd = orch.role_cmd("reviewer", {"session": self.SID}, True, shlex.quote("Read /b it's yours."), brief="/b", effort="high")
+        words = shlex.split(cmd)
+        self.assertEqual((words[1], words[-1]), (orch.CFG["main_checkout"], "Read /b it's yours."))
+        self.assertIn('model_reasoning_effort="high"', words)
+        orch.CFG["multiplexer"] = "rex"
+        self.assertIn(orch.REX_SESSION_NOTE, shlex.split(orch.role_cmd("reviewer", {"session": self.SID}, True, "go"))[-1])
+
+    def test_a_run_codex_cannot_carry_starts_nothing_and_says_why(self):
+        self.assertIsNone(orch.launch_refusal())
+        for change, said in (({"events": False}, "events: true"), ({"pr_wake": False}, "pr_wake"), ({"hooks": False}, "hooks"),
+                             ({"reviewers": {"mode": "session"}}, "reviewers.mode"), ({"merge": {}}, "merge.enabled"),
+                             ({"gh_user": None}, "gh_user"), ({"worker_compact_at": 0.25}, "worker_compact_at"),
+                             ({"worker_model": "claude-opus-5.5"}, "isn't a Codex model")):
+            with self.subTest(change=change):
+                before = dict(orch.CFG)
+                orch.CFG.update(change)
+                self.assertIn("CODEX_NOT_READY", orch.launch_refusal())
+                self.assertIn(said, orch.launch_refusal())
+                orch.CFG.clear()
+                orch.CFG.update(before)
+        orch.load_roles = lambda: {"reviewer": {"mode": "jobs"}, "merger": {"session": "m"}}
+        self.assertIn("Merger is recorded", orch.launch_refusal())
+
+    def test_an_untrusted_checkout_is_left_to_the_user(self):
+        for write in (lambda: self.trust(orch.CFG["main_checkout"], "untrusted"), lambda: self.trust("/elsewhere"),
+                      lambda: (self.home / "config.toml").unlink()):
+            write()
+            self.assertIn("never answer it for them", orch.launch_refusal())
+        (self.home / "config.toml").write_text(f"[projects.'{orch.CFG['main_checkout']}']  # mine\ntrust_level = 'trusted'\n")
+        self.assertIsNone(orch.launch_refusal())
+
+    def test_no_long_lived_role_starts(self):
+        orch.CFG["manager"] = {"enabled": True}
+        for start in (lambda: orch.cmd_roles_start("manager", None), lambda: orch.cmd_roles_start("reviewer", "/p"),
+                      lambda: orch.cmd_roles_adopt("merger", "w", "s", "/p")):
+            with self.assertRaisesRegex(SystemExit, "no recurring prompts"):
+                start()
+        with self.assertRaisesRegex(RuntimeError, "no recurring prompts"):
+            orch.role_cmd("manager", {"session": self.SID}, True, "go")
+
+    def test_a_session_is_found_alive_by_its_marker_first_or_resumed(self):
+        p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "-c", orch.codex_marker(self.SID)])
+        try:
+            time.sleep(0.3)
+            self.assertTrue(orch.session_alive(self.SID))
+            self.assertFalse(orch.session_alive(self.THREAD))
+        finally:
+            p.kill()
+            p.wait()
+
+    def test_its_launch_file_gives_the_shell_back_a_working_terminal(self):
+        orch.launch = REAL["launch"]
+        sent = []
+        orch.send = lambda ws, text: sent.append(text)
+        for name, restored in (("codex", True), ("claude", False), ("copilot", False)):
+            orch.CFG["harness"] = name
+            orch.launch("w", "true", "5")
+            out = subprocess.run(shlex.split(sent[-1]), capture_output=True, text=True).stdout
+            self.assertEqual("\x1b[?2004l" in out, restored, "bracketed paste left on garbles the next launch")
+
+    def test_its_screens_read_as_working_idle_and_waiting_for_a_person(self):
+        footer = "› Ask Codex to do anything\n────\n  GPT-6.3 Astra xhigh · /w\n  ← for agents · ? for shortcuts"
+        working = "• Working (21s • esc to interrupt) · 1 background terminal running\n────\n" + footer
+        dialog = "  Folder access\n  /w\n› 1. Trust and continue\n  2. Back\n  enter continue · esc back · ⌃c quit"
+        for screen, idle in ((footer, True), (working, False), ("mac% ", None)):
+            orch.read_screen = lambda ws, lines=6, s=screen: s
+            self.assertIs(orch.screen_idle("w"), idle)
+            self.assertIsNone(orch.dialog_on_screen(screen))
+        self.assertEqual(orch.screen_dialog(dialog), "Folder access")
+        self.assertIsNone(orch.session_on_screen(dialog), "nothing may be typed into it")
+
+    def test_activity_replies_and_model_come_from_the_threads_own_log(self):
+        def item(kind, minutes, **kw):
+            return {"type": "response_item", "timestamp": ago(minutes), "payload": {"type": kind, **kw}}
+        self.started(self.THREAD)
+        asked = time.time() - 20 * 60
+        self.log(self.THREAD, [{"type": "turn_context", "payload": {"model": "gpt-x"}}, item("message", 30, role="assistant"),
+                               item("message", 10, role="user"), {"type": "event_msg", "timestamp": ago(1), "payload": {"type": "token_count"}}])
+        self.assertAlmostEqual(orch.last_activity_minutes(self.SID), 10, delta=1)
+        self.assertFalse(orch.replied_since(self.SID, asked), "a typed message alone is no answer")
+        self.assertEqual(orch.session_model(self.SID), "gpt-x")
+        self.log(self.THREAD, [{}, item("custom_tool_call", 2)])
+        self.assertTrue(orch.replied_since(self.SID, asked))
+        self.assertIsNone(orch.subagent_activity_minutes(self.SID))
+        self.log(self.CHILD, [], root=self.THREAD)
+        self.assertAlmostEqual(orch.subagent_activity_minutes(self.SID), 0, delta=1)
+        self.assertIsNone(orch.last_activity_minutes(self.THREAD), "no thread recorded for that id")
+
+    def test_spend_counts_each_response_once_over_every_thread_and_the_orchestrator(self):
+        def used(thread, response, model="gpt-x"):
+            return {"type": "token_usage_record", "payload": {"thread_id": thread, "response_id": response, "model": model, "usage": {
+                "input_tokens": 1100, "cached_input_tokens": 1000, "cache_write_input_tokens": 0, "output_tokens": 10}}}
+        first = str(uuid.UUID(int=4, version=4))
+        self.started(first, self.THREAD)
+        self.log(first, [used(first, "r0")])
+        self.log(self.THREAD, [used(self.THREAD, "r1"), used(self.THREAD, "r1")])
+        self.log(self.CHILD, [used(self.THREAD, "r1"), used(self.CHILD, "r2", "gpt-y")], root=self.THREAD)
+        orch.CFG["usage"] = {"usd_per_mtok": {"gpt-x": {"input": 10, "output": 100, "cache_read": 1}}}
+        orch.credits_by_model = lambda ids: {"claude-z": {"credits": 7.0, "requests": 1}} if ids == ["s"] else {}
+        out = orch.usage_by_model([self.SID, "s"])
+        self.assertEqual({m: (v["requests"], v.get("tokens")) for m, v in out.items()}, {"claude-z": (1, None), "gpt-x": (2, 2220), "gpt-y": (1, 1110)})
+        self.assertAlmostEqual(out["gpt-x"]["credits"], 2 * 0.3)  # 100*10 + 1000*1 + 10*100 = $0.003
+        self.assertEqual(orch.spend_usd(out)[1], ["gpt-y"], "a model with no price is named")
+        self.assertIn("tokens=0.0M (~$", orch.spend_text(out, 0.01))
+
+    def test_its_brief_waits_in_the_turn_and_makes_no_schedule(self):
+        brief = orch.render_prompt(orch.defaults({"n": 5, "lane": "code", "parent": 1, "slug": "five", "title": "Five"}, None))
+        self.assertIn("never end your turn while it runs", brief)
+        self.assertIn("never use request_user_input", brief)
+        self.assertIn("Codex session", brief)
+        for word in ("manage_schedule", "CronCreate", "its end wakes you", "AskUserQuestion"):
+            self.assertNotIn(word, brief)
 
 
 class DryRun(RunDir):

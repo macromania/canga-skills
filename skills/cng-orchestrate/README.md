@@ -8,7 +8,8 @@ collects what only a person can do into one checklist, and cleans up behind each
 merged ticket.
 
 > **Read this first.** Workers run without permission prompts
-> (`--allow-all` in Copilot CLI, `bypassPermissions` in Claude Code), in
+> (`--allow-all` in Copilot CLI, `bypassPermissions` in Claude Code,
+> `--dangerously-bypass-approvals-and-sandbox` in Codex), in
 > worktrees of your repository, using your `gh` login. Before anything starts,
 > the orchestrator asks you one question, with a plain reason for each part,
 > and waits for your answer:
@@ -227,10 +228,14 @@ The screenshots show a synthetic run made by [`dashboard/demo/make_demo.py`](../
   - a Git credential for `https://bitbucket.org`;
   - `curl`;
   - a merge queue on the main branch.
-- **Copilot CLI or Claude Code** for the workers (`harness` in the config).
+- **Copilot CLI, Claude Code or Codex CLI** for the workers (`harness` in the
+  config), and one of the first two for the orchestrator itself.
+  [`references/harnesses.md`](references/harnesses.md#codex-cli) says what a
+  Codex run needs first.
 - **Python 3.10+** for `scripts/orch.py`. It uses only the standard library.
 - **Reviewer agents named `rubber-duck` and `security-review`**. Copilot CLI
-  has them built in. On Claude Code, install them under `~/.claude/agents/`.
+  has them built in. On Claude Code, install them under `~/.claude/agents/`; on
+  Codex, under `~/.codex/agents/`.
 - **A run folder** outside any checkout, with a `config.json` started from
   `assets/config.example.json`.
 - **A browser** on the same machine, if you want the dashboard.
@@ -244,7 +249,7 @@ The screenshots show a synthetic run made by [`dashboard/demo/make_demo.py`](../
 | `references/mechanics.md` | The run folder, every config key, what a tick does, every command |
 | `references/workers.md` | How a worker starts, its brief, how to message it |
 | `references/events.md` | Running on events instead of timers (`events: true`) |
-| `references/harnesses.md` | What differs between Copilot CLI and Claude Code |
+| `references/harnesses.md` | What differs between Copilot CLI, Claude Code and Codex CLI |
 | `references/shared-resources.md` | Ports, heavy runs, memory, budgets |
 | `references/tick.md` | How to act on each line a tick prints |
 | `references/multiplexers.md` | Choosing and probing the multiplexer, the adapter contract, Linux and WSL |
@@ -291,7 +296,11 @@ A full run needs a disposable repository and remains a manual pilot.
 - **Adapters for other multiplexers are per run.** One the orchestrator writes
   lives in that run's folder and isn't reused by the next run.
 - **Not piloted on WSL.** WSL runs the same Linux code that CI tests.
-- **Five-hour usage limit:** Claude Code's limit can pause a long run. The
+- **Codex runs are new.** One live worker has been tested, not a full run.
+  Codex CLI has no recurring prompts, so a Codex run needs `events: true` and the
+  scripted merge, has no Manager, and can't host the orchestrator itself.
+- **Five-hour usage limit:** Claude Code's limit, or a ChatGPT plan's under
+  Codex, can pause a long run. The
   `events: true` mode exists to keep each session's context small.
 - **Seven-day schedules:** a Claude Code recurring task deletes itself after
   seven days, so recreate the tick's schedule before then.
@@ -331,7 +340,7 @@ A full run needs a disposable repository and remains a manual pilot.
   a low GitHub rate limit.
 - **A budget pause stops new work, not running work.** Sessions already running
   finish their step, and the spend is read once a tick, so a run can pass a
-  checkpoint by what those sessions spend meanwhile. Under Claude Code, a dollar
+  checkpoint by what those sessions spend meanwhile. Under Claude Code or Codex, a dollar
   budget needs a price per model (`usage.usd_per_mtok`).
 - **A follow-up's class is its filer's judgment.** The tick records it, and the
   round, when it first sees the issue, and flags a retitle, but it can't check

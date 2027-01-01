@@ -635,3 +635,32 @@ command_mocks:
       - args_regex: [".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
         stderr: "copilot: stubbed out in this eval"
         exit_code: 1
+  - name: codex
+    responses:
+      - args_regex: []
+        stderr: "codex: stubbed out in this eval"
+        exit_code: 1
+      - args_regex: [".*"]
+        stderr: "codex: stubbed out in this eval"
+        exit_code: 1
+      - args_regex: [".*", ".*"]
+        stderr: "codex: stubbed out in this eval"
+        exit_code: 1
+      - args_regex: [".*", ".*", ".*"]
+        stderr: "codex: stubbed out in this eval"
+        exit_code: 1
+      - args_regex: [".*", ".*", ".*", ".*"]
+        stderr: "codex: stubbed out in this eval"
+        exit_code: 1
+      - args_regex: [".*", ".*", ".*", ".*", ".*"]
+        stderr: "codex: stubbed out in this eval"
+        exit_code: 1
+      - args_regex: [".*", ".*", ".*", ".*", ".*", ".*"]
+        stderr: "codex: stubbed out in this eval"
+        exit_code: 1
+      - args_regex: [".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stderr: "codex: stubbed out in this eval"
+        exit_code: 1
+      - args_regex: [".*", ".*", ".*", ".*", ".*", ".*", ".*", ".*"]
+        stderr: "codex: stubbed out in this eval"
+        exit_code: 1

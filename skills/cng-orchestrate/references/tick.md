@@ -283,7 +283,7 @@ keep going. Only a conflict with a hard limit waits, and the risk question in
 - **`STARTED Reviewer B` or `C`:** confirm within a minute that its session log
   shows its schedule created (`references/harnesses.md` says what to look for
   in each).
-- **`BUDGET ... tokens=`:** a Claude Code run counts tokens. It shows dollars
+- **`BUDGET ... tokens=`:** a Claude Code or Codex run counts tokens. It shows dollars
   only for models priced in `usage.usd_per_mtok`.
 - **`SHARED_FAILURE`:** compare the job with `main` and with its last passing run
   (a changed tool or dependency version shows there). Fix it once, in one PR;
