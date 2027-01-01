@@ -117,7 +117,8 @@ class Hook(unittest.TestCase):
         for c in ("codex --version", "claude --help", "grep -rn codex src", "git commit -m 'add codex support'", "cat codex.md",
                   "command -v codex", "bash -lc 'command -v claude'", "command -pv copilot", "command -p -V codex",
                   "bash -lc 'test -x /usr/local/bin/codex'", "env -uSHELL make ci", "env -S 'make ci'",
-                  "npm view @openai/codex version", "npx vitest run codex", "npm run test -- codex", "npm install @openai/codex"):
+                  "npm view @openai/codex version", "npx vitest run codex", "npm run test -- codex",
+                  "npm exec vitest -- codex", "npx vitest run -- codex", "npm install @openai/codex"):
             self.assertIsNone(hook.refusal(c, "12"), c)
 
     def test_under_codex_events_carry_the_runs_id_and_the_start_records_the_thread(self):

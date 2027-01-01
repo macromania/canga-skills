@@ -407,9 +407,9 @@ def starts_agent(name, args):
     if name in PACKAGE_RUNNERS:
         runs = PACKAGE_RUNNERS[name]
         at = 0 if runs is None else next((i + 1 for i, a in enumerate(args) if a in runs), len(args))
-        asked, _, after = " ".join(args[at:]).partition(" -- ")
-        first = [next((w for w in part.split() if not w.startswith("-")), "") for part in (asked, after)]
-        return any(p in asked for p in AGENT_PACKAGES) or bool(AGENT_PROGRAMS & set(first))
+        runner = args[at:args.index("--", at)] if "--" in args[at:] else args[at:]
+        target = next((w for w in args[at:] if not w.startswith("-")), "")  # what it runs; the rest are its arguments
+        return any(p in w for w in runner for p in AGENT_PACKAGES) or target in AGENT_PROGRAMS
     return runs_program(name, args, AGENT_PROGRAMS) and not (args and set(args) <= {"--version", "-v", "-V", "--help", "-h"})
 
 
