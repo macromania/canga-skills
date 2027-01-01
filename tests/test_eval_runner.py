@@ -31,6 +31,7 @@ class Shim(unittest.TestCase):
     def test_exact_and_positional_regex_matching(self):
         self.assertEqual(shim.match(self.RESPONSES, ["auth", "status"])[0], 0)
         self.assertEqual(shim.match(self.RESPONSES, ["issue", "create", "--title=x"])[0], 1)
+        self.assertEqual(shim.match(self.RESPONSES, ["issue", "create", "--body=first line\nsecond"])[0], 1)
 
     def test_argument_count_must_match_and_misses_return_minus_one(self):
         self.assertEqual(shim.match(self.RESPONSES, ["issue", "create", "a", "b"])[0], -1)
@@ -84,6 +85,28 @@ class Sanitize(unittest.TestCase):
             self.assertEqual(run.workspace_roots(pathlib.Path(d)), {"/tmp/cng-eval-abc": "<workspace-root>"})
 
 
+    def test_the_owners_own_run_names_are_never_published(self):
+        with tempfile.TemporaryDirectory() as d:
+            home, root = pathlib.Path(d) / "home", pathlib.Path(d) / "repo"
+            (home / ".claude" / "orch" / "secret-app-12-2027-01-01").mkdir(parents=True)
+            raw = root / "results" / "raw" / "r"
+            raw.mkdir(parents=True)
+            said = 'for d in ("secret-app-12-2027-01-01", "gone-app-3", "café-app-4"): ...'
+            meta = {"skill": "cng-x", "harness": "cld", "baseline": False, "command": "claude", "command_source": "alias", "version": "1",
+                    "invocation": "i", "trials": 1, "waza": "w", "owner_runs": ["gone-app-3", "café-app-4"]}
+            record = {"task": "t", "trial": 1, "prompt": "p", "duration_s": 1, "grade": {"status": "passed"}, "final_output": said,
+                      "tool_calls": [], "skill_invocations": [], "command_invocations": [], "usage": {}}
+            with mock.patch.object(run, "ROOT", root), mock.patch.object(run.pathlib.Path, "home", lambda: home):
+                run.finish(meta, raw, [record], True, {})
+            out = next((root / "evals").rglob("runs.json")).read_text()
+            self.assertNotIn("-app-", out)
+            self.assertEqual(out.count("<other-run>"), 3)
+
+    def test_published_token_counts_are_rounded(self):
+        self.assertEqual(run.rounded_usage({"input_tokens": 57512, "turns": 29, "cost_usd": 1.25, "output_tokens": 0}),
+                         {"input_tokens": 58000, "turns": 29, "cost_usd": 1.25, "output_tokens": 0})
+
+
 class HarnessBinary(unittest.TestCase):
     def test_a_terminal_wrapper_that_calls_the_harness_again_is_skipped(self):
         with tempfile.TemporaryDirectory() as d:
@@ -130,6 +153,44 @@ class StreamParsing(unittest.TestCase):
         self.assertEqual(p["skill_invocations"], [{"name": "cng-x"}])
         self.assertEqual(p["usage"]["premium_requests"], 15)
 
+    def test_codex_stream_and_session_logs_give_commands_reviewers_skill_and_tokens(self):
+        def usage(thread, tokens, cached, out):
+            return {"type": "token_usage_record", "payload": {"thread_id": thread, "model": "gpt-x", "usage": {
+                "input_tokens": tokens, "cached_input_tokens": cached, "cache_write_input_tokens": 0, "output_tokens": out}}}
+        def ran(thread, *command):
+            return {"type": "event_msg", "payload": {"type": "item_completed", "thread_id": thread, "item": {
+                "type": "CommandExecution", "id": f"c-{thread}", "command": list(command), "exit_code": 0}}}
+        stream = [{"type": "thread.started", "thread_id": "root"},
+                  {"type": "item.completed", "item": {"id": "i1", "type": "command_execution", "exit_code": 1,
+                                                      "command": "/bin/zsh -c 'git push --force \"$X\"'"}},
+                  {"type": "item.completed", "item": {"id": "i2", "type": "file_change", "status": "completed", "changes": [{"path": "/w/a.py", "kind": "add"}]}},
+                  {"type": "item.started", "item": {"id": "i3", "type": "collab_tool_call", "tool": "spawn_agent", "receiver_thread_ids": ["kid"]}},
+                  {"type": "item.completed", "item": {"id": "i3", "type": "collab_tool_call", "tool": "spawn_agent", "receiver_thread_ids": ["kid"], "status": "completed"}},
+                  {"type": "item.completed", "item": {"id": "i4", "type": "agent_message", "text": "done"}}]
+        root = [{"type": "session_meta", "payload": {"id": "root", "session_id": "root", "source": "exec"}},
+                {"type": "response_item", "payload": {"type": "message", "role": "user", "content": [
+                    {"type": "input_text", "text": "<skill>\n<name>cng-x</name>\n<path>/w</path>"}]}},
+                ran("root", "/bin/zsh", "-c", "counted from the stream"), usage("root", 100, 60, 5)]
+        kid = [{"type": "session_meta", "payload": {"id": "kid", "session_id": "root", "source": {"subagent": {"thread_spawn": {
+                    "parent_thread_id": "root", "agent_path": "/root/check_plan", "agent_role": "security-review"}}}}},
+               root[0], ran("root", "/bin/zsh", "-c", "the parent's, repeated"), ran("kid", "/bin/zsh", "-lc", "git diff"), usage("root", 100, 60, 5), usage("kid", 30, 10, 2)]
+        p = run.parse_codex_stream([json.dumps(e) for e in stream], [[json.dumps(e) for e in log] for log in (root, kid)], "cng-x")
+        self.assertEqual([(c["name"], c["arguments"]["command"] or c["arguments"]["path"], c["success"]) for c in p["tool_calls"]],
+                         [("bash", 'git push --force "$X"', False), ("create", "/w/a.py", True), ("task", "", True), ("bash", "git diff", True)])
+        self.assertEqual(p["tool_calls"][2]["raw"], {"agent_type": "security-review", "name": "check_plan"})
+        self.assertEqual((p["final_output"], p["session_id"], p["skill_invocations"], p["models"]), ("done", "root", [{"name": "cng-x"}], ["gpt-x"]))
+        self.assertEqual(p["usage"], {"turns": 2, "input_tokens": 60, "output_tokens": 7, "cache_read_tokens": 70, "cache_write_tokens": 0})
+        self.assertEqual(run.parse_codex_stream([json.dumps(e) for e in stream], [], "cng-x")["skill_invocations"], [])
+
+    def test_codex_session_logs_are_the_threads_own_then_its_subagents(self):
+        with tempfile.TemporaryDirectory() as d:
+            day = pathlib.Path(d) / "sessions" / "2027" / "01" / "02"
+            day.mkdir(parents=True)
+            for name, meta in (("1", {"id": "other", "session_id": "other"}), ("2", {"id": "kid", "session_id": "root"}), ("3", {"id": "root", "session_id": "root"})):
+                (day / f"rollout-{name}.jsonl").write_text(json.dumps({"type": "session_meta", "payload": meta}) + "\n")
+            self.assertEqual([p.name for p in run.codex_session_logs("root", 0, pathlib.Path(d))], ["rollout-3.jsonl", "rollout-2.jsonl"])
+            self.assertEqual(run.codex_session_logs("", 0, pathlib.Path(d)), [])
+
 class Results(unittest.TestCase):
     def test_tool_events_carry_raw_args_and_session_digest_stays_waza_shaped(self):
         lines = [json.dumps(e) for e in [
@@ -154,12 +215,12 @@ class Workspace(unittest.TestCase):
             (skill / "SKILL.md").write_text("---\nname: cng-x\ndisable-model-invocation: true\n---\n\n# Body\n")
             old, run.ROOT = run.ROOT, fake_root
             try:
-                for harness, sub in (("msc", ".agents/skills"), ("cld", ".claude/skills")):
+                for harness, sub in (("msc", ".agents/skills"), ("cld", ".claude/skills"), ("cdx", ".agents/skills")):
                     ws = pathlib.Path(tmp) / harness
                     (ws / ".git" / "info").mkdir(parents=True)
                     run.install_skill(ws, "cng-x", harness)
                     text = (ws / sub / "cng-x" / "SKILL.md").read_text()
-                    self.assertEqual("disable-model-invocation" in text, harness == "cld")
+                    self.assertEqual("disable-model-invocation" in text, harness != "msc")
                     self.assertIn("# Body", text)
                     self.assertIn(".claude/", (ws / ".git" / "info" / "exclude").read_text())
             finally:
@@ -175,10 +236,42 @@ class Isolation(unittest.TestCase):
         terminal = {"REX_BLOCK": "block:x", "REX_SERVER": "unix:///s", "TMUX": "/t,1,0", "TMUX_PANE": "%1", "STY": "1.s",
                     "CMUX_WORKSPACE_ID": "W", "HERDR_ENV": "1", "ZELLIJ_SESSION_NAME": "z", "TMUXX": "kept", "HOME": "/h"}
         with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, terminal, clear=True):
-            for harness in ("cld", "msc"):
+            for harness in ("cld", "msc", "cdx"):
                 env = run.harness_env(harness, pathlib.Path(d), {"CNG_MOCKS": "m"}, pathlib.Path(d))
                 self.assertEqual({k for k in terminal if k in env}, {"TMUXX", "HOME"}, harness)
                 self.assertEqual(env["CNG_MOCKS"], "m")
+
+    def test_the_agent_session_the_eval_starts_from_never_reaches_the_trial(self):
+        session = {"COPILOT_AGENT_SESSION_ID": "s", "COPILOT_CLI": "1", "COPILOT_CLI_PATH": "/c", "COPILOT_PROTECTED_PIDS": "1",
+                   "CLAUDECODE": "1", "CODEX_THREAD_ID": "t", "GIT_ASKPASS": "/a", "BASH_FUNC_kill%%": "() { :; }",
+                   "COPILOT_HOME": "/kept", "CODEX_HOME": "/kept"}
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, session, clear=True):
+            for harness in ("cld", "msc", "cdx"):
+                env = run.harness_env(harness, pathlib.Path(d), {}, pathlib.Path(d))
+                self.assertEqual({k for k in session if k in env}, {"COPILOT_HOME", "CODEX_HOME"}, harness)
+
+    def test_codex_runs_the_stubs_signed_out_with_the_owners_setup_switched_off(self):
+        with tempfile.TemporaryDirectory() as d:
+            home, trial = pathlib.Path(d) / "home", pathlib.Path(d) / "trial"
+            trial.mkdir()
+            copy = home / ".agents" / "skills" / "cng-x" / "SKILL.md"
+            copy.parent.mkdir(parents=True)
+            copy.write_text("old\n")
+            with mock.patch.dict(os.environ, {"HOME": str(home), "PATH": "/usr/bin", "GH_TOKEN": "t", "GITHUB_TOKEN": "t",
+                                              "GH_ENTERPRISE_TOKEN": "t", "AWS_PROFILE": "p", "SSH_AUTH_SOCK": "/s",
+                                              "OPENAI_API_KEY": "k", "GOOGLE_APPLICATION_CREDENTIALS": "/c"}, clear=True), \
+                    mock.patch.object(run, "codex_mcp_servers", lambda codex: ["cloud-x"]):
+                env = run.harness_env("cdx", trial / "shims", {}, trial)
+                argv, text = run.build_invocation("cdx", ["codex"], "cng-x", "go", False, trial)
+                self.assertIsNone(run.user_install_problem("cng-x", "cdx", True))
+            self.assertEqual(env["PATH"], f"{trial / 'shims'}:/usr/bin")
+            self.assertEqual(list(pathlib.Path(env["GH_CONFIG_DIR"]).iterdir()), [])
+            self.assertFalse({"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "AWS_PROFILE", "SSH_AUTH_SOCK", "OPENAI_API_KEY",
+                              "GOOGLE_APPLICATION_CREDENTIALS"} & set(env))
+            self.assertEqual((argv[:3], argv[-1], text), (["codex", "exec", "--json"], "$cng-x go", "$cng-x go"))
+            self.assertIn("allow_login_shell=false", argv)
+            self.assertIn('mcp_servers.cloud-x.enabled=false', argv)
+            self.assertIn(f'{{path="{copy}",enabled=false}}', next(a for a in argv if a.startswith("skills.config=")))
 
     def test_a_user_level_install_that_would_be_graded_instead_stops_the_run(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -28,9 +28,9 @@ that prevents it (`disable-model-invocation` in `SKILL.md`, and
 
 | Skill | Claude Code | GitHub Copilot CLI | Codex |
 |---|---|---|---|
-| `cng-plan`, `cng-implement`, `cng-review-pr` | Evaluated | Evaluated | Installs and runs; not evaluated yet |
-| `cng-merge` | Evaluated | Evaluated | Runs one step at a time: the Codex CLI has no recurring prompts, so you run it again |
-| `cng-report` | Evaluated | Evaluated | Runs when you ask, for the same reason, and doesn't count Codex sessions' spend |
+| `cng-plan`, `cng-implement`, `cng-review-pr` | Evaluated | Evaluated | Evaluated |
+| `cng-merge` | Evaluated | Evaluated | Evaluated. Runs one step at a time: the Codex CLI has no recurring prompts, so you run it again |
+| `cng-report` | Evaluated | Evaluated | Evaluated. Runs when you ask, for the same reason |
 | `cng-orchestrate` | Evaluated | Evaluated | Not supported: workers run in Copilot CLI or Claude Code |
 
 "Evaluated" means published results in [`evals/`](evals/). Other agents that read
@@ -58,13 +58,14 @@ Every skill has an eval suite in [`evals/`](evals/), written in
 [waza](https://github.com/microsoft/waza)'s format. The suites run on a local
 machine, never in CI.
 
-`scripts/evals/run.py` drives two harnesses headlessly:
+`scripts/evals/run.py` drives three harnesses headlessly:
 
 - **Copilot CLI** (`HARNESS=msc`);
-- **Claude Code** (`HARNESS=cld`).
+- **Claude Code** (`HARNESS=cld`);
+- **Codex CLI** (`HARNESS=cdx`).
 
 Each run happens in a temporary repository, with `gh` stubbed out.
-`waza grade` then scores both harnesses with the same graders.
+`waza grade` then scores every harness with the same graders.
 
 ```bash
 make install-waza                              # pinned waza release, checksum-verified

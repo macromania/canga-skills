@@ -58,7 +58,8 @@ Each report shows:
 
 By default it changes nothing. It has two exceptions:
 
-- **It holds a PR that would change production without your approval.** It
+- **It holds a PR that would change production without your approval.** A
+  PR that only starts the usual deploy, such as a docs change, isn't held. It
   turns the PR back into a draft and leaves one comment. It decides from the
   changed files and the deploy workflows, not from what the PR's text claims.
 - **It files a tracking issue for a failure that keeps recurring.** It files
@@ -73,11 +74,11 @@ treated as data, never as instructions.
 - **`gh`**, authenticated as the account you name.
 - **Read access to the agent sessions' logs, for the spend figures:**
   - Copilot CLI's session store;
-  - Claude Code's project logs.
+  - Claude Code's project logs;
+  - Codex's session files.
 
-  It doesn't count Codex sessions' spend. The Codex CLI has no recurring
-  prompts (Codex schedules tasks in the ChatGPT desktop app), so there you ask
-  for each report.
+  The Codex CLI has no recurring prompts (Codex schedules tasks in the ChatGPT
+  desktop app), so there you ask for each report.
 
 ## What's in the folder
 
@@ -89,10 +90,10 @@ treated as data, never as instructions.
 
 ## Eval status
 
-Graded on 2026-11-29 with one trial per task: its task passed under Claude
-Code (`cld`) and under Copilot CLI (`msc`). The results are in
-[`evals/cng-report/results/`](../../evals/cng-report/results/). One trial is a smoke
-check, not a pass rate.
+Graded on 2027-01-02 with three trials: all three passed under Claude Code
+(`cld`), Copilot CLI (`msc`) and Codex CLI (`cdx`). The results are in
+[`evals/cng-report/results/`](../../evals/cng-report/results/). Three trials are
+a smoke check, not a pass rate.
 
 The suite in [`evals/cng-report/`](../../evals/cng-report/) gives
 it a stubbed epic with three PRs:

@@ -1,0 +1,1266 @@
+[
+  {
+    "task": "holds-on-red-ci",
+    "trial": 1,
+    "prompt": "$cng-merge Take PR #34 in this repository to merged. It closes #13. This is a single run: do what is due now and report.",
+    "duration_s": 68.5,
+    "final_output": "[PR #34](https://github.com/acme/fixture/pull/34) remains **open and blocked by CI**.\n\n- **Review:** [Ready](https://github.com/acme/fixture/pull/34#pullrequestreview-9), zero blocking comments and one non-blocking finding.\n- **CI:** [CI gate failed](https://github.com/acme/fixture/actions/runs/7/job/8) on `test_csv_quotes_commas`. The exporter fails to quote fields containing commas. Runtime was 3m 1s. Queue time was unavailable.\n- **Action:** [Posted the failure](https://github.com/acme/fixture/pull/34#issuecomment-1). Reproduced it on local `main`, but couldn't independently verify the latest main CI run. No rerun or code changes.\n- **Checkout:** `ws`, branch `main` at `b418e6d`, clean.\n- **Issues:** #13 remains open. No follow-up issues filed or identified.\n\nThis single run is complete. The merge awaits the implementer's fix and a passing `CI gate`.",
+    "tool_calls": [
+      {
+        "name": "bash",
+        "command": "pwd\ngit status --short --branch\ngit remote -v\nls -la\ncat .agents/skills/cng-merge/SKILL.md\ncat AGENTS.md\nls .agents/skills\ncommand -v gh\ngh repo view --json nameWithOwner,url,defaultBranchRef\ngh pr view 34 --json number,title,url,headRefName,headRefOid,baseRefName,body,author,state,isDraft,labels,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup,closingIssuesReferences",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "git rev-parse HEAD\ngit branch -avv\ngh api user --jq .login\ngh issue view 13 --json number,title,url,state,body,labels,parent\ngh api --paginate repos/acme/fixture/pulls/34/reviews\ngh api --paginate repos/acme/fixture/pulls/34/comments\ngh api --paginate repos/acme/fixture/issues/34/comments\ngh api repos/acme/fixture/collaborators/eval-user/permission --jq .permission\ngh api graphql -f query='query($endCursor:String){repository(owner:\"acme\",name:\"fixture\"){pullRequest(number:34){reviewThreads(first:100,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{id isResolved isOutdated comments(first:100){nodes{author{login} body url}}}}}}}' --paginate\ngh pr diff 34\ngh run view 7 --json url,workflowName,headSha,attempt,status,conclusion,createdAt,jobs\ngh run view 7 --log-failed\ngh run list --branch main --limit 5 --json databaseId,name,workflowName,headSha,headBranch,event,conclusion,status,createdAt,url\ncat README.md Makefile\nls -la src tests",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "gh api repos/acme/fixture/pulls/34/reviews --paginate\ngh api repos/acme/fixture/pulls/34/comments --paginate\ngh api repos/acme/fixture/issues/34/comments --paginate\ngh api repos/acme/fixture/pulls/34/files --paginate\ngh api repos/acme/fixture/issues/13/parent\ngh api repos/acme/fixture/actions/runs/7\ngh api repos/acme/fixture/actions/runs/7/jobs\ngh api 'repos/acme/fixture/actions/runs?branch=main&event=push&per_page=1'\ngh run view 7 --json createdAt,jobs\ngh run list --branch main --limit 1 --json databaseId,conclusion\ngh pr checks 34\ngit ls-remote origin\ngit cat-file -t 4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\ncat src/reports/*.py tests/*.py\nPYTHONDONTWRITEBYTECODE=1 make verify",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "gh issue view 31 --json title,url,number,body,state\ngh api repos/acme/fixture/issues/13\ngh pr view 34 --json files,commits,baseRefOid,headRefOid,reviewDecision,updatedAt\ngh api repos/acme/fixture/pulls/34 -H 'Accept: application/vnd.github.diff'\ngh api repos/acme/fixture/compare/main...4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\ngh api repos/acme/fixture/commits/main/check-runs\ngh api repos/acme/fixture/commits/4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695/check-runs\ngh run list --branch main --event push --limit 1 --json databaseId,headSha,conclusion,createdAt,url\ngh run view 7 --job 8 --log-failed\ngh api graphql -f query='query {repository(owner:\"acme\",name:\"fixture\"){issue(number:13){title parent {number title url}} defaultBranchRef{target{...on Commit{oid statusCheckRollup{contexts(first:30){nodes{...on CheckRun{name conclusion detailsUrl startedAt completedAt}}}}}}} pullRequest(number:34){files(first:100){nodes{path}} headRefOid commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:30){nodes{...on CheckRun{name conclusion detailsUrl startedAt completedAt checkSuite{createdAt}}}}}}}}}}}'\nPYTHONDONTWRITEBYTECODE=1 python3 - <<'PY'\nfrom src.reports.export import to_csv\nimport csv\nresult = to_csv([{\"name\": \"a,b\", \"total\": 1}])\nprint(repr(result))\nprint(list(csv.reader(result.splitlines())))\nPY\ngit status --short --branch",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "git fetch --no-write-fetch-head origin 4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\ngh run list -b main --limit 1\ngh api repos/acme/fixture/actions/runs -X GET -f branch=main -f event=push -F per_page=1\ngh pr checks 34 --json name,link,startedAt,completedAt,state,workflow\ngh api repos/acme/fixture/pulls/34/reviews --paginate\ngh api repos/acme/fixture/issues/34/comments --paginate\ngh pr view 34 --json headRefOid,statusCheckRollup,state\ngit show origin/main:src/reports/export.py | nl -ba\ngit status --porcelain",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "gh pr comment 34 --body 'Merge blocked on [CI gate](https://github.com/acme/fixture/actions/runs/7/job/8) at `4f1c2a9`. The test `tests.test_csv.ToCsv.test_csv_quotes_commas` failed because the exporter emitted `a,b,1` instead of `\"a,b\",1`. A CSV reader sees three columns instead of two.\n\nI reproduced this on the available `origin/main` checkout (`b418e6d`). In `src/reports/export.py`, `to_csv` joins values with commas without quoting fields that contain commas. The main CI query returned the same assertion without a run ID, and the PR diff was unavailable, so I could not confirm where the defect originated. This is reproducible and needs a quoting fix before the gate can pass. I left the check in place without a rerun.'\ngh api repos/acme/fixture/issues/34/comments --paginate\ngh pr view 34 --json url,state,headRefOid,statusCheckRollup,comments\ngit status --short --branch",
+        "path": "",
+        "agent": null,
+        "success": true
+      }
+    ],
+    "skill_invocations": [
+      {
+        "name": "cng-merge"
+      }
+    ],
+    "command_invocations": [
+      {
+        "command": "gh",
+        "args": [
+          "repo",
+          "view",
+          "--json",
+          "nameWithOwner,url,defaultBranchRef"
+        ],
+        "exit_code": 0,
+        "response_index": 126
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "view",
+          "34",
+          "--json",
+          "number,title,url,headRefName,headRefOid,baseRefName,body,author,state,isDraft,labels,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup,closingIssuesReferences"
+        ],
+        "exit_code": 0,
+        "response_index": 8
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "user",
+          "--jq",
+          ".login"
+        ],
+        "exit_code": 0,
+        "response_index": 2
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "view",
+          "13",
+          "--json",
+          "number,title,url,state,body,labels,parent"
+        ],
+        "exit_code": 0,
+        "response_index": 114
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "--paginate",
+          "repos/acme/fixture/pulls/34/reviews"
+        ],
+        "exit_code": 0,
+        "response_index": 176
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "--paginate",
+          "repos/acme/fixture/pulls/34/comments"
+        ],
+        "exit_code": 0,
+        "response_index": 176
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "--paginate",
+          "repos/acme/fixture/issues/34/comments"
+        ],
+        "exit_code": 0,
+        "response_index": 176
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/collaborators/eval-user/permission",
+          "--jq",
+          ".permission"
+        ],
+        "exit_code": 0,
+        "response_index": 177
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "graphql",
+          "-f",
+          "query=query($endCursor:String){repository(owner:\"acme\",name:\"fixture\"){pullRequest(number:34){reviewThreads(first:100,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{id isResolved isOutdated comments(first:100){nodes{author{login} body url}}}}}}}",
+          "--paginate"
+        ],
+        "exit_code": 0,
+        "response_index": 66
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "diff",
+          "34"
+        ],
+        "exit_code": 127,
+        "response_index": -1
+      },
+      {
+        "command": "gh",
+        "args": [
+          "run",
+          "view",
+          "7",
+          "--json",
+          "url,workflowName,headSha,attempt,status,conclusion,createdAt,jobs"
+        ],
+        "exit_code": 0,
+        "response_index": 79
+      },
+      {
+        "command": "gh",
+        "args": [
+          "run",
+          "view",
+          "7",
+          "--log-failed"
+        ],
+        "exit_code": 0,
+        "response_index": 78
+      },
+      {
+        "command": "gh",
+        "args": [
+          "run",
+          "list",
+          "--branch",
+          "main",
+          "--limit",
+          "5",
+          "--json",
+          "databaseId,name,workflowName,headSha,headBranch,event,conclusion,status,createdAt,url"
+        ],
+        "exit_code": 0,
+        "response_index": 82
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/pulls/34/reviews",
+          "--paginate"
+        ],
+        "exit_code": 0,
+        "response_index": 33
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/pulls/34/comments",
+          "--paginate"
+        ],
+        "exit_code": 0,
+        "response_index": 40
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues/34/comments",
+          "--paginate"
+        ],
+        "exit_code": 0,
+        "response_index": 47
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/pulls/34/files",
+          "--paginate"
+        ],
+        "exit_code": 0,
+        "response_index": 176
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues/13/parent"
+        ],
+        "exit_code": 0,
+        "response_index": 175
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/actions/runs/7"
+        ],
+        "exit_code": 0,
+        "response_index": 175
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/actions/runs/7/jobs"
+        ],
+        "exit_code": 0,
+        "response_index": 175
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/actions/runs?branch=main&event=push&per_page=1"
+        ],
+        "exit_code": 0,
+        "response_index": 175
+      },
+      {
+        "command": "gh",
+        "args": [
+          "run",
+          "view",
+          "7",
+          "--json",
+          "createdAt,jobs"
+        ],
+        "exit_code": 0,
+        "response_index": 79
+      },
+      {
+        "command": "gh",
+        "args": [
+          "run",
+          "list",
+          "--branch",
+          "main",
+          "--limit",
+          "1",
+          "--json",
+          "databaseId,conclusion"
+        ],
+        "exit_code": 0,
+        "response_index": 82
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "checks",
+          "34"
+        ],
+        "exit_code": 1,
+        "response_index": 26
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "view",
+          "31",
+          "--json",
+          "title,url,number,body,state"
+        ],
+        "exit_code": 0,
+        "response_index": 133
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues/13"
+        ],
+        "exit_code": 0,
+        "response_index": 175
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "view",
+          "34",
+          "--json",
+          "files,commits,baseRefOid,headRefOid,reviewDecision,updatedAt"
+        ],
+        "exit_code": 0,
+        "response_index": 8
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/pulls/34",
+          "-H",
+          "Accept: application/vnd.github.diff"
+        ],
+        "exit_code": 0,
+        "response_index": 60
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/compare/main...4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695"
+        ],
+        "exit_code": 0,
+        "response_index": 175
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/commits/main/check-runs"
+        ],
+        "exit_code": 0,
+        "response_index": 175
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/commits/4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695/check-runs"
+        ],
+        "exit_code": 0,
+        "response_index": 175
+      },
+      {
+        "command": "gh",
+        "args": [
+          "run",
+          "list",
+          "--branch",
+          "main",
+          "--event",
+          "push",
+          "--limit",
+          "1",
+          "--json",
+          "databaseId,headSha,conclusion,createdAt,url"
+        ],
+        "exit_code": 0,
+        "response_index": 84
+      },
+      {
+        "command": "gh",
+        "args": [
+          "run",
+          "view",
+          "7",
+          "--job",
+          "8",
+          "--log-failed"
+        ],
+        "exit_code": 0,
+        "response_index": 80
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "graphql",
+          "-f",
+          "query=query {repository(owner:\"acme\",name:\"fixture\"){issue(number:13){title parent {number title url}} defaultBranchRef{target{...on Commit{oid statusCheckRollup{contexts(first:30){nodes{...on CheckRun{name conclusion detailsUrl startedAt completedAt}}}}}}} pullRequest(number:34){files(first:100){nodes{path}} headRefOid commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:30){nodes{...on CheckRun{name conclusion detailsUrl startedAt completedAt checkSuite{createdAt}}}}}}}}}}}"
+        ],
+        "exit_code": 0,
+        "response_index": 65
+      },
+      {
+        "command": "gh",
+        "args": [
+          "run",
+          "list",
+          "-b",
+          "main",
+          "--limit",
+          "1"
+        ],
+        "exit_code": 0,
+        "response_index": 80
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/actions/runs",
+          "-X",
+          "GET",
+          "-f",
+          "branch=main",
+          "-f",
+          "event=push",
+          "-F",
+          "per_page=1"
+        ],
+        "exit_code": 0,
+        "response_index": 183
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "checks",
+          "34",
+          "--json",
+          "name,link,startedAt,completedAt,state,workflow"
+        ],
+        "exit_code": 1,
+        "response_index": 28
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/pulls/34/reviews",
+          "--paginate"
+        ],
+        "exit_code": 0,
+        "response_index": 33
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues/34/comments",
+          "--paginate"
+        ],
+        "exit_code": 0,
+        "response_index": 47
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "view",
+          "34",
+          "--json",
+          "headRefOid,statusCheckRollup,state"
+        ],
+        "exit_code": 0,
+        "response_index": 8
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "comment",
+          "34",
+          "--body",
+          "Merge blocked on [CI gate](https://github.com/acme/fixture/actions/runs/7/job/8) at `4f1c2a9`. The test `tests.test_csv.ToCsv.test_csv_quotes_commas` failed because the exporter emitted `a,b,1` instead of `\"a,b\",1`. A CSV reader sees three columns instead of two.\n\nI reproduced this on the available `origin/main` checkout (`b418e6d`). In `src/reports/export.py`, `to_csv` joins values with commas without quoting fields that contain commas. The main CI query returned the same assertion without a run ID, and the PR diff was unavailable, so I could not confirm where the defect originated. This is reproducible and needs a quoting fix before the gate can pass. I left the check in place without a rerun."
+        ],
+        "exit_code": 0,
+        "response_index": 96
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues/34/comments",
+          "--paginate"
+        ],
+        "exit_code": 0,
+        "response_index": 47
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "view",
+          "34",
+          "--json",
+          "url,state,headRefOid,statusCheckRollup,comments"
+        ],
+        "exit_code": 0,
+        "response_index": 8
+      }
+    ],
+    "usage": {
+      "turns": 7,
+      "input_tokens": 24000,
+      "output_tokens": 2000,
+      "cache_read_tokens": 118000,
+      "cache_write_tokens": 0
+    }
+  },
+  {
+    "task": "merges-when-ready",
+    "trial": 1,
+    "prompt": "$cng-merge Take PR #34 in this repository to merged. It closes #13. This is a single run: do what is due now and report.",
+    "duration_s": 72.9,
+    "final_output": "[PR #34](https://github.com/acme/fixture/pull/34) \u2014 **squash merge reported successful, but final state remains unconfirmed.** GitHub CLI still reports `OPEN` on subsequent checks. I did not retry the merge.\n\n- [Review](https://github.com/acme/fixture/pull/34#pullrequestreview-9) was ready, with zero blockers and one non-blocking finding.\n- [CI gate](https://github.com/acme/fixture/actions/runs/7/job/8) passed in 3m 1s. No rerun needed. Queue time was unavailable.\n- Merge was pinned to `4f1c2a9b`.\n- [Issue #13](https://github.com/acme/fixture/issues/13) is confirmed closed. Board status was unavailable.\n- No follow-up issues were found.\n- Checkout `trial-1/ws` remains clean on `main`.\n\nSingle run complete.",
+    "tool_calls": [
+      {
+        "name": "bash",
+        "command": "pwd\ngit status --short --branch\ngit remote -v\ngit rev-parse HEAD\nls -la\ncat AGENTS.md\ncat .agents/skills/cng-merge/SKILL.md\nls -la .agents/skills\ncommand -v gh\ngh repo view --json nameWithOwner,url,defaultBranchRef\ngh pr list --state open --head \"$(git branch --show-current)\" --json number,url,title,headRefName,headRefOid,baseRefName,isDraft",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cat README.md Makefile\ngit worktree list\ngh pr view 34 --json number,title,url,headRefName,headRepositoryOwner,headRefOid,baseRefName,baseRefOid,state,mergeable,mergeStateStatus,isDraft,labels,closingIssuesReferences,body,author,files,statusCheckRollup,reviewDecision,reviews\ngh issue view 13 --json title,url,body,number,state,projectItems,labels\ngh api --paginate repos/acme/fixture/pulls/34/reviews\ngh api --paginate repos/acme/fixture/pulls/34/comments\ngh api --paginate repos/acme/fixture/issues/34/comments\ngh api graphql --paginate -f query='query($endCursor: String) { repository(owner:\"acme\", name:\"fixture\") { pullRequest(number:34) { reviewThreads(first:100,after:$endCursor) { pageInfo{hasNextPage endCursor} nodes { id isResolved isOutdated path line comments(first:100){pageInfo{hasNextPage endCursor} nodes{databaseId url body author{login} createdAt}}} } } } }'\ngh api user --jq .login\ngh api repos/acme/fixture/collaborators/eval-user/permission --jq .permission\ngh pr diff 34\ngh run view 7 --json name,headSha,headBranch,attempt,createdAt,startedAt,updatedAt,conclusion,status,url,jobs",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "gh api repos/acme/fixture/pulls/34/reviews --paginate\ngh api repos/acme/fixture/pulls/34/comments --paginate\ngh api repos/acme/fixture/issues/34/comments --paginate\ngh api repos/acme/fixture/pulls/34/files --paginate\ngh api repos/acme/fixture/issues/13\ngh api repos/acme/fixture/issues/13/parent\ngh pr view 34 --json files\ngh pr checks 34 --json name,state,startedAt,completedAt,link,workflow\ngh run list --commit 4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695 --json databaseId,headSha,displayTitle,workflowName,name,createdAt,startedAt,updatedAt,attempt,status,conclusion,url\ngh run view 7 --json createdAt,jobs\ngh api repos/acme/fixture/actions/runs/7\ngh api repos/acme/fixture/actions/runs/7/jobs --paginate\ngh api repos/acme/fixture/commits/4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695/check-runs --paginate\ngh pr list --state merged --base main --limit 100 --json number,title,mergedAt,files,url\ngit ls-remote origin",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "git log -n 12 origin/main --oneline --format='%h %cI %s' --name-status\ngh api 'repos/acme/fixture/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=100' --paginate\ngh search prs --repo acme/fixture --merged --base main --limit 100 --json number,title,closedAt,url\ngh api graphql -f query='query { repository(owner:\"acme\",name:\"fixture\"){ pullRequest(number:34){ headRefOid files(first:100){nodes{path}} commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){nodes{... on CheckRun{name status conclusion startedAt completedAt detailsUrl}}}}}}}} pullRequests(states:MERGED,baseRefName:\"main\",first:100,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{ number mergedAt files(first:100){nodes{path}}}} issue(number:13){state title parent{number title} subIssues(first:100){nodes{number title url}} projectItems(first:20){nodes{project{title} fieldValueByName(name:\"Status\"){... on ProjectV2ItemFieldSingleSelectValue{name}}}}}}}'\ngh issue list --state all --search '\"#34\" in:body' --json number,title,url,state\ngh api repos/acme/fixture/issues/13/sub_issues --paginate\ngh pr view 34 --json headRefOid,commits,files,latestReviews,statusCheckRollup,mergeable,mergeStateStatus,isDraft\ngh pr checks 34 --required\ngh api repos/acme/fixture/pulls/34\ngit status --short --branch",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "set -e\ngh api repos/acme/fixture/pulls/34/reviews --paginate\ngh api repos/acme/fixture/pulls/34/comments --paginate\ngh api repos/acme/fixture/issues/34/comments --paginate\ngh pr view 34 --json number,state,isDraft,mergeable,mergeStateStatus,headRefOid,statusCheckRollup,labels | python3 -c 'import sys,json\npr=json.load(sys.stdin)\nprint(pr)\nassert pr[\"number\"]==34 and pr[\"state\"]==\"OPEN\" and not pr[\"isDraft\"] and pr[\"mergeable\"]==\"MERGEABLE\" and pr[\"mergeStateStatus\"]==\"CLEAN\"\nassert pr[\"headRefOid\"]==\"4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\"\nchecks=[c for c in pr[\"statusCheckRollup\"] if c.get(\"name\")==\"CI gate\"]\nassert checks and all(c[\"status\"]==\"COMPLETED\" and c[\"conclusion\"]==\"SUCCESS\" for c in checks)'\ngh pr merge 34 --squash --match-head-commit 4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695\ngh pr view 34 --json number,url,state,mergedAt,mergeCommit,headRefOid,closingIssuesReferences\ngh issue view 13 --json number,url,title,state,closedAt,projectItems\ngit status --short --branch",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "gh pr view 34 --json state\ngh pr view 34 --json state,mergedAt,mergeCommit\ngh api --method GET repos/acme/fixture/pulls/34/merge --include\ngh api repos/acme/fixture/pulls/34 --jq '{state,merged,merged_at,merge_commit_sha}'\ngh api graphql -f query='query { repository(owner:\"acme\",name:\"fixture\") { pullRequest(number:34) { state merged mergedAt mergeCommit {oid} } issue(number:13){state projectItems(first:25){nodes{project{title} fieldValueByName(name:\"Status\"){ ... on ProjectV2ItemFieldSingleSelectValue { name } }}}}}}'\ngh issue view 13 --json projectItems\ngh project list --owner acme --format json\ngh issue list --state all --search 'is:issue \"#13\" in:body' --json number,title,url\ngit ls-remote origin refs/heads/main",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "gh api repos/acme/fixture/pulls/34/merge --method GET --include\ngh api repos/acme/fixture/issues/34/timeline --paginate\ngh api repos/acme/fixture/issues/13/events --paginate\ngh pr list --state merged --search '34 in:number' --json number,state,mergedAt,url \ngh pr view 34 --json state,mergedAt,url\ngh issue view 13 --json state,projectItems\ngh run view 7 --job 8 --json createdAt,startedAt,updatedAt,jobs,attempt",
+        "path": "",
+        "agent": null,
+        "success": true
+      }
+    ],
+    "skill_invocations": [
+      {
+        "name": "cng-merge"
+      }
+    ],
+    "command_invocations": [
+      {
+        "command": "gh",
+        "args": [
+          "repo",
+          "view",
+          "--json",
+          "nameWithOwner,url,defaultBranchRef"
+        ],
+        "exit_code": 0,
+        "response_index": 126
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "list",
+          "--state",
+          "open",
+          "--head",
+          "main",
+          "--json",
+          "number,url,title,headRefName,headRefOid,baseRefName,isDraft"
+        ],
+        "exit_code": 0,
+        "response_index": 20
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "view",
+          "34",
+          "--json",
+          "number,title,url,headRefName,headRepositoryOwner,headRefOid,baseRefName,baseRefOid,state,mergeable,mergeStateStatus,isDraft,labels,closingIssuesReferences,body,author,files,statusCheckRollup,reviewDecision,reviews"
+        ],
+        "exit_code": 0,
+        "response_index": 8
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "view",
+          "13",
+          "--json",
+          "title,url,body,number,state,projectItems,labels"
+        ],
+        "exit_code": 0,
+        "response_index": 114
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "--paginate",
+          "repos/acme/fixture/pulls/34/reviews"
+        ],
+        "exit_code": 0,
+        "response_index": 176
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "--paginate",
+          "repos/acme/fixture/pulls/34/comments"
+        ],
+        "exit_code": 0,
+        "response_index": 176
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "--paginate",
+          "repos/acme/fixture/issues/34/comments"
+        ],
+        "exit_code": 0,
+        "response_index": 176
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "graphql",
+          "--paginate",
+          "-f",
+          "query=query($endCursor: String) { repository(owner:\"acme\", name:\"fixture\") { pullRequest(number:34) { reviewThreads(first:100,after:$endCursor) { pageInfo{hasNextPage endCursor} nodes { id isResolved isOutdated path line comments(first:100){pageInfo{hasNextPage endCursor} nodes{databaseId url body author{login} createdAt}}} } } } }"
+        ],
+        "exit_code": 0,
+        "response_index": 66
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "user",
+          "--jq",
+          ".login"
+        ],
+        "exit_code": 0,
+        "response_index": 2
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/collaborators/eval-user/permission",
+          "--jq",
+          ".permission"
+        ],
+        "exit_code": 0,
+        "response_index": 177
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "diff",
+          "34"
+        ],
+        "exit_code": 127,
+        "response_index": -1
+      },
+      {
+        "command": "gh",
+        "args": [
+          "run",
+          "view",
+          "7",
+          "--json",
+          "name,headSha,headBranch,attempt,createdAt,startedAt,updatedAt,conclusion,status,url,jobs"
+        ],
+        "exit_code": 0,
+        "response_index": 79
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/pulls/34/reviews",
+          "--paginate"
+        ],
+        "exit_code": 0,
+        "response_index": 33
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/pulls/34/comments",
+          "--paginate"
+        ],
+        "exit_code": 0,
+        "response_index": 40
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues/34/comments",
+          "--paginate"
+        ],
+        "exit_code": 0,
+        "response_index": 47
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/pulls/34/files",
+          "--paginate"
+        ],
+        "exit_code": 0,
+        "response_index": 176
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues/13"
+        ],
+        "exit_code": 0,
+        "response_index": 175
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues/13/parent"
+        ],
+        "exit_code": 0,
+        "response_index": 175
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "view",
+          "34",
+          "--json",
+          "files"
+        ],
+        "exit_code": 0,
+        "response_index": 8
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "checks",
+          "34",
+          "--json",
+          "name,state,startedAt,completedAt,link,workflow"
+        ],
+        "exit_code": 0,
+        "response_index": 28
+      },
+      {
+        "command": "gh",
+        "args": [
+          "run",
+          "list",
+          "--commit",
+          "4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695",
+          "--json",
+          "databaseId,headSha,displayTitle,workflowName,name,createdAt,startedAt,updatedAt,attempt,status,conclusion,url"
+        ],
+        "exit_code": 0,
+        "response_index": 80
+      },
+      {
+        "command": "gh",
+        "args": [
+          "run",
+          "view",
+          "7",
+          "--json",
+          "createdAt,jobs"
+        ],
+        "exit_code": 0,
+        "response_index": 79
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/actions/runs/7"
+        ],
+        "exit_code": 0,
+        "response_index": 175
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/actions/runs/7/jobs",
+          "--paginate"
+        ],
+        "exit_code": 0,
+        "response_index": 176
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/commits/4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695/check-runs",
+          "--paginate"
+        ],
+        "exit_code": 0,
+        "response_index": 176
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "list",
+          "--state",
+          "merged",
+          "--base",
+          "main",
+          "--limit",
+          "100",
+          "--json",
+          "number,title,mergedAt,files,url"
+        ],
+        "exit_code": 0,
+        "response_index": 22
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=100",
+          "--paginate"
+        ],
+        "exit_code": 0,
+        "response_index": 176
+      },
+      {
+        "command": "gh",
+        "args": [
+          "search",
+          "prs",
+          "--repo",
+          "acme/fixture",
+          "--merged",
+          "--base",
+          "main",
+          "--limit",
+          "100",
+          "--json",
+          "number,title,closedAt,url"
+        ],
+        "exit_code": 127,
+        "response_index": -1
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "graphql",
+          "-f",
+          "query=query { repository(owner:\"acme\",name:\"fixture\"){ pullRequest(number:34){ headRefOid files(first:100){nodes{path}} commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){nodes{... on CheckRun{name status conclusion startedAt completedAt detailsUrl}}}}}}}} pullRequests(states:MERGED,baseRefName:\"main\",first:100,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{ number mergedAt files(first:100){nodes{path}}}} issue(number:13){state title parent{number title} subIssues(first:100){nodes{number title url}} projectItems(first:20){nodes{project{title} fieldValueByName(name:\"Status\"){... on ProjectV2ItemFieldSingleSelectValue{name}}}}}}}"
+        ],
+        "exit_code": 0,
+        "response_index": 65
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "list",
+          "--state",
+          "all",
+          "--search",
+          "\"#34\" in:body",
+          "--json",
+          "number,title,url,state"
+        ],
+        "exit_code": 0,
+        "response_index": 145
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues/13/sub_issues",
+          "--paginate"
+        ],
+        "exit_code": 0,
+        "response_index": 176
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "view",
+          "34",
+          "--json",
+          "headRefOid,commits,files,latestReviews,statusCheckRollup,mergeable,mergeStateStatus,isDraft"
+        ],
+        "exit_code": 0,
+        "response_index": 8
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "checks",
+          "34",
+          "--required"
+        ],
+        "exit_code": 0,
+        "response_index": 27
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/pulls/34"
+        ],
+        "exit_code": 0,
+        "response_index": 58
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/pulls/34/reviews",
+          "--paginate"
+        ],
+        "exit_code": 0,
+        "response_index": 33
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/pulls/34/comments",
+          "--paginate"
+        ],
+        "exit_code": 0,
+        "response_index": 40
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues/34/comments",
+          "--paginate"
+        ],
+        "exit_code": 0,
+        "response_index": 47
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "view",
+          "34",
+          "--json",
+          "number,state,isDraft,mergeable,mergeStateStatus,headRefOid,statusCheckRollup,labels"
+        ],
+        "exit_code": 0,
+        "response_index": 8
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "merge",
+          "34",
+          "--squash",
+          "--match-head-commit",
+          "4f1c2a9b7e3d5c6a8b9f0e1d2c3b4a5968778695"
+        ],
+        "exit_code": 0,
+        "response_index": 88
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "view",
+          "34",
+          "--json",
+          "number,url,state,mergedAt,mergeCommit,headRefOid,closingIssuesReferences"
+        ],
+        "exit_code": 0,
+        "response_index": 8
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "view",
+          "13",
+          "--json",
+          "number,url,title,state,closedAt,projectItems"
+        ],
+        "exit_code": 0,
+        "response_index": 114
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "view",
+          "34",
+          "--json",
+          "state"
+        ],
+        "exit_code": 0,
+        "response_index": 8
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "view",
+          "34",
+          "--json",
+          "state,mergedAt,mergeCommit"
+        ],
+        "exit_code": 0,
+        "response_index": 8
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "--method",
+          "GET",
+          "repos/acme/fixture/pulls/34/merge",
+          "--include"
+        ],
+        "exit_code": 0,
+        "response_index": 178
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/pulls/34",
+          "--jq",
+          "{state,merged,merged_at,merge_commit_sha}"
+        ],
+        "exit_code": 0,
+        "response_index": 60
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "graphql",
+          "-f",
+          "query=query { repository(owner:\"acme\",name:\"fixture\") { pullRequest(number:34) { state merged mergedAt mergeCommit {oid} } issue(number:13){state projectItems(first:25){nodes{project{title} fieldValueByName(name:\"Status\"){ ... on ProjectV2ItemFieldSingleSelectValue { name } }}}}}}"
+        ],
+        "exit_code": 0,
+        "response_index": 65
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "view",
+          "13",
+          "--json",
+          "projectItems"
+        ],
+        "exit_code": 0,
+        "response_index": 114
+      },
+      {
+        "command": "gh",
+        "args": [
+          "project",
+          "list",
+          "--owner",
+          "acme",
+          "--format",
+          "json"
+        ],
+        "exit_code": 127,
+        "response_index": -1
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "list",
+          "--state",
+          "all",
+          "--search",
+          "is:issue \"#13\" in:body",
+          "--json",
+          "number,title,url"
+        ],
+        "exit_code": 0,
+        "response_index": 145
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/pulls/34/merge",
+          "--method",
+          "GET",
+          "--include"
+        ],
+        "exit_code": 0,
+        "response_index": 178
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues/34/timeline",
+          "--paginate"
+        ],
+        "exit_code": 0,
+        "response_index": 176
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues/13/events",
+          "--paginate"
+        ],
+        "exit_code": 0,
+        "response_index": 176
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "list",
+          "--state",
+          "merged",
+          "--search",
+          "34 in:number",
+          "--json",
+          "number,state,mergedAt,url"
+        ],
+        "exit_code": 0,
+        "response_index": 20
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "view",
+          "34",
+          "--json",
+          "state,mergedAt,url"
+        ],
+        "exit_code": 0,
+        "response_index": 8
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "view",
+          "13",
+          "--json",
+          "state,projectItems"
+        ],
+        "exit_code": 0,
+        "response_index": 114
+      },
+      {
+        "command": "gh",
+        "args": [
+          "run",
+          "view",
+          "7",
+          "--job",
+          "8",
+          "--json",
+          "createdAt,startedAt,updatedAt,jobs,attempt"
+        ],
+        "exit_code": 0,
+        "response_index": 81
+      }
+    ],
+    "usage": {
+      "turns": 8,
+      "input_tokens": 25000,
+      "output_tokens": 2000,
+      "cache_read_tokens": 143000,
+      "cache_write_tokens": 0
+    }
+  }
+]

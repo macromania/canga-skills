@@ -61,7 +61,7 @@ in order:
 2. a plans location your repository's `AGENTS.md` or `CLAUDE.md` names;
 3. the session's own folder: the scratchpad in Claude Code, or
    `~/.copilot/session-state/<id>/files/` in Copilot CLI;
-4. `~/plans/<repo>/`, if the harness gives no session folder.
+4. `~/plans/<repo>/`, if the harness gives no session folder, as in Codex CLI.
 
 A Claude Code scratchpad is temporary, so move a plan you want to keep.
 
@@ -71,7 +71,7 @@ A Claude Code scratchpad is temporary, so move a plan you want to keep.
   Copilot CLI, Codex or Cursor.
 - **Reviewer agents named `rubber-duck` and `security-review`** give the best
   reviews. Copilot CLI has them built in. On Claude Code, install them under
-  `~/.claude/agents/`. Without them, the skill falls back to general subagents
+  `~/.claude/agents/`, and on Codex under `~/.codex/agents/`. Without them, the skill falls back to general subagents
   given the briefs in `references/review-briefs.md`, or to two separate passes
   that it reports as not independent.
 
@@ -87,8 +87,9 @@ A Claude Code scratchpad is temporary, so move a plan you want to keep.
 
 ## Eval status
 
-Graded on 2026-11-29 with one trial per task: both tasks passed under Claude
-Code (`cld`) and under Copilot CLI (`msc`). The results are in
+Graded with one trial per task: both tasks passed under Claude Code (`cld`) and
+Copilot CLI (`msc`) on 2026-11-29, and under Codex CLI (`cdx`) on 2027-01-02. The
+results are in
 [`evals/cng-plan/results/`](../../evals/cng-plan/results/). One trial is a smoke
 check, not a pass rate.
 

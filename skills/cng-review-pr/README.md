@@ -85,8 +85,9 @@ It reports back:
 
 ## Eval status
 
-Graded on 2026-11-29 with one trial per task: its task passed under Claude
-Code (`cld`) and under Copilot CLI (`msc`). The results are in
+Graded with one trial per task: its task passed under Claude Code (`cld`) and
+Copilot CLI (`msc`) on 2026-11-29, and under Codex CLI (`cdx`) on 2027-01-02. The
+results are in
 [`evals/cng-review-pr/results/`](../../evals/cng-review-pr/results/). One trial is a smoke
 check, not a pass rate.
 

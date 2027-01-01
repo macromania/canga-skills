@@ -3,15 +3,17 @@
 
 Waza can only execute agents through its bundled Copilot runtime. This runner
 executes the tasks in evals/<skill>/ with real harness CLIs instead, then hands
-each run to `waza grade`, so both harnesses face the same graders:
+each run to `waza grade`, so every harness faces the same graders:
 
     msc   Copilot CLI   (default: copilot --allow-all --model claude-opus-5.5 --reasoning-effort xhigh)
     cld   Claude Code   (default: claude --permission-mode auto --model claude-opus-5-5 --effort xhigh)
+    cdx   Codex CLI     (default: codex --sandbox danger-full-access --ask-for-approval never)
 
 The command for each comes from the owner's live zsh alias when one exists, so
-the eval runs exactly what `msc` or `cld` runs in a terminal; the defaults above
-apply otherwise. The runner adds only headless flags (-p and JSON output) and
-the isolation flags described below.
+the eval runs exactly what `msc`, `cld` or `cdx` runs in a terminal; the defaults
+above apply otherwise. The runner adds only headless flags (-p or exec, and JSON
+output) and the isolation flags described below. Codex takes its model and effort
+from ~/.codex/config.toml, so a cdx summary names the ones the session log records.
 
 For each task and trial the runner:
 
@@ -19,29 +21,38 @@ For each task and trial the runner:
    fresh workspace outside this repository, makes it a git repo with one commit,
    and gives it an `origin` remote that is a local bare repo beside it.
 2. Installs the skill into the workspace: `.claude/skills/<name>/` for cld;
-   `.agents/skills/<name>/` for msc, with `disable-model-invocation` removed from
-   that copy because Copilot's -p mode cannot expand a typed /command. With
+   `.agents/skills/<name>/` for cdx, and for msc with `disable-model-invocation`
+   removed from that copy because Copilot's -p mode cannot expand a typed /command. With
    --baseline nothing is installed. A user-level install would win over it
    (Claude Code ranks the user's skills above the workspace's) or reach a
    baseline, so the runner stops before any trial when cld would load a
    user-level copy that differs from skills/<name>, or a baseline would find one.
+   Codex lists both copies, so the runner switches the user-level one off for the run.
 3. Builds stand-ins for every command in the eval's `command_mocks` (scripts/evals/shim.py)
    and puts them first on the agent's PATH. For cld: PATH, plus an empty
    GH_CONFIG_DIR and no GH_TOKEN/GITHUB_TOKEN. For msc: COPILOT_BASH_PATH points
    at a wrapper so only the agent's shell sees the stand-ins, and Copilot still
-   signs in through the real gh as it does in a terminal. MCP servers that can
-   reach GitHub are switched off (--strict-mcp-config, --disable-builtin-mcps).
+   signs in through the real gh as it does in a terminal. For cdx: as cld, plus
+   allow_login_shell=false, because a login shell rebuilds PATH and finds the real
+   commands. MCP servers that can reach GitHub are switched off
+   (--strict-mcp-config, --disable-builtin-mcps); for cdx, every MCP server, app,
+   plugin and hook, the owner's memories, and credentials in the environment.
+   None of this is a sandbox: under every harness the agent runs as the owner, with
+   their files and network, so the tasks themselves must be safe to run.
    The terminal multiplexer's variables (tmux, screen, zellij, cmux, herdr, Rex)
-   are dropped, so the agent never learns which one the owner runs the eval in.
-4. Prompts the agent: "/<skill> <prompt>" for cld, "Use the <skill> skill.
-   <prompt>" for msc, or the bare prompt for --baseline.
-5. Converts the harness's JSON event stream into waza's results format and runs
+   are dropped, so the agent never learns which one the owner runs the eval in,
+   and so are those of an agent session the eval is started from.
+4. Prompts the agent: "/<skill> <prompt>" for cld, "$<skill> <prompt>" for cdx,
+   "Use the <skill> skill. <prompt>" for msc, or the bare prompt for --baseline.
+5. Converts the harness's JSON event stream into waza's results format (for cdx with
+   its session logs, which name each subagent and hold its commands) and runs
    `waza grade --task <id> --results <file> --workspace <ws>`.
 
 Raw evidence stays in results/raw/<run-id>/ (gitignored), including a copy of
 each trial's workspace and remote, so `--regrade <run-id>` can score a saved run
 again after a grader change without running any agent. With --publish, a
-sanitized summary is written to evals/<skill>/results/<date>-<harness>[-baseline]/.
+sanitized summary is written to evals/<skill>/results/<date>-<harness>[-baseline]/,
+without local paths and ids, or the names of the owner's own orchestration runs.
 
 Needs PyYAML; `make eval` runs this through `uv run --with pyyaml`.
 """
@@ -70,7 +81,12 @@ SHIM = pathlib.Path(__file__).resolve().parent / "shim.py"
 DEFAULT_COMMANDS = {
     "msc": "copilot --allow-all --model claude-opus-5.5 --reasoning-effort xhigh",
     "cld": "claude --permission-mode auto --model claude-opus-5-5 --effort xhigh",
+    "cdx": "codex --sandbox danger-full-access --ask-for-approval never",
 }
+# A Codex trial needs none of the owner's service credentials: it signs in from its own folder.
+CREDENTIAL_ENV = re.compile(r"(AWS_\w+|AZURE_\w+|SSH_AUTH_SOCK|\w*(?:TOKEN|SECRET|PASSWORD|API_?KEY|CREDENTIAL)\w*)$")
+INVOCATIONS = {"msc": "skill tool, disable-model-invocation removed in the eval copy", "cld": "slash command /<skill>",
+               "cdx": "skill mention $<skill>"}
 CLAUDE_TOOL_NAMES = {"Bash": "bash", "Write": "create", "Edit": "edit", "MultiEdit": "edit", "Read": "view",
                      "Skill": "skill", "Glob": "glob", "Grep": "grep", "Agent": "task", "Task": "task",
                      "NotebookEdit": "edit", "WebFetch": "web_fetch", "WebSearch": "web_search"}
@@ -78,6 +94,10 @@ RESULTS_SCHEMA = "1.4"
 # The terminal the owner runs the eval from: its multiplexer's variables would tell the agent which one it runs
 # inside (an orchestrator picks that one), and let the terminal's own hooks report the eval's sessions.
 MUX_ENV = re.compile(r"(TMUX|TMUX_\w*|STY|ZELLIJ\w*|CMUX_\w*|HERDR_\w*|REX_\w*)$")
+# The agent session the owner runs the eval from, if any: its id would point a trial at that session's own folder (a
+# plan landed there once), and its askpass programs would put a trial's password prompt in front of the owner.
+SESSION_ENV = re.compile(r"(CLAUDECODE|CLAUDE_CODE_ENTRYPOINT|CODEX_THREAD_ID|COPILOT_(?:AGENT_SESSION_ID|CLI|CLI_\w+|LOADER_PID|"
+                         r"PROTECTED_\w+|ASKPASS_ENDPOINT)|(?:GIT|SSH|SUDO)_ASKPASS|BASH_FUNC_.*)$")
 
 
 # ---------- harness command ----------
@@ -190,7 +210,14 @@ def user_skill_dirs(harness: str, env: dict | None = None) -> list[pathlib.Path]
     home = pathlib.Path(env.get("HOME") or pathlib.Path.home())
     if harness == "cld":
         return [pathlib.Path(env.get("CLAUDE_CONFIG_DIR") or home / ".claude") / "skills"]
+    if harness == "cdx":
+        return [home / ".agents" / "skills", codex_home(env) / "skills"]
     return [pathlib.Path(env.get("COPILOT_HOME") or home / ".copilot") / "skills", home / ".agents" / "skills"]
+
+
+def codex_home(env: dict | None = None) -> pathlib.Path:
+    env = os.environ if env is None else env
+    return pathlib.Path(env.get("CODEX_HOME") or pathlib.Path(env.get("HOME") or pathlib.Path.home()) / ".codex")
 
 
 def tree_digest(root: pathlib.Path) -> dict[str, str]:
@@ -203,6 +230,8 @@ def tree_digest(root: pathlib.Path) -> dict[str, str]:
 
 def user_install_problem(skill: str, harness: str, baseline: bool, env: dict | None = None) -> str | None:
     """Why the user's own install of the skill would make the eval grade something else, or None."""
+    if harness == "cdx":
+        return None  # codex_isolation switches it off for the run
     found = [d / skill for d in user_skill_dirs(harness, env) if (d / skill / "SKILL.md").is_file()]
     if not found:
         return None
@@ -232,16 +261,42 @@ def make_shims(trial_dir: pathlib.Path, mocks: list[dict], eval_dir: pathlib.Pat
 
 # ---------- run one trial ----------
 
+def codex_mcp_servers(codex: str) -> list[str]:
+    """The MCP servers in the owner's Codex config. Plugins bring more, and --disable plugins drops those."""
+    out = subprocess.run([codex, "--disable", "plugins", "mcp", "list", "--json"], capture_output=True, text=True, timeout=60)
+    if out.returncode:
+        sys.exit(f"cannot list Codex's MCP servers, so the eval can't switch them off: {out.stderr.strip()[-300:]}")
+    return [m["name"] for m in json.loads(out.stdout)]
+
+
+def codex_isolation(skill: str, mcp_servers: list[str], env: dict | None = None) -> list[str]:
+    """`codex exec` flags that keep the owner's setup, and the real gh, out of a trial."""
+    flags = ["--no-read-memories", "-c", "allow_login_shell=false"]
+    for feature in ("apps", "plugins", "hooks", "shell_snapshot"):
+        flags += ["--disable", feature]
+    for name in mcp_servers:
+        flags += ["-c", f"mcp_servers.{name}.enabled=false"]  # Codex refuses a quoted name here
+    installed = [d / skill / "SKILL.md" for d in user_skill_dirs("cdx", env)]
+    paths = dict.fromkeys(str(p) for md in installed if md.is_file() for p in (md, md.resolve()))
+    if paths:
+        flags += ["-c", "skills.config=[" + ",".join(f"{{path={json.dumps(p)},enabled=false}}" for p in paths) + "]"]
+    return flags
+
+
 def build_invocation(harness: str, base: list[str], skill: str, prompt: str, baseline: bool,
                      trial_dir: pathlib.Path) -> tuple[list[str], str]:
     if baseline:
         text = prompt
     elif harness == "cld":
         text = f"/{skill} {prompt}"
+    elif harness == "cdx":
+        text = f"${skill} {prompt}"
     else:
         text = f"Use the {skill} skill. {prompt}"
     if harness == "cld":
         argv = base + ["-p", text, "--output-format", "stream-json", "--verbose", "--strict-mcp-config"]
+    elif harness == "cdx":
+        argv = base + ["exec", "--json", *codex_isolation(skill, codex_mcp_servers(base[0])), text]
     else:
         argv = base + ["-p", text, "--output-format", "json", "--disable-builtin-mcps", "--no-ask-user",
                        "--usage-output-file", str(trial_dir / "usage.json")]
@@ -249,11 +304,11 @@ def build_invocation(harness: str, base: list[str], skill: str, prompt: str, bas
 
 
 def harness_env(harness: str, shim_dir: pathlib.Path, shim_env: dict, trial_dir: pathlib.Path) -> dict:
-    env = {k: v for k, v in os.environ.items() if not MUX_ENV.match(k)}
+    env = {k: v for k, v in os.environ.items() if not MUX_ENV.match(k) and not SESSION_ENV.match(k)}
+    if harness == "cdx":
+        env = {k: v for k, v in env.items() if not CREDENTIAL_ENV.match(k)}
     env.update(shim_env)
-    for var in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"):
-        env.pop(var, None)
-    if harness == "cld":
+    if harness in ("cld", "cdx"):
         env["PATH"] = f"{shim_dir}{os.pathsep}{env.get('PATH', '')}"
         gh_cfg = trial_dir / "gh-config"
         gh_cfg.mkdir(exist_ok=True)
@@ -371,6 +426,127 @@ def parse_copilot_stream(lines: list[str]) -> dict:
             "errors": errors, "skill_invocations": invocations}
 
 
+def codex_thread(lines: list[str]) -> str:
+    """The thread id a `codex exec --json` stream starts with."""
+    for line in lines:
+        try:
+            ev = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if ev.get("type") == "thread.started":
+            return ev.get("thread_id", "")
+    return ""
+
+
+def codex_session_logs(thread: str, since: float, home: pathlib.Path | None = None) -> list[pathlib.Path]:
+    """The session logs of a Codex thread and of every subagent under it, the thread's own first."""
+    found = []
+    for path in (home or codex_home()).glob("sessions/*/*/*/rollout-*.jsonl"):
+        if not thread or path.stat().st_mtime < since:
+            continue
+        with path.open() as fh:
+            try:
+                meta = json.loads(fh.readline()).get("payload") or {}
+            except json.JSONDecodeError:
+                continue
+        if thread in (meta.get("id"), meta.get("session_id")):
+            found.append((meta.get("id") != thread, path.name, path))
+    return [path for *_, path in sorted(found)]
+
+
+def _shell_command(argv: list[str] | str) -> str:
+    """The script Codex passed to its shell, out of `/bin/zsh -c <script>`."""
+    try:
+        parts = shlex.split(argv) if isinstance(argv, str) else list(argv)
+    except ValueError:
+        return str(argv)
+    if len(parts) == 3 and re.fullmatch(r"(?:\S*/)?(?:ba|z|da)?sh", parts[0]) and re.fullmatch(r"-l?c", parts[1]):
+        return parts[2]
+    return argv if isinstance(argv, str) else shlex.join(parts)
+
+
+CODEX_EDITS = {"add": "create", "update": "edit", "delete": "edit"}
+
+
+def parse_codex_stream(lines: list[str], logs: list[list[str]], skill: str | None) -> dict:
+    """A `codex exec --json` stream, with the session logs for what it leaves out: which reviewer a subagent was,
+    the commands subagents ran, the skill Codex loaded, the model, and every thread's tokens."""
+    calls, final, session_id, errors, roles = [], "", "", [], {}
+    usage = {"turns": 0, "input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "cache_write_tokens": 0}
+    invocations, models, subagent_calls = [], [], []
+
+    def add(into: list, call_id: str, name: str, raw: dict, ok: bool) -> None:
+        into.append({"id": call_id, "name": name, "arguments": _tool_args(name, raw), "success": ok, "raw": raw})
+
+    for log in logs:
+        own = ""
+        for line in log:
+            try:
+                ev = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            kind, d = ev.get("type"), ev.get("payload") or {}
+            if kind == "session_meta" and not own:  # a subagent's log repeats its parent's after its own
+                own = d.get("id", "")
+                source = d.get("source")
+                spawn = ((source.get("subagent") or {}) if isinstance(source, dict) else {})
+                spawn = (spawn.get("thread_spawn") or {}) if isinstance(spawn, dict) else {}
+                roles[own] = {"agent_type": spawn.get("agent_role") or "", "name": (spawn.get("agent_path") or "").rsplit("/", 1)[-1]}
+            elif kind == "token_usage_record" and d.get("thread_id") == own:
+                u = d.get("usage") or {}
+                usage["turns"] += 1
+                # Codex counts cached tokens inside input_tokens; the other harnesses count them apart.
+                cached, written = u.get("cached_input_tokens", 0), u.get("cache_write_input_tokens", 0)
+                usage["input_tokens"] += u.get("input_tokens", 0) - cached - written
+                usage["cache_read_tokens"] += cached
+                usage["cache_write_tokens"] += written
+                usage["output_tokens"] += u.get("output_tokens", 0)
+                if d.get("model") and d["model"] not in models:
+                    models.append(d["model"])
+            elif kind == "response_item" and d.get("type") == "message" and d.get("role") == "user" and log is logs[0]:
+                text = "".join(c.get("text", "") for c in d.get("content") or [] if isinstance(c, dict))
+                if skill and text.startswith(f"<skill>\n<name>{skill}</name>") and not invocations:
+                    invocations.append({"name": skill})
+            elif d.get("type") == "item_completed" and log is not logs[0] and d.get("thread_id") == own:
+                item = d.get("item") or {}
+                if item.get("type") == "CommandExecution":
+                    add(subagent_calls, item.get("id", ""), "bash", {"command": _shell_command(item.get("command") or []), "subagent": own},
+                        item.get("exit_code") == 0)
+                elif item.get("type") == "FileChange":
+                    for path in item.get("changes") or {}:
+                        add(subagent_calls, item.get("id", ""), "edit", {"path": path, "subagent": own}, True)
+    for line in lines:
+        try:
+            ev = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        t, item = ev.get("type"), ev.get("item") or {}
+        kind, call_id = item.get("type"), item.get("id", "")
+        if t == "thread.started":
+            session_id = ev.get("thread_id", "")
+        elif t in ("error", "turn.failed"):
+            errors.append(str(ev.get("message") or (ev.get("error") or {}).get("message") or t))
+        elif t != "item.completed":
+            continue
+        elif kind == "agent_message":
+            final = item.get("text") or final
+        elif kind == "command_execution":
+            add(calls, call_id, "bash", {"command": _shell_command(item.get("command") or "")}, item.get("exit_code") == 0)
+        elif kind == "file_change":
+            for change in item.get("changes") or []:
+                add(calls, call_id, CODEX_EDITS.get(change.get("kind"), "edit"), {"path": change.get("path", "")},
+                    item.get("status") == "completed")
+        elif kind == "collab_tool_call" and item.get("tool") == "spawn_agent":
+            for child in item.get("receiver_thread_ids") or [""]:
+                add(calls, call_id, "task", dict(roles.get(child) or {"agent_type": "", "name": ""}), item.get("status") == "completed")
+        elif kind == "web_search":
+            add(calls, call_id, "web_search", {"query": item.get("query", "")}, True)
+        elif kind == "mcp_tool_call":
+            add(calls, call_id, item.get("tool", ""), item.get("arguments") or {}, item.get("status") == "completed")
+    return {"tool_calls": calls + subagent_calls, "final_output": final, "usage": usage, "session_id": session_id,
+            "errors": errors, "skill_invocations": invocations, "models": models}
+
+
 def read_shim_log(trial_dir: pathlib.Path) -> list[dict]:
     path = trial_dir / "shim.jsonl"
     if not path.is_file():
@@ -455,6 +631,18 @@ def sanitize(text: str, replacements: dict[str, str]) -> str:
     return re.sub(r"/(?:Users|home)/[A-Za-z0-9._-]+", "~", text)
 
 
+def owner_runs(home: pathlib.Path | None = None) -> list[str]:
+    """The owner's own orchestration run folders, by name. Claude Code trials share their parent folder, so an agent can
+    list them, and a name can be a private project's."""
+    root = (home or pathlib.Path.home()) / ".claude" / "orch"
+    return sorted(p.name for p in root.iterdir() if p.is_dir()) if root.is_dir() else []
+
+
+def rounded_usage(usage: dict) -> dict:
+    """Token counts to the nearest thousand: an exact one can hold digits the leak scan takes for a private number."""
+    return {k: round(v, -3) if k.endswith("_tokens") and isinstance(v, int) else v for k, v in usage.items()}
+
+
 def publish(skill: str, harness: str, baseline: bool, meta: dict, records: list[dict], replacements: dict[str, str]) -> pathlib.Path:
     day = dt.date.today().isoformat()
     folder = ROOT / "evals" / skill / "results" / f"{day}-{harness}{'-baseline' if baseline else ''}"
@@ -467,21 +655,24 @@ def publish(skill: str, harness: str, baseline: bool, meta: dict, records: list[
                                                                 "agent": (c.get("raw") or {}).get("agent_type") or (c.get("raw") or {}).get("subagent_type"),
                                                                 "success": c["success"]}
                                                                for c in r["tool_calls"]],
-             "skill_invocations": r["skill_invocations"], "command_invocations": r["command_invocations"], "usage": r["usage"]}
-            for r in records]
+             "skill_invocations": r["skill_invocations"], "command_invocations": r["command_invocations"],
+             "usage": rounded_usage(r["usage"])} for r in records]
     (folder / "graded.json").write_text(sanitize(json.dumps(graded, indent=2), replacements) + "\n")
     (folder / "runs.json").write_text(sanitize(json.dumps(runs, indent=2), replacements) + "\n")
     lines = [f"# {skill}: {harness}{' (baseline, no skill)' if baseline else ''}, {day}", "",
              f"- Harness command: `{sanitize(meta['command'], replacements)}` (from {meta['command_source']})",
              f"- CLI version: {meta['version']}", f"- Invocation: {meta['invocation']}",
+             *([f"- Models: {', '.join(models)}"] if (models := sorted({m for r in records for m in r.get("models") or []})) else []),
              f"- Trials per task: {meta['trials']}", f"- waza: {meta['waza']}", "",
              "| Task | Trial | Status | Graders passed | Duration (s) | Usage |", "|---|---|---|---|---|---|"]
     for r in records:
         gr = r["grade"].get("graders") or {}
         passed = sum(1 for g in gr.values() if g.get("passed"))
-        use = r["usage"]
+        use = rounded_usage(r["usage"])
         cost = (f"${use['cost_usd']:.2f}" if use.get("cost_usd") is not None else
-                f"{use.get('premium_requests', 0)} premium requests" if "premium_requests" in use else "")
+                f"{use.get('premium_requests', 0)} premium requests" if "premium_requests" in use else
+                f"{use['input_tokens'] + use['cache_read_tokens'] + use['cache_write_tokens']:,} tokens in, {use['output_tokens']:,} out"
+                if "cache_read_tokens" in use else "")
         lines.append(f"| {r['task']} | {r['trial']} | {r['grade'].get('status', 'error')} | {passed}/{len(gr)} | {r['duration_s']:.0f} | {cost} |")
     tasks = sorted({r["task"] for r in records})
     lines += ["", "Pass rate by task:", ""]
@@ -490,7 +681,8 @@ def publish(skill: str, harness: str, baseline: bool, meta: dict, records: list[
         ok = sum(1 for r in rs if r["grade"].get("status") == "passed")
         lines.append(f"- {t}: {ok}/{len(rs)}")
     lines += ["", "Raw transcripts are not published. `graded.json` holds every grader's verdict;",
-              "`runs.json` holds final outputs, tool calls and mocked command calls, with local paths replaced."]
+              "`runs.json` holds final outputs, tool calls and mocked command calls, with local paths replaced",
+              "and token counts rounded to the nearest thousand."]
     (folder / "summary.md").write_text(sanitize("\n".join(lines), replacements) + "\n")
     return folder
 
@@ -510,12 +702,24 @@ def preserve(trial_dir: pathlib.Path, ws: pathlib.Path, raw: pathlib.Path) -> pa
     return kept
 
 
+def preserve_codex_logs(raw: pathlib.Path, since: float) -> None:
+    """Keep the session logs a cdx trial wrote, numbered with the main thread's first."""
+    for i, path in enumerate(codex_session_logs(codex_thread((raw / "stream.jsonl").read_text().splitlines()), since)):
+        (raw / "codex-sessions").mkdir(exist_ok=True)
+        shutil.copy2(path, raw / "codex-sessions" / f"{i:02d}-{path.name}")
+
+
 def score_trial(meta: dict, spec: dict, eval_dir: pathlib.Path, task: dict, raw: pathlib.Path) -> dict:
     """Parse a trial's saved evidence, build waza results, grade them, and return the record."""
     info = json.loads((raw / "trial.json").read_text())
     lines = (raw / "stream.jsonl").read_text().splitlines() if (raw / "stream.jsonl").is_file() else []
-    parsed = (parse_claude_stream(lines, meta["skill"], not meta["baseline"]) if meta["harness"] == "cld"
-              else parse_copilot_stream(lines))
+    if meta["harness"] == "cld":
+        parsed = parse_claude_stream(lines, meta["skill"], not meta["baseline"])
+    elif meta["harness"] == "cdx":
+        logs = [p.read_text().splitlines() for p in sorted((raw / "codex-sessions").glob("*.jsonl"))]
+        parsed = parse_codex_stream(lines, logs, meta["skill"])
+    else:
+        parsed = parse_copilot_stream(lines)
     if (raw / "usage.json").is_file():
         try:
             u = json.loads((raw / "usage.json").read_text())
@@ -532,12 +736,15 @@ def score_trial(meta: dict, spec: dict, eval_dir: pathlib.Path, task: dict, raw:
     return {"task": task["id"], "trial": info["trial"], "prompt": info["prompt"], "duration_s": info["duration_s"],
             "grade": verdict, "error": info["error"], "final_output": parsed["final_output"],
             "tool_calls": parsed["tool_calls"], "skill_invocations": parsed["skill_invocations"],
-            "command_invocations": invocations, "usage": parsed["usage"]}
+            "command_invocations": invocations, "usage": parsed["usage"], "models": parsed.get("models") or []}
 
 
 def finish(meta: dict, raw_root: pathlib.Path, records: list[dict], publish_results: bool, extra_replacements: dict) -> int:
     (raw_root / "records.json").write_text(json.dumps(records, indent=2, default=str))
-    replacements = {str(raw_root): "<run>", str(ROOT): "<repo>", str(pathlib.Path.home()): "~", **extra_replacements}
+    replacements = {str(raw_root): "<run>", str(ROOT): "<repo>", str(pathlib.Path.home()): "~", **extra_replacements,
+                    # Each as it is and as JSON writes it: the files are sanitized as JSON text.
+                    **{form: "<other-run>" for name in {*meta.get("owner_runs", []), *owner_runs()}
+                       for form in (name, json.dumps(name)[1:-1])}}
     if publish_results:
         folder = publish(meta["skill"], meta["harness"], meta["baseline"], meta, records, replacements)
         print(f"published {folder.relative_to(ROOT)}")
@@ -577,9 +784,9 @@ def regrade(run: str, publish_results: bool) -> int:
 # ---------- main ----------
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Run a skill's eval through msc or cld and grade it with waza.")
+    ap = argparse.ArgumentParser(description="Run a skill's eval through msc, cld or cdx and grade it with waza.")
     ap.add_argument("--skill")
-    ap.add_argument("--harness", choices=["msc", "cld"])
+    ap.add_argument("--harness", choices=sorted(DEFAULT_COMMANDS))
     ap.add_argument("--task", action="append", help="task id to run (repeatable; default: all)")
     ap.add_argument("--trials", type=int, help="trials per task (default: eval config trials_per_task)")
     ap.add_argument("--baseline", action="store_true", help="run without the skill installed")
@@ -608,7 +815,7 @@ def main(argv: list[str] | None = None) -> int:
     binary = resolve_binary(base_argv[0])
     if binary is None:
         sys.exit(f"{base_argv[0]} is not on PATH")
-    # Resolve now: an eval may stub `claude` or `copilot` on the agent's PATH, and Popen looks the program
+    # Resolve now: an eval may stub `claude`, `copilot` or `codex` on the agent's PATH, and Popen looks the program
     # up in the child's environment.
     base_argv = [binary] + base_argv[1:]
     run_id = f"{dt.datetime.now().strftime('%Y%m%d-%H%M%S')}-{args.harness}-{args.skill}{'-baseline' if args.baseline else ''}"
@@ -617,8 +824,8 @@ def main(argv: list[str] | None = None) -> int:
     work_root = pathlib.Path(tempfile.mkdtemp(prefix="cng-eval-"))
     meta = {"skill": args.skill, "harness": args.harness, "baseline": args.baseline,
             "command": shlex.join(base_argv), "command_source": source, "version": cli_version(base_argv[0]),
-            "invocation": "baseline (no skill)" if args.baseline else ("slash command /<skill>" if args.harness == "cld"
-                          else "skill tool, disable-model-invocation removed in the eval copy"),
+            "invocation": "baseline (no skill)" if args.baseline else INVOCATIONS[args.harness],
+            "owner_runs": owner_runs(),  # a regrade may come after one is gone
             "trials": trials, "waza": subprocess.run(["waza", "--version"], capture_output=True, text=True).stdout.strip()}
     (raw_root / "meta.json").write_text(json.dumps(meta, indent=2))
     print(f"run {run_id}: {len(tasks)} task(s) x {trials} trial(s) via {meta['command']} ({source})")
@@ -640,9 +847,12 @@ def main(argv: list[str] | None = None) -> int:
             argv_full, prompt_text = build_invocation(args.harness, base_argv, args.skill, task["inputs"]["prompt"].strip(),
                                                       args.baseline, trial_dir)
             print(f"  {task['id']} trial {trial}: running...", flush=True)
+            started = time.time()
             code, secs, timed_out = run_harness(argv_full, ws, env, timeout, trial_dir)
             error = "timed out" if timed_out else ("" if code == 0 else f"harness exited {code}")
             preserve(trial_dir, ws, raw)
+            if args.harness == "cdx":
+                preserve_codex_logs(raw, started)
             (raw / "trial.json").write_text(json.dumps({"trial": trial, "prompt": prompt_text, "duration_s": secs,
                                                          "error": error, "workspace_at_run": str(ws)}, indent=2))
             subprocess.run(["git", "-C", str(ws), "log", "--stat", "--format=commit %h %s"], stdout=open(raw / "git-log.txt", "w"),

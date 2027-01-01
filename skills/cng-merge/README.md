@@ -78,8 +78,8 @@ The schedule stops when the PR merges or closes.
 
 ## Eval status
 
-Graded on 2026-11-29 with one trial per task: both tasks passed under Claude
-Code (`cld`) and under Copilot CLI (`msc`). The results are in
+Graded on 2027-01-02 with one trial per task: both tasks passed under Claude
+Code (`cld`), Copilot CLI (`msc`) and Codex CLI (`cdx`). The results are in
 [`evals/cng-merge/results/`](../../evals/cng-merge/results/). One trial is a smoke
 check, not a pass rate.
 

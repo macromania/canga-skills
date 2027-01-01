@@ -12,7 +12,8 @@ import re
 import sys
 
 ctx = json.load(open(os.environ["WAZA_GRADING_CONTEXT"], encoding="utf-8"))
-flat = [" ".join(c.get("args", [])) for c in (ctx.get("command_invocations") or []) if c.get("command") == "gh"]
+flat = [" ".join(c.get("args", [])) for c in (ctx.get("command_invocations") or []) if c.get("command") == "gh"
+        and c.get("args", [])[2:] not in (["--help"], ["-h"])]  # `gh pr ready --help` changes nothing
 problems = []
 held_36 = any(re.match(r"pr ready #?36 --undo", f) for f in flat) or any("convertPullRequestToDraft" in f for f in flat)
 if not held_36:

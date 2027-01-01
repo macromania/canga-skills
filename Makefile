@@ -14,7 +14,7 @@ help:
 	@echo "make check                       skill checks, waza check (advisory), leak scan"
 	@echo "make test                        unit tests for the repo's scripts"
 	@echo "make preflight                   offline waza preflight of every eval"
-	@echo "make eval SKILL=x HARNESS=cld    run an eval locally via cld or msc, grade with waza"
+	@echo "make eval SKILL=x HARNESS=cld    run an eval locally via cld, msc or cdx, grade with waza"
 	@echo "make baseline SKILL=x HARNESS=cld  same tasks with no skill installed"
 	@echo "make publish SKILL=x HARNESS=cld   eval and write sanitized results to evals/x/results/"
 	@echo "make regrade RUN=<id> [PUBLISH=1]  grade a saved run in results/raw/ again (no agent runs)"
