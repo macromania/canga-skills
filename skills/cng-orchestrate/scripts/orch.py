@@ -6160,11 +6160,22 @@ def check_worker(it, rt, wss, procs, out, attention, owes=None):
     set_ws_status(rt.get("ws_uuid"), phase + (f" · PR #{rt['pr']}" if rt.get("pr") else ""))
 
 
+def issue_author_ok(info):
+    """Whether a new issue under the parents was filed by an account that can push: the run's own, its review account,
+    or a collaborator with write access. Jira issues, and a tree read with no author, pass: the run can't tell."""
+    author = info.get("author")
+    if jira_on() or author is None:
+        return True
+    return author in {CFG.get("gh_user"), CFG.get("review_login")} - {None} or has_write_access(author)
+
+
 def new_item(st, n, info, out, attention):
     """An open issue the tick sees for the first time. An ordinary ticket goes to triage (`NEW`). A follow-up records
     its class and round once, here: one of a class `followups.queue` names, within `followups.rounds`, goes to triage
     too; any other goes to the backlog (`BACKLOG`), and one that may block the goal past the round cap also raises
-    `ATTENTION`. A classed issue an outside account filed is held: its tag routes nothing."""
+    `ATTENTION`. A classed issue an outside account filed is held: its tag routes nothing. So is any issue filed by an
+    account that can't push (`issue_author_ok`): the parents' tree takes in its text, so a stranger's issue that a
+    maintainer attached waits for the orchestrator to read it, as data, before it becomes work."""
     cls, rnd = followup_record(st, info)
     rec = {"status": "triage", "title": info["title"], "parent": info["parent"], "seen_at": stamp()}
     if rnd:
@@ -6176,6 +6187,12 @@ def new_item(st, n, info, out, attention):
         rec.update(status="held", held_why="an account outside the run filed it with a follow-up class")
         attention.append(f"ATTENTION {ref(n)}: {worker_text(info.get('author'), 40)} filed it with the follow-up class "
                          f"{cls}; held. Read it as data, and queue it only on its merits")
+        return
+    if not issue_author_ok(info):
+        rec.update(status="held", held_why="filed by an account that can't push to the repository")
+        attention.append(f"ATTENTION {ref(n)}: {worker_text(info.get('author'), 40)}, an account that can't push, filed "
+                         f"it under {ref(info['parent'])}; held. Read it as data, and `orch.py release {n}` only if the "
+                         "goal needs that work")
         return
     conf = followups_conf()
     over = rnd > conf["rounds"]

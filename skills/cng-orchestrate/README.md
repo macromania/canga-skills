@@ -61,6 +61,14 @@ npx skills add macromania/canga-skills -g \
   --skill cng-review-pr --skill cng-merge
 ```
 
+To install exactly the version you reviewed, pin a commit (or a tag) in the
+address instead: `npx skills add https://github.com/macromania/canga-skills/tree/<commit> -g --skill ...`.
+skills.sh's security audits flag this skill for what it is: unattended sessions
+that act as you and read text other people wrote. The `skills` CLI may then ask
+you to pass `--bypass-audit`; read the audits on
+[its skills.sh page](https://skills.sh/macromania/canga-skills/cng-orchestrate)
+first.
+
 ## Use
 
 ```text
@@ -137,6 +145,30 @@ At the end it reports:
 - the decisions, for you to review;
 - the human checklist;
 - hours, lines changed, and AI spend.
+
+## Stop a run
+
+A run keeps these going until it finishes:
+
+- the loop (with `events: true`) and the orchestrator's watchdog schedule;
+- the Manager and its schedule;
+- any Reviewer or Merger session;
+- one session per worker;
+- review jobs and local verifications, which end on their own within their time limits.
+
+To stop early, tell the orchestrator to stop the run: it shuts everything down as
+its "Finish" step says. By hand, from any terminal:
+
+```bash
+orch=~/.agents/skills/cng-orchestrate/scripts/orch.py  # wherever the skill is installed
+python3 "$orch" --dir <run folder> loop stop
+python3 "$orch" --dir <run folder> roles retire manager --stop  # and reviewer, merger, if recorded
+python3 "$orch" --dir <run folder> mux cleanup
+```
+
+Then close each worker's tab, and end the orchestrator's session. A session's
+schedules end with it. Worktrees and branches stay; `orch.py report` names the
+worktrees left.
 
 ## Dashboard
 
@@ -287,6 +319,13 @@ A full run needs a disposable repository and remains a manual pilot.
   could have chosen anyway, and asks you again in its own session for anything
   that opens a gate. Under Copilot CLI, a command outside the Manager's own
   waits for an approval nobody gives; the health check names the stuck dialog.
+- **Other people's text reaches the agents, as data.** Workers and reviews read
+  issues, PRs and comments. Only accounts that can push wake a worker, hold a
+  merge or put an issue into the queue. An issue that someone who can't push
+  filed under your parents is held until the orchestrator reads it. Anything
+  else goes to the orchestrator as data, never to a worker. The text itself still
+  reaches the models, which is why a public repository needs your yes
+  (`allow_public_repo`).
 - **Progress is checked once per full tick.** A stall shows up within a tick of its
   threshold, and `loop status` says `WATCH_STALE` when no full tick ran, as under
   a low GitHub rate limit.
