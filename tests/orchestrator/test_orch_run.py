@@ -1677,6 +1677,10 @@ class CodexHarness(RunDir):
         self.log(self.THREAD, [])
         args = self.launched(first=False)[1]
         self.assertEqual((args[0], args[-2]), ("resume", self.THREAD))
+        self.started(self.THREAD, self.CHILD)  # the newer one's log is gone
+        self.assertIn(self.THREAD, self.launched(first=False)[1])
+        self.started(self.THREAD, self.CHILD, self.THREAD)
+        self.assertIn(self.THREAD, orch.session_log(self.SID).name, "the readers follow the thread it went back to")
         self.assertTrue(args[-1].startswith("You were restarted."))
 
     def test_only_an_id_from_the_run_folder_reaches_the_command(self):
@@ -1687,6 +1691,10 @@ class CodexHarness(RunDir):
             for bad in ("x; gh pr merge 5;:", "--allow-all", "$(id)", ""):
                 with self.subTest(harness=name, session=bad), self.assertRaisesRegex(RuntimeError, "session id"):
                     orch.worker_cmd({"n": 5, "worktree": "/w"}, {"session": bad}, first=True)
+        orch.CFG["harness"] = "codex"
+        for bad in ("not-a-session", None):
+            with self.assertRaisesRegex(RuntimeError, "session id"):
+                orch.worker_cmd({"n": 5, "worktree": "/w"}, {"session": bad}, first=True)
 
     def test_a_review_job_runs_in_codex_on_the_main_checkout(self):
         cmd = orch.role_cmd("reviewer", {"session": self.SID}, True, shlex.quote("Read /b it's yours."), brief="/b", effort="high")
@@ -1698,7 +1706,7 @@ class CodexHarness(RunDir):
 
     def test_a_run_codex_cannot_carry_starts_nothing_and_says_why(self):
         self.assertIsNone(orch.launch_refusal())
-        for change, said in (({"events": False}, "events: true"), ({"pr_wake": False}, "pr_wake"), ({"hooks": False}, "hooks"),
+        for change, said in (({"events": False}, "events: true"), ({"pr_wake": False}, "pr_wake"), ({"hooks": False}, "hooks"), ({"hooks": None}, "hooks"),
                              ({"reviewers": {"mode": "session"}}, "reviewers.mode"), ({"merge": {}}, "merge.enabled"),
                              ({"gh_user": None}, "gh_user"), ({"worker_compact_at": 0.25}, "worker_compact_at"),
                              ({"worker_model": "claude-opus-5.5"}, "isn't a Codex model")):
@@ -1787,11 +1795,13 @@ class CodexHarness(RunDir):
         self.log(self.THREAD, [used(self.THREAD, "r1"), used(self.THREAD, "r1")])
         self.log(self.CHILD, [used(self.THREAD, "r1"), used(self.CHILD, "r2", "gpt-y")], root=self.THREAD)
         orch.CFG["usage"] = {"usd_per_mtok": {"gpt-x": {"input": 10, "output": 100, "cache_read": 1}}}
-        orch.credits_by_model = lambda ids: {"claude-z": {"credits": 7.0, "requests": 1}} if ids == ["s"] else {}
+        orch.credits_by_model = lambda ids: {"claude-z": {"credits": 7.0, "requests": 1}, "gpt-y": {"credits": 2.0, "requests": 1}} if ids == ["s"] else {}
         out = orch.usage_by_model([self.SID, "s"])
-        self.assertEqual({m: (v["requests"], v.get("tokens")) for m, v in out.items()}, {"claude-z": (1, None), "gpt-x": (2, 2220), "gpt-y": (1, 1110)})
+        self.assertEqual({m: (v["requests"], v.get("tokens")) for m, v in out.items()}, {"claude-z": (1, 0), "gpt-x": (2, 2220), "gpt-y": (2, 1110)})
+        self.assertEqual(out["gpt-y"]["credits"], 2.0, "the orchestrator's own spend on the same model is added")
         self.assertAlmostEqual(out["gpt-x"]["credits"], 2 * 0.3)  # 100*10 + 1000*1 + 10*100 = $0.003
-        self.assertEqual(orch.spend_usd(out)[1], ["gpt-y"], "a model with no price is named")
+        orch.credits_by_model = lambda ids: {}
+        self.assertEqual(orch.spend_usd(orch.usage_by_model([self.SID]))[1], ["gpt-y"], "a model with no price is named")
         self.assertIn("tokens=0.0M (~$", orch.spend_text(out, 0.01))
 
     def test_its_brief_waits_in_the_turn_and_makes_no_schedule(self):

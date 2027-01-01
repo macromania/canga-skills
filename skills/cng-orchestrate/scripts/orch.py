@@ -4551,7 +4551,8 @@ def codex_threads(sid):
         lines = (DIR / "threads" / str(sid)).read_text().split()
     except (OSError, ValueError):
         return []
-    return list(dict.fromkeys(x for x in lines if THREAD_RE.fullmatch(x)))
+    # A restart can go back to an earlier thread, so a repeated id counts where it came last.
+    return list(dict.fromkeys(x for x in reversed(lines) if THREAD_RE.fullmatch(x)))[::-1]
 
 
 def codex_log(thread):
@@ -5488,9 +5489,9 @@ SESSION_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 def launch_id(sid):
     """A session id as it may stand in a launch command. It comes from a file in the run folder, which a worker can
     write, and the command runs in a shell outside every session, so anything but an id is refused."""
-    if not SESSION_RE.fullmatch(str(sid)):
+    if not isinstance(sid, str) or not (THREAD_RE if is_codex() else SESSION_RE).fullmatch(sid):  # its hook reads only a uuid
         raise RuntimeError(f"a session id in the run folder isn't one, so nothing starts: {worker_text(sid)!r}")
-    return str(sid)
+    return sid
 
 
 def copilot_cmd(it, rt, first, message=None):
@@ -5660,7 +5661,7 @@ def codex_refusal():
         (events_on(), "`events: true`"),
         (CFG.get("pr_wake", True) is not False, "`pr_wake` on"),
         ((CFG.get("reviewers") or {}).get("mode", "jobs") == "jobs", "`reviewers.mode: jobs`"),
-        (CFG.get("hooks", True) is not False, "`hooks` on"),
+        (hooks_on() or not events_on(), "`hooks` on"),  # unset, they follow `events`
         (merge_conf()["enabled"], "`merge.enabled: true`"),
         (bitbucket_on() or CFG.get("gh_user"), "`gh_user`"),
     ) if not ok]
@@ -11697,7 +11698,13 @@ def usage_by_model(session_ids):
     if is_codex():
         # The orchestrator itself runs in Copilot CLI or Claude Code, which keep its spend their own way.
         me = [s for s in session_ids if s == orchestrator_session()]
-        return {**claude_usage_by_model(me), **credits_by_model(me), **codex_usage_by_model(session_ids)}
+        out = {}
+        for used in (claude_usage_by_model(me), credits_by_model(me), codex_usage_by_model(session_ids)):
+            for model, v in used.items():
+                row = out.setdefault(model, {"credits": 0.0, "requests": 0, "tokens": 0})
+                for k in row:
+                    row[k] += v.get(k) or 0
+        return out
     return claude_usage_by_model(session_ids) if is_claude() else credits_by_model(session_ids)
 
 

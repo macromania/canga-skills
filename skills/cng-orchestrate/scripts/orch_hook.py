@@ -156,6 +156,21 @@ def program(words):
         w = words[i]
         if ASSIGNMENT.match(w):
             i += 1
+        elif os.path.basename(w) == "command" and words[i + 1:i + 2] and re.fullmatch(r"-[pvV]*[vV][pvV]*", words[i + 1]):
+            return "command", words[i + 1:]  # `command -v codex` looks a program up and runs nothing
+        elif os.path.basename(w) == "env":
+            i += 1
+            while i < len(words) and (words[i].startswith("-") or ASSIGNMENT.match(words[i])):
+                o = words[i]
+                script = (words[i + 1] if i + 1 < len(words) else "") if o in ("-S", "--split-string") else (
+                    re.sub(r"^(?:-S|--split-string=)", "", o) if re.match(r"-S.|--split-string=", o) else None)
+                if script is not None:  # `env -S 'git merge main'` runs the words in the string
+                    try:
+                        inner = shlex.split(script)
+                    except ValueError:
+                        inner = script.split()
+                    return program(inner + words[i + (2 if o in ("-S", "--split-string") else 1):])
+                i += 2 if o in ENV_VALUE_OPTIONS else 1
         elif os.path.basename(w) in WRAPPERS:
             i += 1
             # A wrapper's own options and values: `env -i`, `nice -n 5`, `timeout 30`.

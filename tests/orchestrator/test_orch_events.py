@@ -107,9 +107,12 @@ class Hook(unittest.TestCase):
 
     def test_no_session_starts_another_agent(self):
         for c in ("codex exec --dangerously-bypass-approvals-and-sandbox 'gh pr merge 5'", "claude -p hi", "copilot --allow-all -p hi",
-                  "cd /w && /usr/local/bin/codex", "bash -lc 'codex exec x'", "node /opt/bin/codex exec x"):
+                  "cd /w && /usr/local/bin/codex", "bash -lc 'codex exec x'", "node /opt/bin/codex exec x",
+                  "env -S 'codex exec hi'", "env '-Scodex exec hi'", "env --split-string='A=1 codex exec hi'",
+                  "env -C /tmp codex exec hi", "env -u X A=1 codex exec hi", "command codex exec hi"):
             self.assertEqual(hook.refusal(c, "12"), hook.NO_AGENT, c)
-        for c in ("codex --version", "claude --help", "grep -rn codex src", "git commit -m 'add codex support'", "cat codex.md"):
+        for c in ("codex --version", "claude --help", "grep -rn codex src", "git commit -m 'add codex support'", "cat codex.md",
+                  "command -v codex", "bash -lc 'command -v claude'", "command -pv copilot"):
             self.assertIsNone(hook.refusal(c, "12"), c)
 
     def test_under_codex_events_carry_the_runs_id_and_the_start_records_the_thread(self):
@@ -143,7 +146,7 @@ class Hook(unittest.TestCase):
             "if true; then git merge main; fi", "bash -c 'git merge origin/main'",
             "bash -lc 'gh pr merge 5 --squash'", "/bin/zsh -lc 'gh pr merge 5'", "sh -ec 'git merge origin/main'",
             "bash -euo pipefail -c 'gh pr merge 5'", "bash -c -l 'gh pr merge 5'", "bash --norc -xc 'gh pr merge 5'",
-            "bash -lc \"bash -lc 'gh pr merge 5'\"",
+            "bash -lc \"bash -lc 'gh pr merge 5'\"", "env -S 'gh pr merge 5'", "env -C /w git merge origin/main",
         ]
         allowed = ["git merge-base origin/main HEAD", "git log main", "git pull --rebase origin main",
                    "git fetch origin && git rebase origin/main", "gh pr view 7 --json state", "git merge feature/main-thing",
