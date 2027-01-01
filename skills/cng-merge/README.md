@@ -32,6 +32,8 @@ Start it in the worktree of the PR's branch:
 /cng-merge
 ```
 
+In Codex, type `$cng-merge` instead of `/cng-merge`.
+
 Each run reads the PR's state, takes the next step, and ends. It merges only
 when all of these hold on the same head commit:
 
@@ -59,7 +61,9 @@ The schedule stops when the PR merges or closes.
 ## What it needs
 
 - **A coding agent that supports Agent Skills and recurring prompts.** Copilot
-  CLI uses `manage_schedule`, and Claude Code uses `CronCreate`.
+  CLI uses `manage_schedule`, and Claude Code uses `CronCreate`. The Codex CLI
+  has no recurring prompts (Codex schedules tasks in the ChatGPT desktop app), so
+  there you run `$cng-merge` again for each step.
 - **`gh`**, authenticated, with permission to merge.
 - **The repository's CI** reporting a `CI gate` check, and running only on PRs
   with the `check` label. Adapt the skill if your CI differs.
@@ -69,6 +73,7 @@ The schedule stops when the PR merges or closes.
 | File | What it is |
 |---|---|
 | `SKILL.md` | The workflow the agent follows on each run |
+| `agents/openai.yaml` | Tells Codex to run the skill only when you name it |
 | `LICENSE.txt` | The MIT license; it travels with every install |
 
 ## Eval status

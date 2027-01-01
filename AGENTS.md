@@ -8,7 +8,7 @@ here exists to check, grade or explain those folders.
 
 | Path | What lives there |
 |---|---|
-| `skills/<name>/` | One skill: `SKILL.md` (for agents), `README.md` (for people on GitHub), `LICENSE.txt`, optional `references/`, `scripts/`, `assets/` |
+| `skills/<name>/` | One skill: `SKILL.md` (for agents), `README.md` (for people on GitHub), `LICENSE.txt`, `agents/openai.yaml` (Codex's invocation policy), optional `references/`, `scripts/`, `assets/` |
 | `evals/<name>/` | The skill's waza eval: `eval.yaml`, `tasks/*.yaml`, fixtures, `graders/`, and published `results/` |
 | `scripts/` | Repo tooling: `check_skills.py`, `leak_scan.py`, `install-waza.sh`, and the eval runner in `scripts/evals/` |
 | `tests/` | Unit tests for `scripts/` and the skills' scripts |
@@ -36,6 +36,9 @@ fixtures and eval files never go there; `check_skills.py` enforces this.
     they keep a planning, committing or merging workflow from starting on its
     own. Do not delete them to quiet a validator, and write a literal `true`,
     never `"true"`.
+  - Codex ignores both keys. A skill that sets `disable-model-invocation: true`
+    also carries `agents/openai.yaml` with `allow_implicit_invocation: false`
+    under `policy:`; Codex reads only that.
   - Do not add `compatibility`: waza and the spec disagree about its type.
 - **Body.** Under 500 lines and about 5,000 tokens. Move detail into
   `references/` and say in `SKILL.md` when to read each file.
