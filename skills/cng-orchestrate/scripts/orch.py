@@ -11702,8 +11702,10 @@ def usage_by_model(session_ids):
         for used in (claude_usage_by_model(me), credits_by_model(me), codex_usage_by_model(session_ids)):
             for model, v in used.items():
                 row = out.setdefault(model, {"credits": 0.0, "requests": 0, "tokens": 0})
-                for k in row:
+                for k in ("credits", "requests", "tokens"):
                     row[k] += v.get(k) or 0
+                if v.get("tokens") and not v.get("credits"):
+                    row["unpriced"] = True  # the orchestrator's credits on the same model don't price these
         return out
     return claude_usage_by_model(session_ids) if is_claude() else credits_by_model(session_ids)
 
@@ -11799,7 +11801,7 @@ def switch_blocked(rt):
 def spend_usd(used):
     """(dollars, the models whose tokens have no price) from a `usage_by_model` reading."""
     per = CFG.get("credits", {}).get("usd_per_credit", 0.01)
-    unpriced = sorted(m for m, v in used.items() if counts_tokens() and v.get("tokens") and not v.get("credits"))
+    unpriced = sorted(m for m, v in used.items() if counts_tokens() and v.get("tokens") and (v.get("unpriced") or not v.get("credits")))
     return sum(v["credits"] for v in used.values()) * per, unpriced
 
 

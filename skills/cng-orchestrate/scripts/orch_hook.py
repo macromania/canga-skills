@@ -64,6 +64,8 @@ NO_NOTIFY = ("Only the orchestrator messages the user and reads the user's repli
              "`notify.replies_command`). Say what the user should know in your status note or a question file.")
 # A session a worker starts itself can run outside the run's hooks: Codex gets them on its command line only.
 AGENT_PROGRAMS = frozenset({"claude", "codex", "copilot"})
+AGENT_PACKAGES = ("@anthropic-ai/claude-code", "@openai/codex", "@github/copilot")
+PACKAGE_RUNNERS = {"npx": None, "bunx": None, "npm": ("exec", "x"), "pnpm": ("exec", "dlx"), "yarn": ("dlx",), "bun": ("x",)}
 NO_AGENT = ("No session starts another agent session (`claude`, `codex`, `copilot`): it would run outside this run's rules. "
             "Use your own sub-agents. `--version` and `--help` are fine.")
 NO_ENV_CLEAR = ("No session clears its environment (`env -i`, `env -`, `env --ignore-environment`): orch.py and this "
@@ -148,6 +150,41 @@ def words_of(command):
     return parts
 
 
+def expand_env(words):
+    """The words with each `env -S 'git merge main'` string split in place, as `env` itself reads it: its words are more
+    options, assignments and the command, so every check after this sees the command that runs."""
+    for at, w in enumerate(words):
+        if os.path.basename(w) != "env":
+            continue
+        rest, options = list(words[at + 1:]), []
+        while rest and (rest[0].startswith("-") or ASSIGNMENT.match(rest[0])):
+            o = rest.pop(0)
+            split = re.fullmatch(r"(?:-([0iv]*)S|--split-string=?)([\s\S]*)", o)
+            if split:
+                text = split.group(2) or (rest.pop(0) if rest else "")
+                options += [f"-{split.group(1)}"] if split.group(1) else []
+                try:
+                    rest = shlex.split(text) + rest
+                except ValueError:
+                    rest = text.split() + rest
+                continue
+            options.append(o)
+            if o in ENV_VALUE_OPTIONS and rest:
+                options.append(rest.pop(0))
+        return [*words[:at + 1], *options, *expand_env(rest)]
+    return words
+
+
+def looks_up(args):
+    """Whether `command` with these arguments only looks a program up (`command -v codex`, `command -p -V codex`)."""
+    flags = []
+    for a in args:
+        if not re.fullmatch(r"-[pvV]+", a):
+            break
+        flags.append(a)
+    return any("v" in f.lower() for f in flags)
+
+
 def program(words):
     """The program a simple command runs, and its arguments: past `NAME=value` words, wrappers such as `env`
     and `nice -n 5`, shell keywords, and a path before the name."""
@@ -156,21 +193,12 @@ def program(words):
         w = words[i]
         if ASSIGNMENT.match(w):
             i += 1
-        elif os.path.basename(w) == "command" and words[i + 1:i + 2] and re.fullmatch(r"-[pvV]*[vV][pvV]*", words[i + 1]):
-            return "command", words[i + 1:]  # `command -v codex` looks a program up and runs nothing
+        elif os.path.basename(w) == "command" and looks_up(words[i + 1:]):
+            return "command", words[i + 1:]
         elif os.path.basename(w) == "env":
             i += 1
             while i < len(words) and (words[i].startswith("-") or ASSIGNMENT.match(words[i])):
-                o = words[i]
-                script = (words[i + 1] if i + 1 < len(words) else "") if o in ("-S", "--split-string") else (
-                    re.sub(r"^(?:-S|--split-string=)", "", o) if re.match(r"-S.|--split-string=", o) else None)
-                if script is not None:  # `env -S 'git merge main'` runs the words in the string
-                    try:
-                        inner = shlex.split(script)
-                    except ValueError:
-                        inner = script.split()
-                    return program(inner + words[i + (2 if o in ("-S", "--split-string") else 1):])
-                i += 2 if o in ENV_VALUE_OPTIONS else 1
+                i += 2 if words[i] in ENV_VALUE_OPTIONS else 1
         elif os.path.basename(w) in WRAPPERS:
             i += 1
             # A wrapper's own options and values: `env -i`, `nice -n 5`, `timeout 30`.
@@ -341,6 +369,8 @@ def runs_program(name, args, names):
         return False
     if name in names:
         return True
+    if name in SHELLS and shell_script(args) is not None:
+        return False  # `bash -c '...'` holds commands, not a script's name: `refusal` reads them
     if name in SCRIPT_RUNNERS or (name and PYTHON.match(name)):
         script = next((a for a in args if not a.startswith("-")), "")
         return os.path.basename(script) in names
@@ -373,6 +403,9 @@ def shell_script(args):
 
 def starts_agent(name, args):
     """Whether a simple command starts an agent session, rather than asking a CLI for its version or help."""
+    runs = PACKAGE_RUNNERS.get(name, ())
+    if (runs is None or set(runs) & set(args)) and any(a.startswith(AGENT_PACKAGES) for a in args):
+        return True
     return runs_program(name, args, AGENT_PROGRAMS) and not (args and set(args) <= {"--version", "-v", "-V", "--help", "-h"})
 
 
@@ -469,7 +502,7 @@ def refusal(command, target, depth=0, bitbucket=None, run_dir="", notify=frozens
                     and not (target in REVIEW_SLOTS and reason == NO_REVIEW_EDIT):
                 return reason
         return NO_NOTIFY if named_in_text(command, notify) else None
-    for words in parts:
+    for words in map(expand_env, parts):
         if clears_environment(words):
             return NO_ENV_CLEAR
         name, args = program(words)

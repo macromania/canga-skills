@@ -109,10 +109,14 @@ class Hook(unittest.TestCase):
         for c in ("codex exec --dangerously-bypass-approvals-and-sandbox 'gh pr merge 5'", "claude -p hi", "copilot --allow-all -p hi",
                   "cd /w && /usr/local/bin/codex", "bash -lc 'codex exec x'", "node /opt/bin/codex exec x",
                   "env -S 'codex exec hi'", "env '-Scodex exec hi'", "env --split-string='A=1 codex exec hi'",
-                  "env -C /tmp codex exec hi", "env -u X A=1 codex exec hi", "command codex exec hi"):
+                  "env -C /tmp codex exec hi", "env -u X A=1 codex exec hi", "command codex exec hi",
+                  "env -S '-C /tmp codex exec hi'", "env -vS 'codex exec hi'", "env -S \"-S 'codex exec hi'\"", "nice env -S 'A=1 codex' x", "npx -y @openai/codex exec hi",
+                  "npm exec @anthropic-ai/claude-code@latest -- -p hi"):
             self.assertEqual(hook.refusal(c, "12"), hook.NO_AGENT, c)
         for c in ("codex --version", "claude --help", "grep -rn codex src", "git commit -m 'add codex support'", "cat codex.md",
-                  "command -v codex", "bash -lc 'command -v claude'", "command -pv copilot"):
+                  "command -v codex", "bash -lc 'command -v claude'", "command -pv copilot", "command -p -V codex",
+                  "bash -lc 'test -x /usr/local/bin/codex'", "env -uSHELL make ci", "env -S 'make ci'",
+                  "npm view @openai/codex version", "npx vitest run"):
             self.assertIsNone(hook.refusal(c, "12"), c)
 
     def test_under_codex_events_carry_the_runs_id_and_the_start_records_the_thread(self):
@@ -127,6 +131,8 @@ class Hook(unittest.TestCase):
         run_hook("session-start", {"session_id": thread}, {**self.env, "ORCH_SESSION": "../../x"})
         self.assertEqual(([p.name for p in threads.iterdir()], (threads / sid).read_text()), ([sid], thread + "\n"))
         self.assertEqual(hook.refusal("env ORCH_SESSION=x true", "12"), hook.NO_SESSION_VARS)
+        for c in ("env -S '-i make'", "env -iS 'make'", "env --split-string '-i make'"):
+            self.assertEqual(hook.refusal(c, "12"), hook.NO_ENV_CLEAR, c)
 
     def test_a_compacted_session_is_told_where_its_brief_is(self):
         _, printed = run_hook("session-start", {"session_id": "s1", "source": "compact"}, self.env)

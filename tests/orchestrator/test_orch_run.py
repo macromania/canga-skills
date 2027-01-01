@@ -1800,8 +1800,7 @@ class CodexHarness(RunDir):
         self.assertEqual({m: (v["requests"], v.get("tokens")) for m, v in out.items()}, {"claude-z": (1, 0), "gpt-x": (2, 2220), "gpt-y": (2, 1110)})
         self.assertEqual(out["gpt-y"]["credits"], 2.0, "the orchestrator's own spend on the same model is added")
         self.assertAlmostEqual(out["gpt-x"]["credits"], 2 * 0.3)  # 100*10 + 1000*1 + 10*100 = $0.003
-        orch.credits_by_model = lambda ids: {}
-        self.assertEqual(orch.spend_usd(orch.usage_by_model([self.SID]))[1], ["gpt-y"], "a model with no price is named")
+        self.assertEqual(orch.spend_usd(out)[1], ["gpt-y"], "those credits don't price the workers' tokens")
         self.assertIn("tokens=0.0M (~$", orch.spend_text(out, 0.01))
 
     def test_its_brief_waits_in_the_turn_and_makes_no_schedule(self):
