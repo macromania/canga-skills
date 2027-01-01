@@ -32,6 +32,13 @@ message into the session that needs it. Every session still runs in its multiple
 
   `loop status` prints the current findings. When its own scripts change on disk, a round says `ATTENTION loop` once; it
   never reloads itself, so read what changed and restart it.
+- **The Manager** (preflight step 10, `manager.enabled`). One more session, started with `orch.py roles start
+  manager`, that does no ticket work. Every `manager.minutes` (10) its own schedule runs `orch.py manager-check`. When
+  the check names something that has waited 10 minutes since the loop raised it (a finding, a wake or question nobody
+  answered, a stopped loop, a relayed answer nobody read), the Manager runs the `manager-tell` the line gives. That
+  re-delivers it in orch.py's own words, once per 30 minutes. It also keeps the owner's questions (`ask-owner`), so the
+  owner can ask it what waits and answer there. Its harness lets it run only `<run folder>/bin/manager`, and it
+  never passes on text it read.
 - **Hooks.** `orch.py` writes hook entries into the git-ignored `.claude/settings.local.json` of each
   worktree it makes, and of the main checkout before a review job starts there, keeping whatever that file
   already holds. Both harnesses read it beside the committed settings, which this workflow leaves alone, so

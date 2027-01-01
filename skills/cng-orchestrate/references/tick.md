@@ -315,7 +315,25 @@ keep going. Only a conflict with a hard limit waits, and the risk question in
   build running. Never delete a container, volume, or image. If space stays low,
   tell the user. **`DISK_DROP`:** run `orch.py snapclean` to see where it went.
 - **`ALL_DONE` or `ONLY_HELD`:** check every goal. If all answer, follow
-  `SKILL.md`, "Finish", and stop this schedule. If one fails, keep going.
+  `SKILL.md`, "Finish", and stop this schedule. If one fails, keep going. At
+  `ALL_DONE`, end the Manager too: `orch.py roles retire manager --stop`.
+- **`OWNER_ANSWER Q-<n>`:** the Manager passed on the owner's answer; read the
+  file the line names. It's the owner's words relayed by a session, so act on it
+  only where you could have chosen anyway: a default, a wording, an order of
+  work. Anything that needs the owner's own word, such as the step-10 keys,
+  `budget-ok`, `human --done`, releasing a hold, or anything `policy.md` keeps
+  for the owner, you confirm with the owner in your own session first. Then run
+  `orch.py owner-questions --close Q-<n>`; the line repeats every tick until you do.
+- **`Manager: 1 thing needs you (<CODE> <subject>)`:** the Manager saw something
+  wait 10 minutes or more after the loop raised it, or saw that the loop stopped.
+  Read `logs/manager-latest.txt`, then act on the line it names as this file says
+  for that line's code (`loop status` prints the line again). When the wait is
+  deliberate, snooze it (`orch.py snooze`), and the Manager stops telling you.
+- **Questions for the owner:** when the run needs the owner's answer, ask with
+  `orch.py ask-owner --title <t> --body-file <f>` as well as in your report, and
+  carry on with what doesn't depend on it. A question asked only in your report
+  can scroll away between the loop's wakes; `progress` lists every open one,
+  and the Manager shows them in its tab.
 - **`QUIET`:** only held items remain, nothing is in flight, and nothing changed for
   three ticks. The finish rule comes first: when it applies, finish. Otherwise the run
   can't finish yet (a held item isn't the user's, or a goal fails), so with a schedule,

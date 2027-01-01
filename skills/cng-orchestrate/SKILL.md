@@ -107,15 +107,14 @@ that. Before the first session starts, ask the question in
 on a public repository, `copy_files`, `allow_unchecked_removals` under Claude
 Code, and `allow_merge_without_ci` with the scripted merge), and wait for the answer. Never set
 those keys yourself, not even when `orch.py` refuses a start and names the key.
-The same message asks three more things that carry no risk: whether the loop
+The same message asks four more things that carry no risk: whether the loop
 serves the run dashboard for the whole run or only on demand, which follow-ups
-beyond the goal become work, and the run's spend budget. Each answer may
-default: on demand, goal only, and no budget.
+beyond the goal become work, the run's spend budget, and whether to start a
+Manager. Each may default: on demand, goal only, no budget, and a Manager.
 
-Don't rely on `ask_user` (`AskUserQuestion` in Claude Code) for anything the run needs: it reported the user
-unavailable while the user was at the keyboard. When the user must act now, such
-as approving a CLI's device-login URL, say so in your report, with
-the exact steps.
+Never ask through `ask_user` (`AskUserQuestion`): it once said the user was away while they were at the
+keyboard. Ask with `orch.py ask-owner`, which every report and the Manager show until it's answered, and say in
+your report what the user must do now, with exact steps.
 
 ## Check what's possible first
 
@@ -247,8 +246,7 @@ checkout, and watch memory, disk and budgets: `references/shared-resources.md`.
 
 ## Run the loop
 
-Keep the tick's rules in files, not in the schedule prompt. On one run, the
-prompt grew to 8 KB and was replaced six times as the user's rules changed.
+Keep the tick's rules in files, not in the schedule prompt: on one run it grew to 8 KB.
 `references/tick.md` says how to act on each output line. The run's `policy.md` holds the user's rules for this run, quoted
 and dated: the hard limits, what staging writes are allowed, the goal, and every
 later instruction. A new instruction from the user goes into `policy.md` the

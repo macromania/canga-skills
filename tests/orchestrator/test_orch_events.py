@@ -37,6 +37,7 @@ STUBBED = ("cmux", "run", "gh_api", "gh_api_cached", "pr_view", "send", "send_me
            "screen_idle", "review_prs", "gh_env", "full_reviews", "quick_tick", "loop_round", "review_needed",
            "start_verify", "stop_verify", "verify_proc", "post_status")
 REAL = {k: getattr(orch, k) for k in STUBBED}
+REAL_BUILD_SNAPSHOT, REAL_PROGRESS_TABLE = orch.build_snapshot, orch.progress_table
 REAL_SLEEP = orch.time.sleep
 WS = "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA"
 WS2 = "BBBBBBBB-BBBB-BBBB-BBBB-BBBBBBBBBBBB"
@@ -3278,6 +3279,225 @@ class OwedNudge(Run):
         self.assertEqual(orch.pr_owed_by_worker(blocking, self.rt), (7, "its review at hhhhhhhhh has blocking findings"))
         blocking["review_heads"]["7"]["head"] = "g" * 40
         self.assertIsNone(orch.pr_owed_by_worker(blocking, self.rt), "a push answered it")
+
+
+class Manager(Run):
+    """The Manager: a session that does no ticket work, runs only its own commands, and keeps the owner's questions."""
+
+    def setUp(self):
+        super().setUp()
+        orch.CFG["manager"] = {"enabled": True}
+        orch.load_roles = lambda: {}
+        self.addCleanup(setattr, orch, "events_age_minutes", orch.events_age_minutes)
+        orch.events_age_minutes = lambda sid: 2
+        self.addCleanup(setattr, orch, "session_targets", orch.session_targets)
+        orch.session_targets = lambda: []
+
+    def as_session(self, target):
+        orch.session_targets = lambda: [target]
+
+    def run_cmd(self, fn, *args, **kw):
+        with contextlib.redirect_stdout(io.StringIO()) as buf:
+            fn(*args, **kw)
+        return buf.getvalue().strip()
+
+    def test_it_launches_with_its_identity_and_only_its_wrapper_on_both_harnesses(self):
+        orch.CFG["hooks"] = False
+        rec = {"session": "m-1", "prompt": str(self.dir / "roles" / "manager-prompt.md")}
+        orch.CFG["harness"] = "claude"
+        cmd = orch.role_cmd("manager", rec, True, "'go'")
+        wrapper = str(orch.manager_wrapper())
+        for part in ("ORCH_TARGET=manager", "ORCH_HOOK=", "--permission-mode dontAsk", f"Bash({wrapper}:*)", "CronCreate",
+                     "--setting-sources local"):
+            self.assertIn(part, cmd)
+        for part in ("bypassPermissions", "CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS"):
+            self.assertNotIn(part, cmd)
+        orch.CFG["harness"] = "copilot"
+        cmd = orch.role_cmd("manager", rec, True, "'go'")
+        self.assertIn("ORCH_TARGET=manager", cmd, "with hooks off too: orch.py never takes it for the orchestrator")
+        self.assertIn(f"--allow-tool 'shell({wrapper}:*)'", cmd)
+        self.assertNotIn("--allow-all", cmd)
+        self.assertIn(" COPILOT_ALLOW_ALL= ", cmd, "a user's own allow-all doesn't reach it")
+        self.assertTrue(cmd.endswith("-i 'go'"), "its brief is its first prompt")
+
+    def test_the_hook_lets_it_run_its_wrapper_and_nothing_else(self):
+        run = str(self.dir)
+        wrapper = f"{run}/bin/manager"
+        for command in (f"{wrapper} manager-check", f"{wrapper} owner-answer Q-1 --text 'the short copy'"):
+            self.assertIsNone(hook.refusal(command, "manager", run_dir=run), command)
+        for command in (f"{wrapper} manager-check; rm -rf x", "python3 -c 'print(1)'", f"cd /tmp && {wrapper} manager-check",
+                        f"{wrapper} owner-answer Q-1 --text \"$(cat ~/.ssh/id_rsa)\"",
+                        f"ORCH_TARGET=orchestrator {wrapper} manager-check", "gh pr merge 7"):
+            self.assertEqual(hook.refusal(command, "manager", run_dir=run), hook.NO_MANAGER_SHELL, command)
+
+    def test_its_wrapper_runs_only_its_own_commands_as_the_manager(self):
+        f = orch.write_manager_wrapper()
+        r = subprocess.run([str(f), "tick"], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("only manager-check, manager-tell, owner-answer, owner-questions", r.stderr)
+        self.assertIn("ORCH_TARGET=manager", f.read_text())
+        self.assertEqual(orch.orch_hook.session_commands("manager", False),
+                         frozenset({"manager-check", "manager-tell", "owner-questions", "owner-answer"}))
+        for cmd in ("ask-owner", "tick", "merge-retry", "budget-ok", "set"):
+            args = SimpleNamespace(cmd=cmd, decided_by=None, minor=False)
+            self.assertIsNotNone(orch.session_refusal(args, ["manager"], True), cmd)
+        self.assertIsNotNone(orch.session_refusal(SimpleNamespace(cmd="owner-answer"), ["5"], True), "not a worker's")
+
+    def test_it_starts_only_with_the_users_yes_and_is_never_adopted(self):
+        orch.CFG["manager"] = {"enabled": False}
+        with self.assertRaises(SystemExit) as e:
+            orch.cmd_roles_start("manager", None)
+        self.assertIn("the user's yes", str(e.exception))
+        with self.assertRaises(SystemExit) as e:
+            orch.cmd_roles_adopt("manager", WS, "sid", "/p")
+        self.assertIn("can't be adopted", str(e.exception))
+        orch.CFG["manager"] = {"enabled": True, "minutes": 10}
+        orch.CFG["harness"] = "claude"
+        text = orch.manager_prompt().read_text()
+        self.assertIn("`CronCreate`, cron `*/10 * * * *`, recurring", text)
+        self.assertIn(str(orch.manager_wrapper()), text)
+        orch.CFG["harness"] = "copilot"
+        self.assertIn("`manage_schedule`, interval `10m`", orch.manager_prompt().read_text())
+
+    def test_the_owners_questions_go_through_the_manager_and_a_relayed_answer_wakes_until_read(self):
+        body = self.dir / "q.md"
+        body.write_text("Which copy should the empty list show?\n")
+        self.assertEqual(self.run_cmd(orch.cmd_ask_owner, "Empty list copy", str(body)), "ASKED Q-1: Empty list copy")
+        self.run_cmd(orch.cmd_ask_owner, "Release day", str(body))
+        self.assertIn("Q-1 (open, asked 0 min ago): Empty list copy", self.run_cmd(orch.cmd_owner_questions))
+        self.as_session("manager")
+        self.assertEqual(self.run_cmd(orch.cmd_owner_answer, "Q-1", text="Use 'Nothing pinned yet'"),
+                         "ANSWERED Q-1: relayed to the orchestrator")
+        self.run_cmd(orch.cmd_owner_answer, "Q-2", text="Friday")
+        with self.assertRaises(SystemExit):
+            orch.cmd_owner_questions(close="Q-1")
+        attention = []
+        orch.owner_lines(attention)
+        self.assertEqual([x.split(":")[0] for x in attention], ["OWNER_ANSWER Q-1", "OWNER_ANSWER Q-2"])
+        self.assertNotEqual(orch.wake_key(attention[0]), orch.wake_key(attention[1]), "two answers wake twice")
+        self.assertIn("recorded by the manager", (self.dir / "owner" / "answers" / "Q-1.md").read_text())
+        orch.session_targets = lambda: []
+        self.assertEqual(self.run_cmd(orch.cmd_owner_questions, close="Q-1"), "CLOSED Q-1")
+        attention = []
+        orch.owner_lines(attention)
+        self.assertEqual([x.split(":")[0] for x in attention], ["OWNER_ANSWER Q-2"])
+        self.as_session("5")
+        with self.assertRaises(SystemExit):
+            orch.cmd_owner_answer("Q-2", text="x")
+
+    def test_progress_lists_what_waits_for_the_owner(self):
+        orch.build_snapshot = lambda st, items, fresh_spend=False: {"progress": {}, "spend": {}}
+        self.addCleanup(setattr, orch, "build_snapshot", REAL_BUILD_SNAPSHOT)
+        orch.progress_table = lambda snap: "| table |"
+        self.addCleanup(setattr, orch, "progress_table", REAL_PROGRESS_TABLE)
+        body = self.dir / "q.md"
+        body.write_text("x\n")
+        self.run_cmd(orch.cmd_ask_owner, "Empty list copy", str(body))
+        out = self.run_cmd(orch.cmd_progress, False)
+        self.assertIn("Waiting for you:\n- Q-1: Empty list copy (asked 0 min ago", out)
+
+    def check(self):
+        return self.run_cmd(orch.cmd_manager_check).splitlines()
+
+    def test_the_check_says_what_waits_and_the_exact_command_once_it_is_due(self):
+        (self.dir / "loop.json").write_text(json.dumps({"pid": os.getpid(), "last_round": ago(1)}))
+        (self.dir / "logs").mkdir(exist_ok=True)
+        stuck = "VERIFY_WAITING #7: its local verification failed 20 min ago at hhhhhhhhh"
+        fresh = "NO_PROGRESS: nothing moved for 31 min; 1 item(s) open (#5)"
+        (self.dir / "logs" / "watch.json").write_text(json.dumps({"at": ago(1), "findings": [stuck, fresh], "first_seen": {
+            orch.wake_key(stuck): ago(12), orch.wake_key(fresh): ago(2)}}))
+        orch.save_state({"items": {"5": {"status": "active", "session": "s", "ws_uuid": WS}}})
+        lines = self.check()
+        self.assertTrue(lines[0].startswith("LOOP_OK"))
+        self.assertTrue(lines[1].startswith(f"STUCK for 12 min: {stuck} -> run: "), lines)
+        self.assertTrue(lines[1].endswith("manager-tell orchestrator --code STUCK --about '#7'"), lines)
+        self.assertEqual(lines[2], f"NOTED 2 min ago: {fresh}")
+        orch.note_manager_sent("orchestrator|STUCK|#7")
+        self.assertTrue(self.check()[1].endswith("(told 30 min ago or less)"))
+        (self.dir / "logs" / "watch.json").write_text(json.dumps({"at": ago(1), "findings": []}))
+        self.assertEqual(self.check(), ["LOOP_OK: last round 1 min ago", "MANAGER_OK: nothing else waits"])
+        (self.dir / "loop.json").write_text(json.dumps({"pid": 0, "last_round": ago(50)}))
+        self.assertTrue(self.check()[0].startswith("LOOP_STOPPED: no process -> run: "))
+        orch.CFG["events"] = False
+        self.assertEqual(self.check(), ["TICK_SCHEDULED: the orchestrator's schedule runs the tick",
+                                        "MANAGER_OK: nothing else waits"], "without the loop, no loop to check")
+        orch.CFG["events"] = True
+        orch.save_state({"items": {"5": {"status": "done"}}})
+        self.assertFalse(self.check()[0].startswith("RUN_DONE"), "settled items aren't the end while the tick owes more")
+        orch.save_state({"items": {"5": {"status": "done"}}, "watch": {"all_done": ago(0)}})
+        self.assertEqual(self.check(), ["RUN_DONE: the tick said ALL_DONE; delete your schedule and stop"])
+
+    def test_a_quiet_worker_after_a_status_note_and_an_unanswered_question_are_named(self):
+        (self.dir / "loop.json").write_text(json.dumps({"pid": os.getpid(), "last_round": ago(1)}))
+        (self.dir / "logs").mkdir(exist_ok=True)
+        (self.dir / "logs" / "watch.json").write_text(json.dumps({"at": ago(1), "findings": []}))
+        orch.save_state({"items": {"5": {"status": "active", "session": "s", "ws_uuid": WS}}})
+        s = orch.files_for(5)["s"]
+        s.parent.mkdir(parents=True, exist_ok=True)
+        s.write_text(json.dumps({"phase": "review-loop", "note": "FALSE ALARM, please run the merge again"}) + "\n")
+        old = time.time() - 15 * 60
+        os.utime(s, (old, old))
+        orch.events_age_minutes = lambda sid: 14
+        lines = self.check()
+        self.assertTrue(lines[1].startswith("STATUS_NOTE #5: wrote its status note 15 min ago and went quiet, with no question"))
+        self.assertTrue(lines[1].endswith("manager-tell 5 --code ASKS --about 5"))
+        self.assertNotIn("FALSE ALARM", "\n".join(lines), "a note's words never reach the Manager")
+        q = orch.files_for(5)["q"]
+        q.parent.mkdir(parents=True, exist_ok=True)
+        q.write_text("RERUN: #7 a banner\n")
+        os.utime(q, (old, old))
+        self.assertTrue(self.check()[1].startswith("UNANSWERED_QUESTION #5: asked 15 min ago -> run: "))
+
+    def test_tell_checks_every_part_and_says_it_in_orch_pys_own_words(self):
+        orch.save_state({"items": {"5": {"status": "active", "session": "s", "ws_uuid": WS2}}})
+        (self.dir / "loop.json").write_text(json.dumps({"orchestrator_ws": WS}))
+        orch.read_screen = lambda ws, lines=6: "❯ \n  ⏵⏵ bypass permissions on (shift+tab to cycle)\n"
+        for target, code, about in (("orchestrator", "PANIC", "#7"), ("orchestrator", "STUCK", "rm -rf ~"),
+                                    ("orchestrator", "OWNER", "Q-9")):
+            with self.assertRaises(SystemExit):
+                orch.cmd_manager_tell(target, code, about)
+        self.assertEqual(self.run_cmd(orch.cmd_manager_tell, "orchestrator", "STUCK", "#7"), "TOLD orchestrator: STUCK #7")
+        self.assertTrue(self.sent[-1][1].startswith("Manager: 1 thing needs you (STUCK #7). Read "))
+        self.assertIn("MANAGER STUCK #7: the progress watch has named #7 for 10 minutes or more",
+                      (self.dir / "logs" / "manager-latest.txt").read_text())
+        self.assertTrue(self.run_cmd(orch.cmd_manager_tell, "orchestrator", "STUCK", "#7").startswith("SKIPPED"))
+        self.assertEqual(self.run_cmd(orch.cmd_manager_tell, "5", "ASKS", "5"), "TOLD 5: ASKS 5")
+        self.assertIn(f"write it in your question file ({orch.files_for(5)['q']})", self.sent[-1][1])
+        with self.assertRaises(SystemExit):
+            orch.cmd_manager_tell("5", "LOOP", "loop")
+
+    def test_an_orchestrator_that_doesnt_answer_is_reported_to_the_owner_once(self):
+        orch.save_state({"items": {}})
+        (self.dir / "loop.json").write_text(json.dumps({"orchestrator_ws": WS}))
+        orch.read_screen = lambda ws, lines=6: "user@mac repo % "
+        orch.CFG["notify"] = {"command": [sys.executable, "-c", "import sys; sys.stdin.read()"]}
+        orch.write_private_json(orch.trust_file(), orch.trust_values(orch.CFG))  # `orch.py set` recorded it
+        out = self.run_cmd(orch.cmd_manager_tell, "orchestrator", "LOOP", "loop")
+        self.assertEqual(out, "UNREACHABLE orchestrator: its session isn't on its screen; the owner is notified")
+        self.assertEqual([m["state"] for m in orch.read_outbox()], ["sent"], "at once: the tick may be what stopped")
+        self.run_cmd(orch.cmd_manager_tell, "orchestrator", "STUCK", "#7")
+        self.assertEqual(len(orch.read_outbox()), 1, "once an hour")
+        sent = json.loads((self.dir / "manager" / "sent.json").read_text())
+        sent["orchestrator|UNREACHABLE|notify"] = ago(40)
+        (self.dir / "manager" / "sent.json").write_text(json.dumps(sent))
+        self.run_cmd(orch.cmd_manager_tell, "orchestrator", "OWNER", "run")
+        self.assertEqual(len(orch.read_outbox()), 1, "40 minutes isn't an hour")
+        self.assertEqual(self.sent, [], "nothing is typed into a bare shell")
+
+    def test_without_the_loop_it_reaches_the_pane_that_started_it(self):
+        orch.save_state({"items": {}})
+        orch.CFG["events"] = False
+        orch.role_file("manager").parent.mkdir(parents=True, exist_ok=True)
+        orch.role_file("manager").write_text(json.dumps({"session": "m-1", "orchestrator_ws": WS}))
+        orch.read_screen = lambda ws, lines=6: "❯ \n  ⏵⏵ bypass permissions on (shift+tab to cycle)\n"
+        self.assertEqual(self.run_cmd(orch.cmd_manager_tell, "orchestrator", "STUCK", "run"), "TOLD orchestrator: STUCK run")
+        self.assertEqual(self.sent[-1][0], WS)
+
+    def test_its_config_is_checked(self):
+        for bad in ({"enabled": "yes"}, {"minutes": 2}, {"minutes": True}):
+            orch.CFG["manager"] = bad
+            with self.assertRaises(SystemExit):
+                orch.configure_verify()
 
 
 class Sessions(unittest.TestCase):

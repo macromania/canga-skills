@@ -70,6 +70,10 @@ REVIEW_COMMANDS = {"bb-review", "bb-resolve"}
 WORKER_COMMANDS = frozenset({"decide"})
 BB_WORKER_COMMANDS = frozenset({"decide", "bb-reply", "bb-ci"})
 BB_REVIEW_JOB_COMMANDS = BB_WORKER_COMMANDS | {"bb-review", "bb-resolve"}
+# The Manager's own: it reads what waits, re-delivers in fixed words, and keeps the owner's questions.
+MANAGER_COMMANDS = frozenset({"manager-check", "manager-tell", "owner-questions", "owner-answer"})
+NO_MANAGER_SHELL = ("The Manager runs only its own command, `<run folder>/bin/manager`, one call at a time. Anything "
+                    "else isn't its to run: say in your check's last line what you needed.")
 PYTHON = re.compile(r"^python(?:3(?:\.\d+)?)?$")
 PYTHON_VALUE_OPTIONS = {"-W", "-X", "--check-hash-based-pycs"}
 ENV_VALUE_OPTIONS = {"-u", "-C", "-S", "--unset", "--chdir", "--split-string"}
@@ -156,10 +160,12 @@ def program(words):
 
 
 def session_commands(target, bitbucket):
-    """The orch.py subcommands a session may run, by its target: a worker's item, or a Reviewer slot that runs review
-    jobs on a Bitbucket run. Every other target names none."""
+    """The orch.py subcommands a session may run, by its target: a worker's item, the Manager, or a Reviewer slot that
+    runs review jobs on a Bitbucket run. Every other target names none."""
     if ITEM_TARGET.match(target or ""):
         return BB_WORKER_COMMANDS if bitbucket else WORKER_COMMANDS
+    if target == "manager":
+        return MANAGER_COMMANDS
     if bitbucket and target in REVIEW_SLOTS:
         return BB_REVIEW_JOB_COMMANDS
     return frozenset()
@@ -378,6 +384,19 @@ def bitbucket_word_refusal(name, args, merge_names, may_review=False):
     return None
 
 
+def manager_refusal(command, run_dir):
+    """The Manager may run one thing: its wrapper, `<run folder>/bin/manager`, as one simple command. Its harness is set
+    to allow only that too, but a user's own saved approvals could widen the harness; this holds either way."""
+    wrapper = os.path.realpath(os.path.join(run_dir or "", "bin", "manager"))
+    parts = words_of(command)
+    if not run_dir or parts is None or len(parts) != 1 or SESSION_VARS.search(command):
+        return NO_MANAGER_SHELL
+    words = parts[0]
+    if not words or os.path.realpath(words[0]) != wrapper or any(w in ("$(", "`") or "$(" in w or "`" in w for w in words):
+        return NO_MANAGER_SHELL
+    return None
+
+
 def refusal(command, target, depth=0, bitbucket=None, run_dir="", notify=frozenset()):
     """The reason to refuse a shell command, or None to let it run. `bitbucket` is the run's `bitbucket` config
     when its forge is Bitbucket: its refusals hold for every session, the Merger's too. Only a Reviewer slot that
@@ -385,6 +404,8 @@ def refusal(command, target, depth=0, bitbucket=None, run_dir="", notify=frozens
     a session may not clear its environment, may run only the orch.py commands its brief names, and may not run the
     programs named in `notify` (`notify_programs`)."""
     command = command or ""
+    if target == "manager":
+        return manager_refusal(command, run_dir)
     merger = target == "merger"
     merge_names = {os.path.basename(str(c)) for c in (bitbucket or {}).get("merge_commands") or [] if c}
     may_review = bitbucket is not None and holds_review_job(run_dir, target)
