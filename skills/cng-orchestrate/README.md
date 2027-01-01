@@ -32,11 +32,12 @@ merged ticket.
 >   of those runs go at once. PRs that change CI still run it, and if `main`'s
 >   own CI goes red, every PR goes back to CI. No by default.
 >
-> The orchestrator never sets these itself. The same message also asks three
+> The orchestrator never sets these itself. The same message also asks four
 > things that need no answer, each with a default: how the dashboard runs (on
-> demand), which follow-ups beyond the goal become work (none), and your spend
+> demand), which follow-ups beyond the goal become work (none), your spend
 > budget (none; with one, the run pauses for your go-ahead at 50%, 80% and
-> 100%). Start with a small cap and watch the first worker.
+> 100%), and whether to start a Manager (yes). Start with a small cap and watch
+> the first worker.
 
 ## When to use it
 
@@ -108,11 +109,17 @@ npx skills add macromania/canga-skills -g \
    Merging without CI, the merge step verifies a PR once its review passes,
    runs only the commands that cover its files, and runs the full suite once on
    `main` before the run ends.
-8. **Decisions.** Every decision is recorded, under an index issue or in a
+8. **The Manager** (default yes). One more session that
+   does no ticket work. Every 10 minutes it checks that nothing waits unnoticed:
+   if a worker, the orchestrator or you hasn't heard about something that has
+   waited 10 minutes, it says so again, in fixed words. It also keeps the
+   questions the orchestrator asks you. Open its tab to see what waits for you,
+   and answer there. Its harness lets it run only its own commands.
+9. **Decisions.** Every decision is recorded, under an index issue or in a
    markdown log. Anything only a person can do goes on one human checklist.
    Apart from the first question, only a conflict with a hard limit waits for
    you.
-9. **Progress.** Every report starts with a table of the stories, the remaining
+10. **Progress.** Every report starts with a table of the stories, the remaining
    stories, those in progress, PRs merged, PRs in review, AI spend against your
    budget, the estimated cost to finish and the ETA (`orch.py progress`). At 50%,
    80% and 100% of the budget nothing new starts until you say go on. There is also a read-only dashboard on 127.0.0.1. It
@@ -278,6 +285,11 @@ A full run needs a disposable repository and remains a manual pilot.
 - **The loop runs the code it started with.** When the skill changes on disk
   during a run, the loop says so once and keeps going; restart it to use the
   new code.
+- **The Manager relays; it doesn't decide.** An answer you give it reaches the
+  orchestrator marked as relayed. The orchestrator acts on it only where it
+  could have chosen anyway, and asks you again in its own session for anything
+  that opens a gate. Under Copilot CLI, a command outside the Manager's own
+  waits for an approval nobody gives; the health check names the stuck dialog.
 - **Progress is checked once per full tick.** A stall shows up within a tick of its
   threshold, and `loop status` says `WATCH_STALE` when no full tick ran, as under
   a low GitHub rate limit.

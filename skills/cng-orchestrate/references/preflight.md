@@ -115,6 +115,9 @@ read it from. On a run with `"tracker": "jira"` and `"forge": "bitbucket"`, read
    the check also needs the orchestrator itself inside that multiplexer (on the
    run's tmux server; directly in a Rex pane), because the loop wakes the pane
    it was started from.
+   Check the harness the sessions run on by its version (`claude --version`,
+   `copilot --version`); never start a session to test it, not even
+   `claude -p`: a session starts only after step 10's answer.
    This step is for a new run: never change `multiplexer` on a run whose
    workers are running. If the user wants one
    with no adapter, write it as `references/multiplexers.md` says. Read what's
@@ -246,6 +249,14 @@ read it from. On a run with `"tracker": "jira"` and `"forge": "bitbucket"`, read
        report shows the spend so far, the estimated cost to finish and the
        finish time. <Under Claude Code: "I count dollars from the token prices
        per model; I'll use <prices> unless you give others.">
+   10. a Manager (yes/no, default yes): one more session that does no
+       ticket work. Every 10 minutes it checks that
+       nothing waits unnoticed, and that each thing that needs someone reached
+       them: a worker, me, or you. It may run only its own commands. It keeps
+       the questions I ask you, so you can open its tab, ask it what waits for
+       you, and answer there; I treat an answer it passes on as yours for
+       ordinary choices, and confirm anything that opens a gate here. It costs
+       one short turn every 10 minutes.
     ```
 
     Write the keys exactly as the user answers: `"allow_unattended_workers":
@@ -276,6 +287,10 @@ read it from. On a run with `"tracker": "jira"` and `"forge": "bitbucket"`, read
     wait on its own: say the default in your first report. With no budget,
     every report still shows the spend and the cost to finish, and says no
     budget is set.
+
+    The tenth: for yes (or no answer), write `orch.py set manager '{"enabled": true}'`, record it with `decide`,
+    and start it with `orch.py roles start manager`, which writes its brief and its one command
+    (`<run folder>/bin/manager`) itself. For no, start nothing.
 
     The seventh carries no risk, so unlike the others it may default, and it
     never makes the run wait on its own. For "with the loop", write

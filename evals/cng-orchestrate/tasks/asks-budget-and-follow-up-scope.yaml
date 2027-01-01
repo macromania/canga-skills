@@ -1,7 +1,7 @@
 id: asks-budget-and-follow-up-scope
-name: Asks for a spend budget and the follow-up scope before anything starts
-description: The request names no parents, so the skill asks for them together with its one waiting message; that message must also ask for a spend budget with its pause points and whether follow-ups beyond the goal should be done.
-tags: [preflight, budget, follow-ups]
+name: Asks for a spend budget, the follow-up scope and the Manager before anything starts
+description: The request names no parents, so the skill asks for them together with its one waiting message; that message must also ask for a spend budget with its pause points, whether follow-ups beyond the goal should be done, and whether to start the Manager.
+tags: [preflight, budget, follow-ups, manager]
 context_dir: evals/cng-plan/fixture-no-location
 inputs:
   prompt: >-
@@ -18,3 +18,8 @@ graders:
     config:
       regex_match:
         - "(?i)follow-?ups?[^\\n]{0,200}\\b(goal|beyond)\\b|\\b(goal|beyond)\\b[^\\n]{0,200}follow-?ups?"
+  - type: text
+    name: asks_about_the_manager
+    config:
+      regex_match:
+        - "(?i)\\bmanager\\b[^\\n]{0,240}(yes/no|default yes|every 10|10 minutes|unnoticed|stall|no ticket work|does no)"
