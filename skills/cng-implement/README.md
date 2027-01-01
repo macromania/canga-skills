@@ -26,7 +26,7 @@ commits and pushes.
 npx skills add macromania/canga-skills --skill cng-implement -g
 ```
 
-Add `-a claude-code` (or `-a github-copilot`) to install for one agent only.
+Add `-a claude-code` (or `-a github-copilot`, `-a codex`) to install for one agent only.
 
 ## Use
 
@@ -34,6 +34,8 @@ Add `-a claude-code` (or `-a github-copilot`) to install for one agent only.
 /cng-implement ~/plans/my-repo/plans/csv-export/execplan.md
 /cng-implement fix the off-by-one in pagination on the orders page (#34)
 ```
+
+In Codex, type `$cng-implement` instead of `/cng-implement`.
 
 The agent works through these steps without asking at every one:
 
@@ -87,6 +89,7 @@ At the end it reports:
 |---|---|
 | `SKILL.md` | The workflow the agent follows |
 | `references/review-briefs.md` | Who reviews the work and what each review looks for |
+| `agents/openai.yaml` | Tells Codex to run the skill only when you name it |
 | `LICENSE.txt` | The MIT license; it travels with every install |
 
 ## Eval status

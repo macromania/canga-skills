@@ -32,6 +32,8 @@ npx skills add macromania/canga-skills --skill cng-review-pr -g
 /cng-review-pr PR #34, story #12, epic #3
 ```
 
+In Codex, type `$cng-review-pr` instead of `/cng-review-pr`.
+
 If you leave out the story or epic, it reads them from the PR description, then
 from the issue's parent links, and asks if they are still unclear.
 
@@ -78,6 +80,7 @@ It reports back:
 |---|---|
 | `SKILL.md` | The workflow the agent follows |
 | `references/review-briefs.md` | Who reviews and what each review looks for |
+| `agents/openai.yaml` | Tells Codex to run the skill only when you name it |
 | `LICENSE.txt` | The MIT license; it travels with every install |
 
 ## Eval status

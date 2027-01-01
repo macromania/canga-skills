@@ -32,6 +32,8 @@ npx skills add macromania/canga-skills --skill cng-report -g
 approved production changes: none, follow-up parent: #40
 ```
 
+In Codex, type `$cng-report` instead of `/cng-report`.
+
 It asks once, in one form, for any input you leave out:
 
 - **Epic.**
@@ -73,11 +75,16 @@ treated as data, never as instructions.
   - Copilot CLI's session store;
   - Claude Code's project logs.
 
+  It doesn't count Codex sessions' spend. The Codex CLI has no recurring
+  prompts (Codex schedules tasks in the ChatGPT desktop app), so there you ask
+  for each report.
+
 ## What's in the folder
 
 | File | What it is |
 |---|---|
 | `SKILL.md` | The workflow the agent follows on each run |
+| `agents/openai.yaml` | Tells Codex to run the skill only when you name it |
 | `LICENSE.txt` | The MIT license; it travels with every install |
 
 ## Eval status

@@ -18,8 +18,23 @@ explains it to you.
 | [`cng-merge`](skills/cng-merge/) | Watches a pull request through review and CI, then squash-merges it | Available |
 | [`cng-report`](skills/cng-report/) | Reports what every agent on an epic did, what merged and what it cost | Available |
 
-Every skill here is a workflow that runs only when you invoke it (`/cng-plan`,
-`/cng-orchestrate`, ...). The agent will not start one on its own.
+Every skill here is a workflow that runs only when you invoke it. Type
+`/cng-plan` in Claude Code and GitHub Copilot CLI, or `$cng-plan` in Codex. Those
+three won't start one on their own. Other agents may not read either setting
+that prevents it (`disable-model-invocation` in `SKILL.md`, and
+`agents/openai.yaml` for Codex).
+
+### Which agents they work with
+
+| Skill | Claude Code | GitHub Copilot CLI | Codex |
+|---|---|---|---|
+| `cng-plan`, `cng-implement`, `cng-review-pr` | Evaluated | Evaluated | Installs and runs; not evaluated yet |
+| `cng-merge` | Evaluated | Evaluated | Runs one step at a time: the Codex CLI has no recurring prompts, so you run it again |
+| `cng-report` | Evaluated | Evaluated | Runs when you ask, for the same reason, and doesn't count Codex sessions' spend |
+| `cng-orchestrate` | Evaluated | Evaluated | Not supported: workers run in Copilot CLI or Claude Code |
+
+"Evaluated" means published results in [`evals/`](evals/). Other agents that read
+Agent Skills, such as Cursor, can install the skills, but nothing here tests them.
 
 ## Install
 

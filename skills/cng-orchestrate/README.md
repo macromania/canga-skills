@@ -225,6 +225,7 @@ The screenshots show a synthetic run made by [`dashboard/demo/make_demo.py`](../
 | `assets/mux_template.py` | The skeleton for an adapter to a multiplexer with none |
 | `assets/config.example.json` | A starting config |
 | `assets/config.jira-bitbucket.example.json` | A starting config for Jira issues and Bitbucket PRs |
+| `agents/openai.yaml` | Tells Codex to run the skill only when you name it |
 | `LICENSE.txt` | The MIT license; it travels with every install |
 
 ## Eval status
