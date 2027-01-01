@@ -2,22 +2,25 @@
 """Hook for sessions that the cng-orchestrate skill's scripts/orch.py launched.
 
 Claude Code and Copilot CLI both run the hooks in a checkout's git-ignored `.claude/settings.local.json`,
-written under Claude Code's event names, and feed each one a JSON object on standard input. orch.py writes
+written under Claude Code's event names, and feed each one a JSON object on standard input. Codex CLI runs the same
+entries from its command line, with the same names and fields. orch.py writes
 the entries there (`install_hooks`), never in the committed settings, and each one first checks `ORCH_HOOK`,
 which only orch.py's launch commands set, so a session nobody orchestrates runs a shell test and nothing else.
 
     python3 orch_hook.py <event>     event: session-start, prompt, stop, notification, pre-bash, post-bash
 
-It reads `ORCH_RUN_DIR` (the run folder), `ORCH_TARGET` (an item number, a Jira key, or a role slot) and
-`ORCH_BRIEF` (the brief the session works from), and appends one JSON line to `<run>/events/<target>.ndjson`:
+It reads `ORCH_RUN_DIR` (the run folder), `ORCH_TARGET` (an item number, a Jira key, or a role slot),
+`ORCH_BRIEF` (the brief the session works from) and, under Codex, `ORCH_SESSION` (the run's own id for the session,
+which every event then carries; `session-start` adds the id Codex chose to `<run>/threads/<ORCH_SESSION>`), and appends one JSON line to `<run>/events/<target>.ndjson`:
 the time, the event, the session id, and a few fields named below. It records no prompt, no tool input, and no
 tool output, except the number of a PR that `gh pr create`, or with `forge: bitbucket` a command that creates a
 PR, printed. orch.py reads these lines to tell when a session went idle, started, or opened a PR, instead of
 reading its screen.
 
 `session-start` after a compaction or a resume prints Claude Code's `additionalContext`, so the session
-knows where its brief is without re-reading it. `pre-bash` refuses the few commands no orchestrated session
-may run, a cleared environment (`env -i`), any orch.py subcommand the session's brief doesn't name, and the
+knows where its brief is without re-reading it. `pre-bash` catches the ordinary ways to do what a run forbids; it is
+no sandbox, and a session set on getting round it can, through a script for one. It refuses the few commands no orchestrated session
+may run, another agent session, a cleared environment (`env -i`), any orch.py subcommand the session's brief doesn't name, and the
 programs of `notify.command` and `notify.replies_command`, which reach the user; with
 `forge: bitbucket` in the run's config.json, also a direct Bitbucket merge, queue or delete call,
 the repository's own queue commands (`bitbucket.merge_commands`), any read of the Git credential, any mention
@@ -57,9 +60,15 @@ NO_CREDENTIAL = ("No session reads the Git credential: orch.py's Bitbucket comma
 NO_REVIEW_POST = ("Only a review job's own session posts a review or resolves a comment (`bb-review`, `bb-resolve`). "
                   "Reply on your PR with `bb-reply`, and leave findings to the next review job.")
 NO_SESSION_VARS = ("No session sets, clears or reads the run's session variables (ORCH_TARGET, ORCH_RUN_DIR, ORCH_HOOK, "
-                   "ORCH_BRIEF): orch.py and this hook decide who a session is from them.")
+                   "ORCH_BRIEF, ORCH_SESSION): orch.py and this hook decide who a session is from them.")
 NO_NOTIFY = ("Only the orchestrator messages the user and reads the user's replies (`notify.command`, "
              "`notify.replies_command`). Say what the user should know in your status note or a question file.")
+# A session a worker starts itself can run outside the run's hooks: Codex gets them on its command line only.
+AGENT_PROGRAMS = frozenset({"claude", "codex", "copilot"})
+AGENT_PACKAGES = ("@anthropic-ai/claude-code", "@openai/codex", "@github/copilot")
+PACKAGE_RUNNERS = {"npx": None, "bunx": None, "npm": ("exec", "x"), "pnpm": ("exec", "dlx"), "yarn": ("dlx",), "bun": ("x",)}
+NO_AGENT = ("No session starts another agent session (`claude`, `codex`, `copilot`): it would run outside this run's rules. "
+            "Use your own sub-agents. `--version` and `--help` are fine.")
 NO_ENV_CLEAR = ("No session clears its environment (`env -i`, `env -`, `env --ignore-environment`): orch.py and this "
                 "hook tell sessions apart by it. Set or unset the one variable you need instead.")
 REVIEW_SLOTS = ("reviewer", "reviewer2", "reviewer3")
@@ -78,7 +87,8 @@ PYTHON = re.compile(r"^python(?:3(?:\.\d+)?)?$")
 PYTHON_VALUE_OPTIONS = {"-W", "-X", "--check-hash-based-pycs"}
 ENV_VALUE_OPTIONS = {"-u", "-C", "-S", "--unset", "--chdir", "--split-string"}
 REVIEW_COMMAND_TEXT = re.compile(r"\bbb-(?:review|resolve)\b")
-SESSION_VARS = re.compile(r"\bORCH_(?:TARGET|RUN_DIR|HOOK|BRIEF)\b")
+SESSION_VARS = re.compile(r"\bORCH_(?:TARGET|RUN_DIR|HOOK|BRIEF|SESSION)\b")
+UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 BB_RISKY_API = re.compile(r"/merge\b|merge-queues|\bDELETE\b", re.I)
 CREDENTIAL_FILES = re.compile(r"\.git-credentials|\bgit/credentials\b")
 GIT_CREDENTIAL_TEXT = re.compile(r"\bgit\b[\s\S]*?\bcredential\s+(?:fill|get)\b|\bgit[ -]credential-[\w-]+\s+get\b")
@@ -141,6 +151,41 @@ def words_of(command):
     return parts
 
 
+def expand_env(words):
+    """The words with each `env -S 'git merge main'` string split in place, as `env` itself reads it: its words are more
+    options, assignments and the command, so every check after this sees the command that runs."""
+    for at, w in enumerate(words):
+        if os.path.basename(w) != "env":
+            continue
+        rest, options = list(words[at + 1:]), []
+        while rest and (rest[0].startswith("-") or ASSIGNMENT.match(rest[0])):
+            o = rest.pop(0)
+            split = re.fullmatch(r"(?:-([0iv]*)S|--split-string=?)([\s\S]*)", o)
+            if split:
+                text = (split.group(2) or (rest.pop(0) if rest else "")).replace("\\_", " ")  # env's own escape for a space
+                options += [f"-{split.group(1)}"] if split.group(1) else []
+                try:
+                    rest = shlex.split(text) + rest
+                except ValueError:
+                    rest = text.split() + rest
+                continue
+            options.append(o)
+            if o in ENV_VALUE_OPTIONS and rest:
+                options.append(rest.pop(0))
+        return [*words[:at + 1], *options, *expand_env(rest)]
+    return words
+
+
+def looks_up(args):
+    """Whether `command` with these arguments only looks a program up (`command -v codex`, `command -p -V codex`)."""
+    flags = []
+    for a in args:
+        if not re.fullmatch(r"-[pvV]+", a):
+            break
+        flags.append(a)
+    return any("v" in f.lower() for f in flags)
+
+
 def program(words):
     """The program a simple command runs, and its arguments: past `NAME=value` words, wrappers such as `env`
     and `nice -n 5`, shell keywords, and a path before the name."""
@@ -149,6 +194,12 @@ def program(words):
         w = words[i]
         if ASSIGNMENT.match(w):
             i += 1
+        elif os.path.basename(w) == "command" and looks_up(words[i + 1:]):
+            return "command", words[i + 1:]
+        elif os.path.basename(w) == "env":
+            i += 1
+            while i < len(words) and (words[i].startswith("-") or ASSIGNMENT.match(words[i])):
+                i += 2 if words[i] in ENV_VALUE_OPTIONS else 1
         elif os.path.basename(w) in WRAPPERS:
             i += 1
             # A wrapper's own options and values: `env -i`, `nice -n 5`, `timeout 30`.
@@ -319,6 +370,8 @@ def runs_program(name, args, names):
         return False
     if name in names:
         return True
+    if name in SHELLS and shell_script(args) is not None:
+        return False  # `bash -c '...'` holds commands, not a script's name: `refusal` reads them
     if name in SCRIPT_RUNNERS or (name and PYTHON.match(name)):
         script = next((a for a in args if not a.startswith("-")), "")
         return os.path.basename(script) in names
@@ -328,6 +381,36 @@ def runs_program(name, args, names):
 def named_in_text(command, names):
     """Whether unreadable shell text names one of the programs `names` as a word."""
     return any(re.search(rf"(?:^|[\s/;&|(]){re.escape(n)}(?=$|[\s;&|)])", command) for n in names)
+
+
+def shell_script(args):
+    """The script `bash -c <script>` runs, whatever its flags look like (`-lc`, `-euo pipefail -c`), or None."""
+    i, runs = 0, False
+    while i < len(args):
+        a = args[i]
+        if re.fullmatch(r"[-+][A-Za-z]+", a):
+            runs = runs or (a[0] == "-" and "c" in a)
+            i += 1 + a.lower().count("o")  # `-o` and `-O` each take the next word
+        elif a in ("--rcfile", "--init-file"):
+            i += 2
+        elif a.startswith("-"):
+            i += 1
+        else:
+            break
+    if runs and i < len(args):
+        return args[i]
+    return args[args.index("-c") + 1] if "-c" in args[:-1] else None
+
+
+def starts_agent(name, args):
+    """Whether a simple command starts an agent session, rather than asking a CLI for its version or help."""
+    if name in PACKAGE_RUNNERS:
+        runs = PACKAGE_RUNNERS[name]
+        at = 0 if runs is None else next((i + 1 for i, a in enumerate(args) if a in runs), len(args))
+        runner = args[at:args.index("--", at)] if "--" in args[at:] else args[at:]
+        target = next((w for w in args[at:] if not w.startswith("-")), "")  # what it runs; the rest are its arguments
+        return any(p in w for w in runner for p in AGENT_PACKAGES) or target in AGENT_PROGRAMS
+    return runs_program(name, args, AGENT_PROGRAMS) and not (args and set(args) <= {"--version", "-v", "-V", "--help", "-h"})
 
 
 def notify_programs(cfg):
@@ -423,7 +506,7 @@ def refusal(command, target, depth=0, bitbucket=None, run_dir="", notify=frozens
                     and not (target in REVIEW_SLOTS and reason == NO_REVIEW_EDIT):
                 return reason
         return NO_NOTIFY if named_in_text(command, notify) else None
-    for words in parts:
+    for words in map(expand_env, parts):
         if clears_environment(words):
             return NO_ENV_CLEAR
         name, args = program(words)
@@ -434,6 +517,8 @@ def refusal(command, target, depth=0, bitbucket=None, run_dir="", notify=frozens
             return reason
         if runs_program(name, args, notify):
             return NO_NOTIFY
+        if starts_agent(name, args):
+            return NO_AGENT
         sub = orch_subcommand(name, args)
         if sub is not None and sub not in allowed:
             return orch_refusal(sub, allowed)
@@ -441,8 +526,8 @@ def refusal(command, target, depth=0, bitbucket=None, run_dir="", notify=frozens
             reason = git_refusal(args)
         elif name == "gh":
             reason = gh_refusal(args, merger, target in REVIEW_SLOTS)
-        elif depth < 3 and name in SHELLS and "-c" in args[:-1]:
-            reason = refusal(args[args.index("-c") + 1], target, depth + 1, bitbucket, run_dir, notify)
+        elif depth < 3 and name in SHELLS and (script := shell_script(args)) is not None:
+            reason = refusal(script, target, depth + 1, bitbucket, run_dir, notify)
         elif depth < 3 and name == "eval":
             reason = refusal(" ".join(args), target, depth + 1, bitbucket, run_dir, notify)
         if reason:
@@ -545,6 +630,18 @@ def append(run_dir, target, record):
         os.close(fd)
 
 
+def record_thread(run_dir, session, thread):
+    """Add the id Codex chose for this session's thread to `<run>/threads/<session>`; orch.py resumes the last one and
+    counts the spend of all."""
+    folder = os.path.join(run_dir, "threads")
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    fd = os.open(os.path.join(folder, session), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+    try:
+        os.write(fd, (thread + "\n").encode())
+    finally:
+        os.close(fd)
+
+
 def main(argv, stdin, env, out):
     event = argv[1] if len(argv) > 1 else ""
     run_dir, target = env.get("ORCH_RUN_DIR", ""), env.get("ORCH_TARGET", "")
@@ -558,6 +655,11 @@ def main(argv, stdin, env, out):
     if not isinstance(data, dict):
         data = {}
     record = {"ts": stamp(), "event": event, "session": str(data.get("session_id") or data.get("sessionId") or "")[:64]}
+    own = env.get("ORCH_SESSION", "")
+    if UUID.fullmatch(own):
+        thread, record["session"] = record["session"], own
+        if event == "session-start" and UUID.fullmatch(thread):
+            record_thread(run_dir, own, thread)
     tool_input = data.get("tool_input") or data.get("toolArgs") or {}
     command = tool_input.get("command", "") if isinstance(tool_input, dict) else ""
 

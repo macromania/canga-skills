@@ -125,10 +125,12 @@ SESSIONS = pathlib.Path.home() / ".copilot/session-state"
 SESSION_STORE = pathlib.Path.home() / ".copilot/session-store.db"
 # Claude Code keeps one transcript per session, <projects>/<folder named after the start directory>/<id>.jsonl.
 CLAUDE_PROJECTS = pathlib.Path(os.environ.get("CLAUDE_CONFIG_DIR") or pathlib.Path.home() / ".claude") / "projects"
-HARNESSES = ("copilot", "claude")
-HARNESS_LABELS = {"copilot": "Copilot", "claude": "Claude Code"}
+# Codex keeps one file per thread, sub-agents' included: sessions/<yyyy>/<mm>/<dd>/rollout-<time>-<thread id>.jsonl.
+CODEX_HOME = pathlib.Path(os.environ.get("CODEX_HOME") or pathlib.Path.home() / ".codex")  # `codex_home` reads it
+HARNESSES = ("copilot", "claude", "codex")
+HARNESS_LABELS = {"copilot": "Copilot", "claude": "Claude Code", "codex": "Codex"}
 # Copilot names Anthropic models with dots, Claude Code with dashes.
-DEFAULT_MODELS = {"copilot": "claude-opus-5.5", "claude": "claude-opus-5-5"}
+DEFAULT_MODELS = {"copilot": "claude-opus-5.5", "claude": "claude-opus-5-5", "codex": "gpt-6.3-astra"}
 # Each of these stops an unattended Claude Code session until a person answers.
 CLAUDE_BLOCKING_TOOLS = ["AskUserQuestion", "EnterPlanMode", "ExitPlanMode"]
 # Read from Claude Code 2.1.322 in cmux. Working: a spinner line such as `· Moseying… (2m 3s · ↓ 9.3k tokens)`
@@ -144,6 +146,14 @@ CLAUDE_SCREEN = {
     "session": r"shift\+tab to cycle|\? for shortcuts|⏵⏵ .*(?:mode|permissions) on",
     "busy": r"esc to interrupt|^\s*\S\s+\w[\w ]*…\s+\(",
     "dialog": r"Enter to confirm · Esc to cancel|Yes, I accept|Do you trust",
+}
+# Read from Codex CLI 0.180.0 in tmux. Working: `• Working (21s • esc to interrupt)`. The footer shows `? for
+# shortcuts` in both states. A dialog, such as the folder-trust question, ends `enter continue · esc back · ⌃c quit`.
+CODEX_SCREEN = {
+    "lines": 15,
+    "session": r"\? for shortcuts|esc to interrupt",
+    "busy": r"esc to interrupt",
+    "dialog": r"enter continue · esc back|[Pp]ress enter to (?:continue|confirm)",
 }
 TERMINAL = ("done", "skipped")
 # Under Rex, every orchestrated Claude Code session hears this before anything else (`--append-system-prompt`).
@@ -447,6 +457,21 @@ def is_claude():
     return harness() == "claude"
 
 
+def is_codex():
+    return harness() == "codex"
+
+
+def counts_tokens():
+    """Copilot keeps a ledger of AI credits. Claude Code and Codex record tokens, worth dollars only at the
+    configured prices."""
+    return harness() != "copilot"
+
+
+def ask_tool():
+    """The tools that put a question to a person, as a brief names them."""
+    return {"claude": "AskUserQuestion or plan mode", "codex": "request_user_input"}.get(harness(), "ask_user")
+
+
 def harness_label():
     return HARNESS_LABELS.get(harness(), harness())
 
@@ -455,10 +480,17 @@ def default_model():
     return DEFAULT_MODELS.get(harness(), DEFAULT_MODELS["copilot"])
 
 
+def codex_home():
+    """Codex's own folder, where its sessions and config are: `worker_env` may give the run's sessions another one."""
+    own = [e.split("=", 1)[1] for e in (CFG or {}).get("worker_env") or [] if str(e).startswith("CODEX_HOME=")]
+    return pathlib.Path(own[-1]).expanduser() if own else CODEX_HOME
+
+
 def skill_search_dirs():
     """Where installed skills live, nearest first: this skill's siblings, the user's skill folders, the repo's."""
     home = pathlib.Path.home()
-    dirs = [SKILL_DIR.parent, home / ".claude" / "skills", home / ".agents" / "skills", home / ".copilot" / "skills"]
+    dirs = [SKILL_DIR.parent, home / ".claude" / "skills", home / ".agents" / "skills", home / ".copilot" / "skills",
+            codex_home() / "skills"]
     main = (CFG or {}).get("main_checkout")
     if main:
         root = pathlib.Path(main).expanduser()
@@ -4495,12 +4527,61 @@ def process_table():
 
 def session_log(sid):
     """The session's event log. Copilot keeps a folder per session. Claude Code files each session under a
-    folder named after the directory it started in, so every worktree has its own; find it by id."""
-    if not is_claude():
-        return SESSIONS / sid / "events.jsonl"
+    folder named after the directory it started in, so every worktree has its own; find it by id. Codex names a
+    session's file by the thread id it chose itself."""
+    if is_codex():
+        return codex_log((codex_threads(sid) or ["unknown"])[-1])
+    return claude_log(sid) if is_claude() else SESSIONS / sid / "events.jsonl"
+
+
+def claude_log(sid):
     root = pathlib.Path(CFG.get("claude_projects_dir") or CLAUDE_PROJECTS).expanduser()
     found = sorted(root.glob(f"*/{sid}.jsonl"), key=lambda p: p.stat().st_mtime)
     return found[-1] if found else root / "-" / f"{sid}.jsonl"
+
+
+THREAD_RE = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+
+
+def codex_threads(sid):
+    """The Codex thread ids of one of the run's sessions, oldest first. Codex picks a thread's id itself, so the
+    session's hook records each one (orch_hook.py, `session-start`) in `<run>/threads/<session>`. A worker can write
+    there, and the last id goes into a launch command, so a line that isn't an id is dropped."""
+    try:
+        lines = (DIR / "threads" / str(sid)).read_text().split()
+    except (OSError, ValueError):
+        return []
+    # A restart can go back to an earlier thread, so a repeated id counts where it came last.
+    return list(dict.fromkeys(x for x in reversed(lines) if THREAD_RE.fullmatch(x)))[::-1]
+
+
+def codex_log(thread):
+    """A Codex thread's log, or a path that doesn't exist."""
+    found = sorted((codex_home() / "sessions").glob(f"*/*/*/rollout-*-{thread}.jsonl"))
+    return found[-1] if found else codex_home() / "sessions" / f"{thread}.jsonl"
+
+
+_CODEX_ROOTS = {}
+
+
+def codex_subagent_logs(threads, since=0.0):
+    """The logs of every sub-agent under these threads written after `since`: each names its root thread in its first
+    line. The first line never changes, so each file is opened once per run of this script."""
+    out = []
+    for f in (codex_home() / "sessions").glob("*/*/*/rollout-*.jsonl"):
+        try:
+            if f.stat().st_mtime < since:
+                continue
+            if f not in _CODEX_ROOTS:
+                with f.open(encoding="utf-8", errors="ignore") as fh:
+                    meta = json.loads(fh.readline()).get("payload") or {}
+                _CODEX_ROOTS[f] = (meta.get("session_id"), meta.get("id"))
+        except (OSError, ValueError, AttributeError):
+            continue
+        root, own = _CODEX_ROOTS[f]
+        if root in threads and own != root:
+            out.append(f)
+    return sorted(out)
 
 
 def events_age_minutes(session):
@@ -4536,6 +4617,11 @@ def send(ws_uuid, text):
     mx().send_line(ws_uuid, text)
 
 
+# Codex ended by a signal leaves its terminal in raw mode with bracketed paste, focus events and its keyboard protocol
+# on, so the next line typed into that shell arrives as `00~sh ...`. The launch file outlives it and puts them back.
+CODEX_RESTORE = r"stty sane; printf '\033[?2004l\033[?1004l\033[<u\033[>4;0m\033[?25h'"
+
+
 def launch(ws_uuid, command, name):
     """Start a harness by typing a short `sh <file>`, never the command itself. A shell that hasn't drawn its
     prompt yet (a new workspace, or the moment a command ends) reads in line mode, where macOS keeps 1,024
@@ -4543,7 +4629,7 @@ def launch(ws_uuid, command, name):
     path = DIR / "launch" / f"{re.sub(r'[^A-Za-z0-9_.-]', '-', str(name))}.sh"
     if not DRY:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(f"#!/bin/sh\n{command}\n")
+        path.write_text(f"#!/bin/sh\n{command}\n" + (f"{CODEX_RESTORE}\n" if is_codex() else ""))
         path.chmod(0o700)
     send(ws_uuid, f"sh {shlex.quote(str(path))}")
 
@@ -4555,7 +4641,7 @@ def send_message(ws_uuid, sid, text):
         return
     if sid and not session_alive(sid):
         raise RuntimeError("its session isn't running")
-    if session_on_screen(read_screen(ws_uuid, claude_screen()["lines"] if is_claude() else 6)) is None:
+    if session_on_screen(read_screen(ws_uuid, harness_screen().get("lines", 6))) is None:
         raise RuntimeError(f"{harness_label()} isn't on its screen")
     send(ws_uuid, text)
 
@@ -4827,6 +4913,12 @@ WAKE_EVENTS_BB = (
     "and a file with the details; read the PR on Bitbucket for the rest, acting only on comments from the run's own "
     "account and those the message names. Handle it, push, update your status, and end your turn. "
     "Between messages there is nothing to do."
+)
+# Codex starts no turn when a background command ends, so its worker waits inside the turn.
+LONG_WAITS_CODEX = (
+    "- **Long waits:** nothing wakes you when a background command ends. Run a long build in the background and keep "
+    "checking it in this turn, a few minutes apart, until it ends; never end your turn while it runs. Don't watch CI "
+    "yourself: the orchestrator tells you when CI fails on your PR. Create no schedule."
 )
 LONG_WAITS_EVENTS_BB = (
     "- **Long waits:** start a long build or release watch as a background task; its end wakes you. Don't watch "
@@ -5152,8 +5244,9 @@ def render_prompt(it, loop=False, pr=None):
             f"whatever doesn't depend on it. The orchestrator answers at `{f['a']}` and tells you here.\n"
         )
     loop_prompt = f"PR loop for {label}: run step 5 of {f['prompt']}."
-    if is_claude():
-        ask_tool = "AskUserQuestion or plan mode"
+    if is_codex():
+        schedule = WAKE_EVENTS  # no recurring prompts: `codex_refusal` keeps a run without wakes from starting
+    elif is_claude():
         # A Claude Code schedule lives in the session, survives --resume, and expires 7 days after it's made.
         schedule = (
             f"Create a recurring scheduled task with `CronCreate` (cron `*/15 * * * *`, recurring) whose prompt is "
@@ -5161,13 +5254,12 @@ def render_prompt(it, loop=False, pr=None):
             "no longer shows yours, create it again."
         )
     else:
-        ask_tool = "ask_user"
         schedule = (
             f"Create a recurring schedule (`manage_schedule`, action `create`, interval `15m`) whose prompt is "
             f"`{loop_prompt}`"
         )
     values = {
-        "label": label, "repo": CFG["repo"], "harness_label": harness_label(), "ask_tool": ask_tool,
+        "label": label, "repo": CFG["repo"], "harness_label": harness_label(), "ask_tool": ask_tool(),
         "schedule": schedule, "orch_session": orchestrator_session(), "orch_ws": orchestrator_workspace(),
         "ticket_line": ticket, "wt": it["worktree"], "branch": it["branch"], "notes": notes,
         "bootstrap": CFG.get("bootstrap", ""), "step_plan": step_plan, "step_pr": step_pr, "prompt": f["prompt"],
@@ -5175,7 +5267,7 @@ def render_prompt(it, loop=False, pr=None):
         "proof_no_ci": "; before your last push, run the commands under \"No CI on this PR\" that cover your change" if no_ci_for(it) else "",
         "implement_skill": skill_file("cng-implement"),
         "qfile": f["q"], "afile": f["a"], "sfile": f["s"], "loop_file": f["loop"],
-        "long_waits": LONG_WAITS_EVENTS if pr_wake_on() else LONG_WAITS_SCHEDULE,
+        "long_waits": LONG_WAITS_CODEX if is_codex() else LONG_WAITS_EVENTS if pr_wake_on() else LONG_WAITS_SCHEDULE,
         "wake": WAKE_EVENTS if pr_wake_on() else schedule,
         "pr_line": f"#{pr}, from branch `{it['branch']}`." if pr else
                    f"the open PR from branch `{it['branch']}`; your status file names it.",
@@ -5195,7 +5287,7 @@ def render_prompt(it, loop=False, pr=None):
             orch=pathlib.Path(__file__).resolve(), run=DIR, main=main_branch(), key=ref(n),
             comment_prefix=bb_conf()["comment_prefix"], ci_hint=f" For this repository: {hint}." if hint else "",
             stop="" if pr_wake_on() else "stop the schedule, ",
-            long_waits=LONG_WAITS_EVENTS_BB if pr_wake_on() else LONG_WAITS_SCHEDULE,
+            long_waits=LONG_WAITS_CODEX if is_codex() else LONG_WAITS_EVENTS_BB if pr_wake_on() else LONG_WAITS_SCHEDULE,
             wake=WAKE_EVENTS_BB if pr_wake_on() else schedule)
     if it["kind"] == "test":
         return TEST_PROMPT.format(**values, task=item_task(n).strip()) + RULES.format(**values)
@@ -5313,8 +5405,9 @@ def install_hooks(checkout):
     """Put the run's hook entries in the checkout's `.claude/settings.local.json`, which git ignores and both
     harnesses read beside the committed settings. The committed file stays as it is, so nobody else's
     sessions run them, and a worktree made from a `main` without them still gets them. Anything already in
-    the file stays; earlier entries of ours are replaced. Returns False when the file can't be read as JSON."""
-    if DRY or not hooks_on():
+    the file stays; earlier entries of ours are replaced. Returns False when the file can't be read as JSON.
+    Codex gets them on its command line instead (`codex_cmd`)."""
+    if DRY or not hooks_on() or is_codex():
         return True
     path = pathlib.Path(checkout) / ".claude" / "settings.local.json"
     try:
@@ -5390,6 +5483,17 @@ def worker_message(it, rt, first):
     )
 
 
+SESSION_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
+
+
+def launch_id(sid):
+    """A session id as it may stand in a launch command. It comes from a file in the run folder, which a worker can
+    write, and the command runs in a shell outside every session, so anything but an id is refused."""
+    if not isinstance(sid, str) or not (THREAD_RE if is_codex() else SESSION_RE).fullmatch(sid):  # its hook reads only a uuid
+        raise RuntimeError(f"a session id in the run folder isn't one, so nothing starts: {worker_text(sid)!r}")
+    return sid
+
+
 def copilot_cmd(it, rt, first, message=None):
     msg = message or worker_message(it, rt, first)
     name = ["--name", shlex.quote(f"issue-{it['n']}")] if first else []
@@ -5416,7 +5520,7 @@ def copilot_cmd(it, rt, first, message=None):
             "--max-autopilot-continues",
             "20",
             "--session-id",
-            rt["session"],
+            launch_id(rt["session"]),
             # Copilot CLI 1.0.102 refuses --name when --session-id resumes an existing session.
             *name,
             "--add-dir",
@@ -5476,10 +5580,105 @@ def claude_cmd(cwd, session, *, model, effort, permission_mode, name, add_dirs, 
             *[a for d in add_dirs for a in ("--add-dir", shlex.quote(str(d)))],
             *(["--name", shlex.quote(name)] if name and not resume else []),
             "--resume" if resume else "--session-id",
-            session,
+            launch_id(session),
             prompt_arg,
         ]
     )
+
+
+def codex_marker(sid):
+    """What names one of the run's sessions on a Codex command line, which has no session-id flag: a setting that
+    gives the session's shells `ORCH_SESSION`. `liveness_pattern` looks for it."""
+    return f'shell_environment_policy.set.ORCH_SESSION="{sid}"'
+
+
+def codex_cmd(cwd, session, *, model, effort, prompt, env=()):
+    """A Codex launch, for a worker or a review job. `ORCH_SESSION` tells the hook which of the run's sessions this is,
+    and the hook records the thread id Codex chose, which a restart resumes. A session with no thread to resume starts
+    again from its brief.
+
+    The run's hooks go on the command line, so nothing is written into the checkout, and run only with
+    `--dangerously-bypass-hook-trust`. `--no-daemon` keeps the session in this process: in Codex's shared background
+    server it would run with that server's environment, without the run's variables. Every launch passes all flags,
+    because a resume keeps none. Under Rex the prompt says to leave the session's name alone, as
+    `--append-system-prompt` does for Claude Code."""
+    session = launch_id(session)
+    thread = next((x for x in reversed(codex_threads(session)) if codex_log(x).exists()), None)
+    settings = [codex_marker(session), "check_for_update_on_startup=false"]
+    if effort:
+        settings.append(f"model_reasoning_effort={json.dumps(effort)}")
+    for name, matcher, event in HOOK_EVENTS:
+        if name == "Notification":
+            continue  # Codex has no such event
+        match = f"matcher={json.dumps(matcher)}," if matcher else ""
+        settings.append(f'hooks.{name}=[{{{match}hooks=[{{type="command",timeout=10,command={json.dumps(hook_command(event))}}}]}}]')
+    if CFG.get("multiplexer") == "rex":
+        prompt = f"{prompt}\n\n{REX_SESSION_NOTE}"
+    return " ".join(
+        [
+            "cd",
+            shlex.quote(cwd),
+            "&&",
+            *env,
+            f"ORCH_SESSION={session}",
+            *[shlex.quote(e) for e in CFG.get("worker_env", [])],
+            "codex",
+            *(["resume"] if thread else []),
+            *[a for s in settings for a in ("-c", shlex.quote(s))],
+            "--no-daemon",
+            "--dangerously-bypass-approvals-and-sandbox",
+            "--dangerously-bypass-hook-trust",
+            "--model",
+            shlex.quote(model),
+            *([thread] if thread else []),
+            shlex.quote(prompt),
+        ]
+    )
+
+
+def codex_trusts(folder):
+    """True when the user's Codex config trusts `folder`. A linked worktree takes its main checkout's trust, and a
+    session in a folder without it stops at a question only a person may answer."""
+    try:
+        text = (codex_home() / "config.toml").read_text()
+    except OSError:
+        return False
+    want, here = {str(folder), os.path.realpath(folder)}, None
+    for line in text.splitlines():
+        if head := re.fullmatch(r"\s*\[(.*)\]\s*(?:#.*)?", line):
+            name = re.fullmatch(r"""projects\.(?:"([^"\\]*)"|'([^']*)')""", head.group(1).strip())
+            here = name and (name.group(1) or name.group(2))
+        elif here in want and re.fullmatch(r"""\s*trust_level\s*=\s*["']trusted["']\s*(?:#.*)?""", line):
+            return True
+    return False
+
+
+def codex_refusal():
+    """Why this run can't start Codex sessions, or None. Codex CLI has no recurring prompts, so only the loop can wake
+    a worker, deal a review and merge; and without the run's hooks nothing maps a session to its thread, or refuses a
+    merge."""
+    needs = [text for ok, text in (
+        (events_on(), "`events: true`"),
+        (CFG.get("pr_wake", True) is not False, "`pr_wake` on"),
+        ((CFG.get("reviewers") or {}).get("mode", "jobs") == "jobs", "`reviewers.mode: jobs`"),
+        (hooks_on() or not events_on(), "`hooks` on"),  # unset, they follow `events`
+        (merge_conf()["enabled"], "`merge.enabled: true`"),
+        (bitbucket_on() or CFG.get("gh_user"), "`gh_user`"),
+    ) if not ok]
+    if needs:
+        return f"Codex CLI has no recurring prompts, so a Codex run needs {', '.join(needs)} in config.json"
+    if CFG.get("worker_compact_at"):
+        return "worker_compact_at isn't supported under Codex, whose own setting is a token count: unset it"
+    wrong = [m for m in (CFG.get("worker_model"), CFG.get("role_model")) if str(m or "").startswith("claude-")]
+    if wrong:
+        return f"{wrong[0]} isn't a Codex model: set `worker_model` to one, such as {DEFAULT_MODELS['codex']}"
+    kept = [ROLE_LABELS[r] for r, rec in load_roles().items() if rec.get("mode") != "jobs"]
+    if kept:
+        return f"{', '.join(kept)} is recorded as a long-lived session, which needs recurring prompts: `roles retire <role> --stop` it"
+    if not codex_trusts(CFG["main_checkout"]):
+        return (f"Codex doesn't trust {CFG['main_checkout']} yet, and every session would stop at that question. Ask the "
+                "user to run `codex` there once and choose \"Trust and continue\"; never answer it for them")
+    return None
 
 
 EDIT_RULE = (
@@ -5509,6 +5708,15 @@ def edit_rule(qfile):
 
 def worker_cmd(it, rt, first, message=None):
     check_launch()  # every start and restart of a worker passes the gate
+    if is_codex():
+        return codex_cmd(
+            it["worktree"],
+            rt["session"],
+            model=CFG.get("worker_model") or default_model(),
+            effort=CFG.get("worker_reasoning_effort", "xhigh"),
+            prompt=message or worker_message(it, rt, first),
+            env=[*hook_env(str(it["n"]), worker_brief(it["n"], rt)), *compact_env()],
+        )
     if not is_claude():
         return copilot_cmd(it, rt, first, message)
     return claude_cmd(
@@ -5572,7 +5780,9 @@ def launch_refusal():
     issues, which the sessions read, so that needs its own opt-in."""
     if CFG.get("allow_unattended_workers") is not True:
         return ("UNATTENDED_NOT_ALLOWED: no session started. Workers, Reviewers and the Merger run without "
-                "permission prompts (Copilot --allow-all, Claude Code's configured permission mode), in this "
+                "permission prompts (Copilot --allow-all, Claude Code's configured permission mode, Codex "
+                "--dangerously-bypass-approvals-and-sandbox with --dangerously-bypass-hook-trust, which also runs the "
+                "repository's own .codex hooks unreviewed), in this "
                 f"repository's worktrees, with {login_words()}. Only the user can accept that: ask them "
                 "(references/preflight.md step 10) and wait for the answer. Don't set allow_unattended_workers "
                 "yourself; set it to true in config.json only after the user says yes.")
@@ -5585,7 +5795,8 @@ def launch_refusal():
                 "so anyone can comment on the run's PRs and issues, and the sessions read those comments. Ask the "
                 "user (references/preflight.md step 10) and wait for the answer. Don't set allow_public_repo "
                 "yourself; set it to true in config.json only after the user says yes.")
-    return None
+    reason = codex_refusal() if is_codex() else None
+    return f"CODEX_NOT_READY: no session started. {reason}." if reason else None
 
 
 def check_launch():
@@ -6567,7 +6778,7 @@ def worker_busy(rt):
     if (events_age_minutes(rt.get("session", "")) or 0) < 5:
         return True
     try:
-        return screen_busy(read_screen(rt.get("ws_uuid"), claude_screen()["lines"] if is_claude() else 6))
+        return screen_busy(read_screen(rt.get("ws_uuid"), harness_screen().get("lines", 6)))
     except RuntimeError:
         return True
 
@@ -7450,6 +7661,10 @@ def session_model(sid):
             m = (e.get("message") or {}).get("model") if e.get("type") == "assistant" and not e.get("isSidechain") else None
             if m and m != "<synthetic>":
                 return m
+        elif is_codex():
+            m = (e.get("payload") or {}).get("model") if e.get("type") == "turn_context" else None
+            if m:
+                return m
         else:
             d = e.get("data") or {}
             if e.get("type") == "session.model_change" and d.get("newModel") and d.get("source") != "agent":
@@ -7963,6 +8178,10 @@ def replied_since(sid, ts):
         if is_claude():
             if e.get("type") == "assistant" and not e.get("isSidechain") and (e.get("message") or {}).get("model") != "<synthetic>":
                 return True
+        elif is_codex():
+            d = e.get("payload") or {}
+            if e.get("type") == "response_item" and (d.get("type") in CODEX_REPLIES or d.get("role") == "assistant"):
+                return True
         elif not e.get("agentId") and e.get("type") in ("assistant.message", "assistant.turn_start", "tool.execution_start"):
             return True
     return False
@@ -8280,7 +8499,7 @@ def start_review_job(st, slot, p, head, rec, rereview=None):
         brief.write_text(REVIEW_JOB_PROMPT_BB.format(
             rules=rules, followup=followup, pr=p, sha7=head[:7], head=head, label=ROLE_LABELS[slot], epic=ref(CFG["epic"]),
             repo=CFG["repo"], idle=(CFG.get("reviewers") or {}).get("idle_minutes", 10),
-            ask_tool="AskUserQuestion or plan mode" if is_claude() else "ask_user",
+            ask_tool=ask_tool(),
             ticket=(f"{ref(n)}" + (f' "{title}"' if title else "")) if n else "the Jira issue its title names",
             review_skill=skill_file("cng-review-pr"), followups=ref(jira_conf()["followups_parent"] or CFG["epic"]),
             snapshots=pathlib.Path(CFG.get("snapshot_root") or DIR / "snapshots").expanduser(),
@@ -8290,7 +8509,7 @@ def start_review_job(st, slot, p, head, rec, rereview=None):
         brief.write_text(REVIEW_JOB_PROMPT.format(followup=followup, no_ci=no_ci, rules=rules,
             pr=p, sha7=head[:7], head=head, label=ROLE_LABELS[slot], epic=CFG["epic"], repo=CFG["repo"],
             idle=(CFG.get("reviewers") or {}).get("idle_minutes", 10),
-            ask_tool="AskUserQuestion or plan mode" if is_claude() else "ask_user",
+            ask_tool=ask_tool(),
             ticket=f"{ref(n)}" + (f' "{title}"' if title else "") if n else "the issue the PR closes (its `Closes` line)",
             review_skill=skill_file("cng-review-pr"),
             snapshots=pathlib.Path(CFG.get("snapshot_root") or DIR / "snapshots").expanduser(),
@@ -10504,6 +10723,10 @@ def role_cmd(role, rec, first, prompt_text, brief=None, effort=None):
     env = hook_env(role, brief or rec.get("prompt"))
     if role == "manager":
         return manager_cmd(rec, first, prompt_text, model, effort, env)
+    if is_codex():
+        # `prompt_text` comes quoted for the other two; the Rex note goes inside the quotes.
+        return codex_cmd(CFG["main_checkout"], rec["session"], model=model, effort=effort,
+                         prompt=" ".join(shlex.split(prompt_text)), env=env)
     if is_claude():
         # The run folder too, where the roles keep their source snapshots (snapshot_root).
         return claude_cmd(
@@ -10536,7 +10759,7 @@ def role_cmd(role, rec, first, prompt_text, brief=None, effort=None):
             "--add-dir",
             shlex.quote(str(DIR)),
             "--session-id",
-            rec["session"],
+            launch_id(rec["session"]),
             *name,
             "-i",
             prompt_text,
@@ -10646,6 +10869,8 @@ def manager_cmd(rec, first, prompt_text, model, effort, env):
              ("ORCH_BRIEF", rec.get("prompt") or ""))
     env = [f"{k}={shlex.quote(str(v))}" for k, v in pairs]
     wrapper = str(manager_wrapper())
+    if is_codex():
+        raise RuntimeError(NO_CODEX_ROLES)
     if is_claude():
         return claude_cmd(CFG["main_checkout"], rec["session"], model=model, effort=effort, permission_mode="dontAsk",
                           name=f"manager-{CFG['epic']}" if first else None, add_dirs=[DIR], prompt_arg=prompt_text,
@@ -10654,7 +10879,7 @@ def manager_cmd(rec, first, prompt_text, model, effort, env):
     return " ".join(["cd", shlex.quote(CFG["main_checkout"]), "&&", *env, "COPILOT_ALLOW_ALL=", copilot_program(),
                      "--model", shlex.quote(model), "--reasoning-effort", shlex.quote(effort),
                      "--allow-tool", shlex.quote(f"shell({wrapper}:*)"), "--add-dir", shlex.quote(str(DIR)),
-                     "--session-id", rec["session"], *(["--name", shlex.quote(f"manager-{CFG['epic']}")] if first else []),
+                     "--session-id", launch_id(rec["session"]), *(["--name", shlex.quote(f"manager-{CFG['epic']}")] if first else []),
                      "-i", prompt_text])
 
 
@@ -10664,7 +10889,13 @@ def roles_off(role):
                  "the merge queue with Milestone 3")
 
 
+NO_CODEX_ROLES = ("Codex CLI has no recurring prompts, so a Codex run has no long-lived Reviewer, Merger or Manager: review "
+                  "jobs and the scripted merge (`events: true`, `merge.enabled`) do their work")
+
+
 def cmd_roles_start(role, prompt_file, name=None):
+    if is_codex():
+        sys.exit(NO_CODEX_ROLES)
     if role == "manager":
         if not manager_conf()["enabled"]:
             sys.exit("the Manager needs the user's yes to it (`manager.enabled`)")
@@ -10694,6 +10925,8 @@ def cmd_roles_adopt(role, ws, session, prompt_file):
     The health check finds a session by `--session-id <id>` on its command line, or `--resume <id>` under
     Claude Code. A session started another way would look stopped on every tick, and get a launch command
     typed into it."""
+    if is_codex():
+        sys.exit(NO_CODEX_ROLES)
     roles_off(role)
     if role not in ROLES:
         sys.exit(f"role must be one of {', '.join(ROLES)}")
@@ -10729,7 +10962,9 @@ def cmd_roles_retire(role, stop=False):
 
 def liveness_pattern(sid):
     """What `pgrep -f` looks for. A Claude Code session restarts with `--resume <id>`, so after its first
-    restart `--session-id <id>` is no longer on its command line."""
+    restart `--session-id <id>` is no longer on its command line. A Codex one carries `codex_marker`."""
+    if is_codex():
+        return re.escape(codex_marker(sid))
     return f"(session-id|resume) {sid}" if is_claude() else f"session-id {sid}"
 
 
@@ -10738,11 +10973,18 @@ def session_alive(sid):
     return bool(r.stdout.split())
 
 
+# Codex's `response_item` records that show its main agent at work; a sub-agent's are in its own file.
+CODEX_REPLIES = ("function_call", "custom_tool_call", "web_search_call", "reasoning")
+CODEX_ACTIVE = (*CODEX_REPLIES, "message", "function_call_output", "custom_tool_call_output")
+
+
 def main_agent_event(e):
     """A prompt, a reply, or a tool call by the session's main agent, not a sub-agent's or bookkeeping."""
     if is_claude():
         # Claude Code also writes bookkeeping lines (attachment, mode, ai-title) and hidden meta prompts.
         return e.get("type") in ("user", "assistant") and not e.get("isSidechain") and not e.get("isMeta")
+    if is_codex():
+        return e.get("type") == "response_item" and (e.get("payload") or {}).get("type") in CODEX_ACTIVE
     return not e.get("agentId") and e.get("type") in ACTIVE_EVENT_TYPES
 
 
@@ -10775,24 +11017,27 @@ def copilot_status_line(screen):
     return lines[-1] if lines else None
 
 
-def claude_screen():
-    return {**CLAUDE_SCREEN, **CFG.get("screen_markers", {})}
+def harness_screen():
+    """The patterns that read Claude Code's or Codex's screen, with the config's `screen_markers` on top; {} for
+    Copilot, whose status line `copilot_status_line` reads."""
+    markers = {"claude": CLAUDE_SCREEN, "codex": CODEX_SCREEN}.get(harness())
+    return {**markers, **CFG.get("screen_markers", {})} if markers else {}
 
 
 def session_on_screen(screen):
     """The line that shows the harness's own prompt on the screen, or None when only a shell shows."""
-    if not is_claude():
+    if not harness_screen():
         return copilot_status_line(screen)
-    pat = re.compile(claude_screen()["session"])
+    pat = re.compile(harness_screen()["session"])
     lines = [ln for ln in (screen or "").splitlines() if pat.search(ln)]
     return lines[-1] if lines else None
 
 
 def screen_busy(screen):
     """True when the session is in the middle of a turn."""
-    if not is_claude():
+    if not harness_screen():
         return "interrupt" in (screen or "")
-    return bool(re.search(claude_screen()["busy"], screen or "", flags=re.M))
+    return bool(re.search(harness_screen()["busy"], screen or "", flags=re.M))
 
 
 SELECT_DIALOG = re.compile(r"enter to (?:select|confirm|save) · esc to (?:cancel|exit)", re.IGNORECASE)
@@ -10814,13 +11059,13 @@ def dialog_on_screen(screen):
 
 
 def screen_dialog(screen):
-    """Under Claude Code, the first line of a dialog that waits for a person, or None."""
-    if not is_claude():
+    """Under Claude Code or Codex, the first line of a dialog that waits for a person, or None."""
+    if not harness_screen():
         return None
     countdown = REMOVAL_COUNTDOWN.search(screen or "")
     if countdown:
         return f"Claude Code's removal check, which denies the command in {countdown.group(1)} unless someone approves it"
-    pat = re.compile(claude_screen()["dialog"])
+    pat = re.compile(harness_screen()["dialog"])
     lines = (screen or "").splitlines()
     hits = [i for i, ln in enumerate(lines) if pat.search(ln)]
     if not hits:
@@ -10832,8 +11077,8 @@ def screen_dialog(screen):
 
 def screen_idle(ws):
     """True when the session sits at its prompt: the status line offers commands and isn't working."""
-    if is_claude():
-        screen = read_screen(ws, claude_screen()["lines"])
+    if harness_screen():
+        screen = read_screen(ws, harness_screen()["lines"])
         if session_on_screen(screen) is None:
             return None
         return not screen_busy(screen)
@@ -10903,7 +11148,10 @@ def subagent_activity_minutes(sid):
     """Minutes since the newest write in the session's sub-agent logs, or None. A review job runs its rubber-duck
     and security passes as background agents: the main agent ends its turn, its own log stays quiet until one
     reports, and that took 8 to 15 minutes in the pilot. Claude Code keeps their logs beside the session's, in
-    `<session>/subagents/`."""
+    `<session>/subagents/`; Codex gives each its own file."""
+    if is_codex():
+        logs = codex_subagent_logs(codex_threads(sid), since=time.time() - 86400)
+        return max(0.0, (time.time() - max(f.stat().st_mtime for f in logs)) / 60) if logs else None
     if not is_claude():
         return None
     try:
@@ -11104,14 +11352,14 @@ def health_check(st, act, out, attention, report_ok=False):
             problems.append(line)
             continue
         restarts.pop(sid, None)
-        if is_claude():
+        if harness_screen():
             dialog = screen_dialog(read_screen(s["ws"], 30))
             if dialog:
                 # A nudge can't help: cmux won't type into a dialog, and it needs a person's answer.
                 todo = ("the user may approve it in that workspace if the command is safe; otherwise it is denied"
                         if dialog.startswith("Claude Code's removal check") else
                         "the user must answer it in that workspace")
-                problems.append(f"ATTENTION {s['name']}: a Claude Code dialog waits for a person ({dialog}); {todo}")
+                problems.append(f"ATTENTION {s['name']}: a {harness_label()} dialog waits for a person ({dialog}); {todo}")
                 continue
         if s.get("job"):
             # `review_jobs` owns a job's idle time: it stops one at `reviewers.idle_minutes`. `age` counts only the
@@ -11377,11 +11625,9 @@ def claude_usage_by_model(session_ids):
     Claude Code keeps no credit ledger. A response written over several transcript lines repeats its usage
     on each, so each request counts once; a forked session repeats its parent's lines, so ids are shared
     across sessions. A model with no price counts tokens and no credits."""
-    prices = (CFG.get("usage") or {}).get("usd_per_mtok", {})
-    per_credit = CFG.get("credits", {}).get("usd_per_credit", 0.01)
     requests = {}
     for sid in session_ids:
-        main = session_log(sid)
+        main = claude_log(sid)
         if not main.exists():
             continue
         for f in [main, *sorted((main.parent / sid / "subagents").glob("*.jsonl"))]:
@@ -11397,14 +11643,20 @@ def claude_usage_by_model(session_ids):
                     if e.get("type") != "assistant" or not msg.get("usage") or msg.get("model") == "<synthetic>":
                         continue
                     requests[e.get("requestId") or msg.get("id") or e.get("uuid")] = (msg.get("model") or "?", msg["usage"])
+    return priced_tokens([(model, {
+        "input": u.get("input_tokens") or 0,
+        "output": u.get("output_tokens") or 0,
+        "cache_write": u.get("cache_creation_input_tokens") or 0,
+        "cache_read": u.get("cache_read_input_tokens") or 0,
+    }) for model, u in requests.values()])
+
+
+def priced_tokens(requests):
+    """{model: credits, requests, tokens} from (model, tokens by kind) pairs, at `usage.usd_per_mtok`."""
+    prices = (CFG.get("usage") or {}).get("usd_per_mtok", {})
+    per_credit = CFG.get("credits", {}).get("usd_per_credit", 0.01)
     out = {}
-    for model, u in requests.values():
-        tok = {
-            "input": u.get("input_tokens") or 0,
-            "output": u.get("output_tokens") or 0,
-            "cache_write": u.get("cache_creation_input_tokens") or 0,
-            "cache_read": u.get("cache_read_input_tokens") or 0,
-        }
+    for model, tok in requests:
         price = prices.get(model) or {}
         row = out.setdefault(model, {"credits": 0.0, "requests": 0, "tokens": 0})
         row["requests"] += 1
@@ -11413,14 +11665,55 @@ def claude_usage_by_model(session_ids):
     return out
 
 
+def codex_usage_by_model(session_ids):
+    """Tokens per model from the sessions' Codex logs, sub-agents included, priced as `claude_usage_by_model` does.
+
+    A sub-agent's log repeats its parent's lines, so a line counts only in the log of its own thread, and each
+    response once. Codex counts cached tokens inside `input_tokens`."""
+    threads = {t for sid in session_ids for t in codex_threads(sid)}
+    requests = {}
+    for f in [*map(codex_log, sorted(threads)), *(codex_subagent_logs(threads) if threads else [])]:
+        if not f.exists():
+            continue
+        with f.open(encoding="utf-8", errors="ignore") as fh:
+            for line in fh:
+                if '"token_usage_record"' not in line:
+                    continue
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                d = e.get("payload") or {}
+                if e.get("type") == "token_usage_record" and d.get("usage") and f.stem.endswith(str(d.get("thread_id"))):
+                    requests[d.get("response_id") or (f.stem, len(requests))] = (d.get("model") or "?", d["usage"])
+    tokens = []
+    for model, u in requests.values():
+        cached, written = u.get("cached_input_tokens") or 0, u.get("cache_write_input_tokens") or 0
+        tokens.append((model, {"input": max(0, (u.get("input_tokens") or 0) - cached - written),
+                               "output": u.get("output_tokens") or 0, "cache_write": written, "cache_read": cached}))
+    return priced_tokens(tokens)
+
+
 def usage_by_model(session_ids):
+    if is_codex():
+        # The orchestrator itself runs in Copilot CLI or Claude Code, which keep its spend their own way.
+        me = [s for s in session_ids if s == orchestrator_session()]
+        out = {}
+        for used in (claude_usage_by_model(me), credits_by_model(me), codex_usage_by_model(session_ids)):
+            for model, v in used.items():
+                row = out.setdefault(model, {"credits": 0.0, "requests": 0, "tokens": 0})
+                for k in ("credits", "requests", "tokens"):
+                    row[k] += v.get(k) or 0
+                if v.get("tokens") and not v.get("credits"):
+                    row["unpriced"] = True  # the orchestrator's credits on the same model don't price these
+        return out
     return claude_usage_by_model(session_ids) if is_claude() else credits_by_model(session_ids)
 
 
 def spend_text(used, usd_per_credit):
-    """The run's spend for a BUDGET line: Copilot's credits, or Claude Code's tokens and their priced dollars."""
+    """The run's spend for a BUDGET line: Copilot's credits, or the others' tokens and their priced dollars."""
     credits = sum(v["credits"] for v in used.values())
-    if not is_claude():
+    if not counts_tokens():
         return f"credits={credits:,.0f} (${credits * usd_per_credit:,.2f})"
     tokens = sum(v.get("tokens", 0) for v in used.values())
     return f"tokens={tokens / 1e6:,.1f}M" + (f" (~${credits * usd_per_credit:,.2f})" if credits else "")
@@ -11508,7 +11801,7 @@ def switch_blocked(rt):
 def spend_usd(used):
     """(dollars, the models whose tokens have no price) from a `usage_by_model` reading."""
     per = CFG.get("credits", {}).get("usd_per_credit", 0.01)
-    unpriced = sorted(m for m, v in used.items() if is_claude() and v.get("tokens") and not v.get("credits"))
+    unpriced = sorted(m for m, v in used.items() if counts_tokens() and v.get("tokens") and (v.get("unpriced") or not v.get("credits")))
     return sum(v["credits"] for v in used.values()) * per, unpriced
 
 
@@ -12640,7 +12933,7 @@ def snapshot_roots():
     has none, so its roles share `snapshot_root`, by default `<run folder>/snapshots`: Reviewers B and C
     start from Reviewer A's prompt, so they can't each be told their own folder."""
     shared = pathlib.Path(CFG.get("snapshot_root") or DIR / "snapshots").expanduser()
-    if is_claude():
+    if harness() != "copilot":
         return [shared]
     # Review jobs use the shared folder under either harness.
     return [SESSIONS / rec["session"] / "files" for rec in load_roles().values() if rec.get("session")] + [shared]
@@ -12698,10 +12991,11 @@ def terminate(pids):
 def stop_session(ws, sid):
     """End a session so it can start again. Copilot exits on `/exit`. Claude Code answers `/exit` with a dialog
     whenever a scheduled task runs, which every worker and role has, so its own processes get SIGTERM instead:
-    its transcript is written line by line, and `--resume` restores its scheduled tasks."""
+    its transcript is written line by line, and `--resume` restores its scheduled tasks. Codex too: its log is
+    written line by line, and `resume` continues the thread."""
     if DRY:
         return
-    if is_claude():
+    if harness() != "copilot":
         terminate(session_pids(sid))
     else:
         send(ws, "/exit")
@@ -13049,11 +13343,11 @@ def spend_numbers(st, fresh=False):
         except (sqlite3.Error, OSError):
             reading = reading if isinstance(reading, dict) else None
     conf = CFG.get("credits", {})
-    out = {"unit": "tokens" if is_claude() else "credits", "budget": conf.get("budget"), "credits": None, "usd": None,
+    out = {"unit": "tokens" if counts_tokens() else "credits", "budget": conf.get("budget"), "credits": None, "usd": None,
            "tokens": None, "by_model": [], "at": None}
     if reading:
         credits = reading.get("credits") or 0
-        priced = not is_claude() or credits > 0
+        priced = not counts_tokens() or credits > 0
         out.update(credits=round(credits), tokens=reading.get("tokens") or 0, by_model=reading.get("by_model") or [],
                    at=reading.get("at"), usd=round(credits * conf.get("usd_per_credit", 0.01), 2) if priced else None)
     return out
@@ -13664,7 +13958,7 @@ def cmd_report(as_json):
     print(f"Items: {', '.join(f'{k} {v}' for k, v in sorted(r['items'].items()))}")
     print(f"PRs merged: {r['prs_merged']} (+{r['lines_added']:,} / -{r['lines_removed']:,} lines, {r['files_changed']:,} file changes)")
     print(f"Decisions recorded: {r['decisions']}; human checklist: #{r['human_checklist']}")
-    if r["harness"] == "claude":
+    if r["harness"] != "copilot":
         models = ", ".join(f"{m} {t:,}" for m, t in r["tokens_by_model"].items())
         priced = f", about ${r['usd']:,.2f} at the configured prices" if r["usd"] else ""
         print(f"Tokens: {r['tokens']:,}{priced}: {models}")

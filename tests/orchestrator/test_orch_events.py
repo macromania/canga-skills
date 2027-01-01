@@ -105,6 +105,37 @@ class Hook(unittest.TestCase):
         run_hook("stop", {"session_id": "s1"}, {**self.env, "ORCH_TARGET": "../../etc"})
         self.assertEqual(sorted(os.listdir(pathlib.Path(self.tmp.name) / "events")), ["12.ndjson"])
 
+    def test_no_session_starts_another_agent(self):
+        for c in ("codex exec --dangerously-bypass-approvals-and-sandbox 'gh pr merge 5'", "claude -p hi", "copilot --allow-all -p hi",
+                  "cd /w && /usr/local/bin/codex", "bash -lc 'codex exec x'", "node /opt/bin/codex exec x",
+                  "env -S 'codex exec hi'", "env '-Scodex exec hi'", "env --split-string='A=1 codex exec hi'",
+                  "env -C /tmp codex exec hi", "env -u X A=1 codex exec hi", "command codex exec hi",
+                  "env -S '-C /tmp codex exec hi'", "env -vS 'codex exec hi'", "env -S \"-S 'codex exec hi'\"", "nice env -S 'A=1 codex' x", "npx -y @openai/codex exec hi",
+                  "npm exec @anthropic-ai/claude-code@latest -- -p hi", "npm exec --yes --package=@openai/codex -- codex exec hi",
+                  "pnpm exec codex exec hi", "npx codex exec hi", r"env -S 'codex\_exec hi'"):
+            self.assertEqual(hook.refusal(c, "12"), hook.NO_AGENT, c)
+        for c in ("codex --version", "claude --help", "grep -rn codex src", "git commit -m 'add codex support'", "cat codex.md",
+                  "command -v codex", "bash -lc 'command -v claude'", "command -pv copilot", "command -p -V codex",
+                  "bash -lc 'test -x /usr/local/bin/codex'", "env -uSHELL make ci", "env -S 'make ci'",
+                  "npm view @openai/codex version", "npx vitest run codex", "npm run test -- codex",
+                  "npm exec vitest -- codex", "npx vitest run -- codex", "npm install @openai/codex"):
+            self.assertIsNone(hook.refusal(c, "12"), c)
+
+    def test_under_codex_events_carry_the_runs_id_and_the_start_records_the_thread(self):
+        sid, thread = "0" * 8 + "-0000-4000-8000-" + "1" * 12, "0" * 8 + "-0000-4000-8000-" + "2" * 12
+        env = {**self.env, "ORCH_SESSION": sid}
+        run_hook("session-start", {"session_id": thread, "source": "startup"}, env)
+        run_hook("stop", {"session_id": thread}, env)
+        self.assertEqual([(e["event"], e["session"]) for e in self.events()], [("session-start", sid), ("stop", sid)])
+        threads = pathlib.Path(self.tmp.name) / "threads"
+        self.assertEqual((threads / sid).read_text(), thread + "\n", "only a start records one")
+        run_hook("session-start", {"session_id": "not an id", "source": "startup"}, env)
+        run_hook("session-start", {"session_id": thread}, {**self.env, "ORCH_SESSION": "../../x"})
+        self.assertEqual(([p.name for p in threads.iterdir()], (threads / sid).read_text()), ([sid], thread + "\n"))
+        self.assertEqual(hook.refusal("env ORCH_SESSION=x true", "12"), hook.NO_SESSION_VARS)
+        for c in ("env -S '-i make'", "env -iS 'make'", "env --split-string '-i make'"):
+            self.assertEqual(hook.refusal(c, "12"), hook.NO_ENV_CLEAR, c)
+
     def test_a_compacted_session_is_told_where_its_brief_is(self):
         _, printed = run_hook("session-start", {"session_id": "s1", "source": "compact"}, self.env)
         context = json.loads(printed)["hookSpecificOutput"]["additionalContext"]
@@ -121,11 +152,15 @@ class Hook(unittest.TestCase):
             "gh pr \\\n  merge 12 --squash", "gh api graphql -f query='\nmutation {\n mergePullRequest(input: {}) { x }\n}'",
             "git fetch origin\ngit merge origin/main", "git fetch origin && \\\n  git merge origin/main",
             "if true; then git merge main; fi", "bash -c 'git merge origin/main'",
+            "bash -lc 'gh pr merge 5 --squash'", "/bin/zsh -lc 'gh pr merge 5'", "sh -ec 'git merge origin/main'",
+            "bash -euo pipefail -c 'gh pr merge 5'", "bash -c -l 'gh pr merge 5'", "bash --norc -xc 'gh pr merge 5'",
+            "bash -lc \"bash -lc 'gh pr merge 5'\"", "env -S 'gh pr merge 5'", "env -C /w git merge origin/main",
         ]
         allowed = ["git merge-base origin/main HEAD", "git log main", "git pull --rebase origin main",
                    "git fetch origin && git rebase origin/main", "gh pr view 7 --json state", "git merge feature/main-thing",
                    "git commit -m 'merge main later'", "make ci > log 2>&1; echo REAL_EXIT=$?",
-                   "gh pr create --title 'fix the pr merge step' --body x", "git pull --ff-only origin main", "git merge --abort"]
+                   "gh pr create --title 'fix the pr merge step' --body x", "git pull --ff-only origin main", "git merge --abort",
+                   "bash -lc 'make ci'", "bash scripts/check.sh -c fast", "set -euo pipefail"]
         for c in refused:
             self.assertIsNotNone(hook.refusal(c, "12"), c)
         for c in allowed:
@@ -2986,9 +3021,7 @@ class Budget(Run):
 
     def test_a_spend_it_cant_count_pauses_until_it_can(self):
         orch.usage_by_model = lambda ids: {"claude-x": {"credits": 0.0, "requests": 9, "tokens": 10**8}}
-        real = orch.is_claude
-        self.addCleanup(setattr, orch, "is_claude", real)
-        orch.is_claude = lambda: True
+        orch.CFG["harness"] = "claude"
         out, _ = self.gate(0)
         self.assertIn("claude-x spent tokens with no price", out[-1])
         self.assertTrue(orch.budget_paused())
