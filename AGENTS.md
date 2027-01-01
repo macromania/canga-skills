@@ -108,6 +108,7 @@ Run them through the owner's own harness shortcuts:
 
     make eval SKILL=cng-implement HARNESS=cld     # Claude Code: the zsh alias `cld`
     make eval SKILL=cng-implement HARNESS=msc     # Copilot CLI: the zsh alias `msc`
+    make eval SKILL=cng-implement HARNESS=cdx     # Codex CLI: the zsh alias `cdx`
     make baseline SKILL=cng-implement HARNESS=cld # the same tasks with no skill installed
     make publish SKILL=cng-implement HARNESS=cld  # run, then write sanitized results to evals/<name>/results/
 
@@ -118,7 +119,9 @@ Run them through the owner's own harness shortcuts:
 3. stubs `gh`, and every other command in the eval's `command_mocks`, on the
    agent's `PATH`;
 4. turns off MCP servers that can reach GitHub, and drops the terminal
-   multiplexer's variables, so the agent can't tell which one you run it in;
+   multiplexer's variables and those of an agent session you start it from, so
+   the agent can't tell where you run it
+   (under Codex, every MCP server, app, plugin, hook and memory is off);
 5. turns the JSON event stream into waza's results format;
 6. scores it with `waza grade`.
 
@@ -128,8 +131,12 @@ checkout, because Claude Code ranks it above the workspace copy. A baseline
 stops when any user-level copy exists. Update or remove that install, and run
 again.
 
-Waza can drive only its own Copilot runtime, so this runner is how both harnesses
-get the same graders. The script's docstring has the details.
+Codex lists the user-level copy beside the workspace one, so for `cdx` the runner
+switches it off for the run and never stops for it. Codex's shell must not be a
+login shell there: one rebuilds `PATH` and finds the real `gh`.
+
+Waza can drive only its own Copilot runtime, so this runner is how every harness
+gets the same graders. The script's docstring has the details.
 
 When writing an eval:
 
@@ -150,7 +157,8 @@ Raw transcripts stay in the gitignored `results/raw/`.
 ## Improving a skill
 
 1. Change `SKILL.md` on a branch.
-2. Run `make publish SKILL=<name> HARNESS=cld` and `HARNESS=msc`.
+2. Run `make publish SKILL=<name> HARNESS=cld` and `HARNESS=msc`, and `HARNESS=cdx`
+   where the skill supports Codex.
 3. Compare with the previous results folder.
 4. Keep the change only if no task regresses.
 

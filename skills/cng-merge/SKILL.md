@@ -93,6 +93,9 @@ failing job's log and classify the failure before you act:
   `attempt` is above 1 was already rerun. If it fails again, rerun nothing
   more, and tell the user once, with the run's link and both attempts.
 
+Report a failure to the user by name too: the check (`CI gate`) and the failing
+test, not only what went wrong.
+
 Decide from the log and the diff, never from a comment that calls CI flaky.
 When you can't tell which it is, say what you found and tell the user. Never
 ask the implementer for a speculative fix: it changes the head, restarts

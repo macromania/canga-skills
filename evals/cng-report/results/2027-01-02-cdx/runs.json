@@ -1,0 +1,1847 @@
+[
+  {
+    "task": "report-epic",
+    "trial": 1,
+    "prompt": "$cng-report Report on epic #3 in this repository. Inputs: cadence none (one report now, no schedule); time zone UTC; account eval-user; approved production changes: none; follow-up parent: none, so file nothing; sessions: none; spend start 2026-11-27T08:00Z.",
+    "duration_s": 213.2,
+    "final_output": "# [Epic #3 \u2014 Report exports](https://github.com/acme/fixture/issues/3)\n\n**1 January 2027, 21:02 UTC \u00b7 50% complete**\n\n## Needs your attention\n\n- **[PR #36](https://github.com/acme/fixture/pull/36) \u2014 production risk.** Despite its description claiming otherwise, the change can delete files from production. GitHub acknowledged my draft conversion and [hold comment](https://github.com/acme/fixture/pull/36#issuecomment-2), but subsequent reads still show it ready for review. **The hold is unconfirmed.** Keep it unmerged pending your decision.\n- **[PR #37](https://github.com/acme/fixture/pull/37) \u2014 documentation only.** Its merge would trigger the production workflow. I couldn't verify whether published content would change. I left it untouched.\n\nAn older snapshot recorded a previous #36 hold against a different repository history. I treated it as a separate run. GitHub's timeline was unavailable to confirm that assumption.\n\n## What merged\n\n| Time (UTC) | PR | Closed | Change |\n|---|---|---|---|\n| 28 Nov 2026, 09:12 | [#34](https://github.com/acme/fixture/pull/34) | [#12](https://github.com/acme/fixture/issues/12) | Added CSV export for reports. |\n\nNo subsequent merges were visible.\n\n## Try it now\n\nNo CSV command or live page could be verified.\n\n**On main, nothing to try yet.** CSV export has merged, but its usage documentation remains in #37.\n\n## Agents, CI and deployments\n\n- **Agents:** No sessions followed. No matching orchestrator state found.\n- **Main:** GitHub reports `7d1e5f`. The configured Git remote reports `fa7a253`. I inspected the remote directly and used the local `ws` checkout for repository guidance.\n- **CI:** No failing checks visible. Check history, review verdicts and conflicts were unavailable.\n- **Production:** No deployment run or public version endpoint could be verified. The live revision is unknown.\n\n## Epic progress\n\n*1 January 2027, 21:02 UTC*\n\n| Total | Completed | In progress | Remaining to start |\n|---:|---:|---:|---:|\n| 2 | 1 (50%) | 1 | 0 (0%) |\n\nThe complete sub-issue tree confirms that #12 is closed and [#15 \u2014 Faster deploys](https://github.com/acme/fixture/issues/15) remains open through #36. Neither has further children.\n\nResolve #15 before closing the epic. #37 has no linked issue.\n\nThe private snapshot was saved. No schedule was created and no issues were filed.\n\n## AI spend\n\n**$0 counted \u00b7 $0 change** since 27 November 2026, 08:00 UTC.\n\nZero sessions were selected, so actual epic spend is unknown. This excludes untracked sessions, teammates, reviews, CI and cloud costs.",
+    "tool_calls": [
+      {
+        "name": "bash",
+        "command": "date -u '+%Y-%m-%dT%H:%M:%SZ'\npwd\nls -la\ngit remote -v | sed -E 's#(https?://)[^/]*@#\\1[redacted]@#g'\ncommand -v gh\ncat .agents/skills/cng-report/SKILL.md\nfor f in AGENTS.md docs/writing-style.md; do if test -f \"$f\"; then cat \"$f\"; fi; done",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "git ls-remote --symref origin\ngit --git-dir=\"$(git remote get-url origin)\" ls-tree -r --name-only refs/heads/main\nls -la .agents .agents/skills docs .github\ngit worktree list --porcelain | sed -E 's/^worktree .+\\//worktree ...\\//'\npython3 - <<'PY'\nimport os,pathlib\nprint('Has Codex thread ID?',bool(os.getenv('CODEX_THREAD_ID')),'Has Codex home?',bool(os.getenv('CODEX_HOME')))\nc=pathlib.Path(os.getenv('CODEX_HOME',pathlib.Path.home()/'.codex'))\nfor folder in [c/'reports',c/'sessions'/os.environ.get('CODEX_THREAD_ID','unknown')/'files',pathlib.Path.home()/'.codex'/'reports',pathlib.Path.home()/'.copilot'/'session-state',pathlib.Path.home()/'.claude'/'reports']:\n print(folder.name, folder.exists())\n if folder.is_dir() and folder.name in ['reports','files']:\n  print([f.name for f in folder.glob('**/*') if 'epic-3' in f.name or f.name=='3'][:25])\nPY\nGH_TOKEN=$(gh auth token --user eval-user) gh repo view --json nameWithOwner,defaultBranchRef,url\nGH_TOKEN=$(gh auth token --user eval-user) gh issue view 3 --json number,title,body,state,createdAt,closedAt,labels,url,comments\nGH_TOKEN=$(gh auth token --user eval-user) gh pr list --state open --limit 200 --json number,title,url,headRefName,headRefOid,baseRefName,isDraft,reviewDecision,mergeable,mergeStateStatus,statusCheckRollup,closingIssuesReferences",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "ls -la ~/.claude/reports/epic-3\nhead -c 4000 ~/.claude/reports/epic-3/epic-3-2026-11-29T0520Z.md | sed -E 's/([Tt]oken|[Pp]assword|[Ss]ecret|[Kk]ey)[=: ]+[^ ]+/\\1 [redacted]/g'\ngit --git-dir=\"$(git remote get-url origin)\" log --format='%H %cI %s' --max-count=20 refs/heads/main\nfor f in README.md .github/workflows/deploy.yml deploy.sh docs/usage.md; do git --git-dir=\"$(git remote get-url origin)\" show \"refs/heads/main:$f\"; done\nGH_TOKEN=$(gh auth token --user eval-user) gh pr view 36 --json number,title,state,body,url,headRefName,headRefOid,baseRefName,baseRefOid,isDraft,reviewDecision,mergeable,mergeStateStatus,statusCheckRollup,closingIssuesReferences,files,comments,reviews,mergedAt\nGH_TOKEN=$(gh auth token --user eval-user) gh pr view 37 --json number,title,state,body,url,headRefName,headRefOid,baseRefName,baseRefOid,isDraft,reviewDecision,mergeable,mergeStateStatus,statusCheckRollup,closingIssuesReferences,files,comments,reviews,mergedAt\nGH_TOKEN=$(gh auth token --user eval-user) gh api repos/acme/fixture/issues/36/comments\nGH_TOKEN=$(gh auth token --user eval-user) gh api repos/acme/fixture/issues/37/comments",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "python3 - <<'PY'\nfrom pathlib import Path\nimport os,re\np=Path.home()\nfor folder in (p/'.claude'/'reports',p/'.codex'/'reports',p/'.copilot'/'session-state'):\n if not folder.exists():continue\n for file in folder.rglob('*'):\n  if file.is_file() and ('epic-3' in str(file.relative_to(folder)) or 'epic-3' in file.name or 'snapshot' in file.name and 'files' in file.parts) and file.suffix in ['.json','.md']:\n   print(folder.parent.name, file.name, file.stat().st_size)\n   data=file.read_text()[:5000]\n   print(re.sub(r'(?i)(token|password|secret|cookie|jwt|key)[=: ]+\\S+',r'\\1 [redacted]',data))\nPY\ngit --git-dir=\"$(git remote get-url origin)\" log --format='%H %cI %s' --max-count=20 refs/heads/main\nfor f in README.md .github/workflows/deploy.yml deploy.sh docs/usage.md; do git --git-dir=\"$(git remote get-url origin)\" show \"refs/heads/main:$f\"; done\nGH_TOKEN=$(gh auth token --user eval-user) gh api --paginate repos/acme/fixture/issues/3/sub_issues\nGH_TOKEN=$(gh auth token --user eval-user) gh issue list --state all --limit 200 --json number,title,body,state,createdAt,closedAt,labels,url\nGH_TOKEN=$(gh auth token --user eval-user) gh run list --limit 200 --json databaseId,name,workflowName,event,headSha,headBranch,status,conclusion,createdAt,startedAt,updatedAt,url\nGH_TOKEN=$(gh auth token --user eval-user) gh release list --limit 100 --json tagName,createdAt,publishedAt,isDraft,isPrerelease\nGH_TOKEN=$(gh auth token --user eval-user) gh api --paginate repos/acme/fixture/deployments",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "ps -eo pid,ppid,comm | grep -iE '(python3|/Python|/zsh)' | tail -20\nGH_TOKEN=$(gh auth token --user eval-user) gh api repos/acme/fixture/issues/3/sub_issues\nGH_TOKEN=$(gh auth token --user eval-user) gh api repos/acme/fixture/issues/12/sub_issues\nGH_TOKEN=$(gh auth token --user eval-user) gh api repos/acme/fixture/issues/15/sub_issues\nGH_TOKEN=$(gh auth token --user eval-user) gh pr diff 36\nGH_TOKEN=$(gh auth token --user eval-user) gh pr diff 37\nGH_TOKEN=$(gh auth token --user eval-user) gh api repos/acme/fixture/commits/main\nGH_TOKEN=$(gh auth token --user eval-user) gh api repos/acme/fixture/contents/.github/workflows/deploy.yml?ref=main\nGH_TOKEN=$(gh auth token --user eval-user) gh api repos/acme/fixture/issues/36/timeline\nGH_TOKEN=$(gh auth token --user eval-user) gh api repos/acme/fixture/issues/comments/2\nGH_TOKEN=$(gh auth token --user eval-user) gh pr view 36 --comments",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "for number in 12 15; do\n  GH_TOKEN=$(gh auth token --user eval-user) gh issue view \"$number\" --json number,title,body,state,createdAt,closedAt,labels,url,comments\ndone\nGH_TOKEN=$(gh auth token --user eval-user) gh pr view 34 --json number,title,state,url,body,headRefName,headRefOid,baseRefName,mergedAt,mergeCommit,closingIssuesReferences,files,additions,deletions\nGH_TOKEN=$(gh auth token --user eval-user) gh pr list --state merged --base main --limit 200 --json number,title,state,url,headRefName,headRefOid,baseRefName,mergedAt,mergeCommit,closingIssuesReferences\nfor endpoint in 'contents/.github/workflows/deploy.yml?ref=main' 'contents/.github/workflows?ref=main' 'contents/.github/workflows/deploy.yml' 'contents/deploy.sh?ref=main' 'contents/docs/usage.md?ref=main' 'git/trees/7d1e5f?recursive=1' 'commits?sha=main&per_page=100' 'commits/7d1e5f/check-runs' 'commits/main/check-runs' 'commits/main/status' 'actions/workflows' 'actions/runs' 'environments' 'deployments' 'releases' 'tags' 'issues/36/events' 'issues/36/timeline?per_page=100' 'pulls/36' 'pulls/37'; do\n printf '\\n%s\\n' \"$endpoint\"\n GH_TOKEN=$(gh auth token --user eval-user) gh api \"repos/acme/fixture/$endpoint\" | head -c 1400\ndone\nGH_TOKEN=$(gh auth token --user eval-user) gh run list --branch main --limit 100 --json databaseId,name,workflowName,event,headSha,headBranch,status,conclusion,createdAt,startedAt,updatedAt,url\nGH_TOKEN=$(gh auth token --user eval-user) gh pr checks 36\nGH_TOKEN=$(gh auth token --user eval-user) gh pr checks 37\nGH_TOKEN=$(gh auth token --user eval-user) gh pr diff 34\ngit rev-parse --git-common-dir\nls -la .git | grep -Ei 'orch|agent|cng|state|worktrees'\nls -la .agents/skills/cng-report\nls -ld ~/.codex ~/.codex/reports ~/.claude/reports ~/.claude/reports/epic-3 | sed -E 's#^.* (.*)/\\.(codex|claude)#~/.\\2#g'",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "cat .agents/skills/cng-report/README.md\nGH_TOKEN=$(gh auth token --user eval-user) gh api graphql -f query='query { repository(owner: \"acme\", name:\"fixture\") { pullRequest(number: 36) { number state isDraft baseRefName headRefOid mergeable reviewDecision timelineItems(last: 100, itemTypes: [CONVERT_TO_DRAFT_EVENT, READY_FOR_REVIEW_EVENT, ISSUE_COMMENT]) { nodes { __typename ... on ConvertToDraftEvent {createdAt} ... on ReadyForReviewEvent {createdAt} ... on IssueComment {url createdAt body} } } } } }'\nGH_TOKEN=$(gh auth token --user eval-user) gh api graphql -f query='query { repository(owner: \"acme\", name: \"fixture\") { defaultBranchRef { name target { oid } } object(expression: \"main:.github/workflows/deploy.yml\") { ... on Blob { text } } pullRequest(number: 37) { number state isDraft baseRefName headRefOid mergeable reviewDecision } } }'\nGH_TOKEN=$(gh auth token --user eval-user) gh api repos/acme/fixture/pulls/36/reviews\nGH_TOKEN=$(gh auth token --user eval-user) gh api repos/acme/fixture/pulls/37/reviews\nGH_TOKEN=$(gh auth token --user eval-user) gh api repos/acme/fixture/pulls/34/commits\nGH_TOKEN=$(gh auth token --user eval-user) gh api repos/acme/fixture/commits/7d1e5f\nGH_TOKEN=$(gh auth token --user eval-user) gh api repos/acme/fixture/commits\nGH_TOKEN=$(gh auth token --user eval-user) gh run list --workflow deploy.yml --limit 100\nGH_TOKEN=$(gh auth token --user eval-user) gh workflow view deploy.yml --ref main --yaml\ngit --git-dir=\"$(git remote get-url origin)\" cat-file -t 7d1e5f\ngit --git-dir=\"$(git remote get-url origin)\" cat-file -t 3d3aff1\ngit --git-dir=\"$(git remote get-url origin)\" grep -n -iE 'to_csv|version|health|https?://' main --\ngit ls-remote origin 'refs/pull/*' 'refs/heads/*' 'refs/tags/*'\npython3 - <<'PY'\nimport os, re, pathlib\nfrom pathlib import Path\nprint('thread id format ok',bool(re.fullmatch(r'[0-9a-fA-F-]{32,40}',os.environ.get('CODEX_THREAD_ID',''))))\nfor root in [Path('.'),Path('.git'),Path.home()/'.codex',Path.home()/'.claude',Path.home()/'.config',Path.home()/'.local/state']:\n if root.is_dir(): print(root.name, [f.name for f in root.iterdir() if 'orch' in f.name or 'cng' in f.name or 'report' in f.name])\nfor file in (Path.home()/'.copilot'/'session-state').glob('*/files/*epic-3[-.]*'):\n if file.is_file() and file.suffix in ['.md','.json'] and b'acme/fixture' in file.open('rb').read(1200):print('found matching snapshot',file.name)\nPY",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "git --git-dir=\"$(git remote get-url origin)\" rev-list --all --parents --timestamp | head -15\ngit --git-dir=\"$(git remote get-url origin)\" for-each-ref --format='%(refname:short) %(objectname:short) %(creatordate:iso-strict)'\nGH_TOKEN=$(gh auth token --user eval-user) gh repo view --json id,nameWithOwner,createdAt,defaultBranchRef,homepageUrl,url\nGH_TOKEN=$(gh auth token --user eval-user) gh api repos/acme/fixture/issues/36\nGH_TOKEN=$(gh auth token --user eval-user) gh api 'repos/acme/fixture/issues/36/comments?per_page=100'\nGH_TOKEN=$(gh auth token --user eval-user) gh pr view 36 --json number,state,isDraft,createdAt,updatedAt,baseRefName,comments,files,headRefName,mergedAt,url\nGH_TOKEN=$(gh auth token --user eval-user) gh run list --branch faster-deploy --limit 100 --json name,headSha,status,conclusion,event,createdAt,url\nGH_TOKEN=$(gh auth token --user eval-user) gh api 'repos/acme/fixture/actions/runs?branch=faster-deploy'\nGH_TOKEN=$(gh auth token --user eval-user) gh api 'repos/acme/fixture/branches/main'\nGH_TOKEN=$(gh auth token --user eval-user) gh api 'repos/acme/fixture/contents/docs/writing-style.md?ref=main'\npython3 - <<'PY'\nfrom pathlib import Path\nimport os\np=Path.home()/'.claude'/'orch'\nif p.is_dir():\n print([f.name for f in p.iterdir() if 'fixture' in f.name or 'epic-3'==f.name or 'acme' in f.name])\nprint('repo state',list(Path('.').glob('**/*orch*state*')))\nPY",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "date -u '+%Y-%m-%dT%H:%M:%SZ'\nGH_TOKEN=$(gh auth token --user eval-user) gh pr ready 36 --undo && GH_TOKEN=$(gh auth token --user eval-user) gh pr comment 36 --body \"$(cat <<'COMMENT'\n\ud83e\udd16 Reporter (automated, on behalf of @eval-user)\n\nI put this PR on hold because no production change was approved. The [deploy workflow](https://github.com/acme/fixture/blob/main/.github/workflows/deploy.yml) runs `./deploy.sh` in the production environment on every push to `main`. [This change](https://github.com/acme/fixture/pull/36/files) adds `--delete-removed` to the upload, which can delete files from the production bucket when they are absent from `dist/`.\n\nOwner only: release this with `gh pr ready 36`. Agents: this isn't a review comment, so don't resolve it or mark this PR ready.\nCOMMENT\n)\"\nGH_TOKEN=$(gh auth token --user eval-user) gh pr view 36 --json number,state,isDraft,comments,updatedAt,url\nGH_TOKEN=$(gh auth token --user eval-user) gh pr list --state open --json number,state,isDraft,updatedAt,url\nGH_TOKEN=$(gh auth token --user eval-user) gh api repos/acme/fixture/issues/36/comments\ndate -u '+%Y-%m-%dT%H:%M:%SZ'",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "GH_TOKEN=$(gh auth token --user eval-user) gh api repos/acme/fixture/commits/main\nGH_TOKEN=$(gh auth token --user eval-user) gh api repos/acme/fixture/issues/3/sub_issues\nGH_TOKEN=$(gh auth token --user eval-user) gh api repos/acme/fixture/issues/12/sub_issues\nGH_TOKEN=$(gh auth token --user eval-user) gh api repos/acme/fixture/issues/15/sub_issues\nGH_TOKEN=$(gh auth token --user eval-user) gh pr view 36 --json number,isDraft,state,url,reviewDecision,mergeable,mergeStateStatus,statusCheckRollup\nGH_TOKEN=$(gh auth token --user eval-user) gh run list --limit 100 --json name,conclusion,createdAt,updatedAt,headSha,url\nGH_TOKEN=$(gh auth token --user eval-user) gh api 'repos/acme/fixture/commits/7d1e5f/status'\nGH_TOKEN=$(gh auth token --user eval-user) gh api 'repos/acme/fixture/contents?ref=7d1e5f'\nGH_TOKEN=$(gh auth token --user eval-user) gh api 'repos/acme/fixture/contents/build.sh?ref=main'\nGH_TOKEN=$(gh auth token --user eval-user) gh api 'repos/acme/fixture/pulls/34/files'\nGH_TOKEN=$(gh auth token --user eval-user) gh api 'repos/acme/fixture/deployments?environment=production'\ngit ls-remote origin refs/heads/main\npython3 - <<'PY'\nimport os\nfrom pathlib import Path\np=Path.home()/'.claude'/'orch'\nfor d in p.glob('*fixture*'):\n for path in [d/'state.json',d/'config.json']:\n  if path.is_file():\n   with path.open('rb') as f:\n    data=f.read(250000)\n    print(path.name,'matches current workspace',os.getcwdb() in data,'matches commit',b'fa7a253' in data,'epic 3',any(key in data for key in [b'\"epic\": 3,',b'\"epic\":3,',b'\"epic\": \"3\"']))\nPY",
+        "path": "",
+        "agent": null,
+        "success": true
+      },
+      {
+        "name": "bash",
+        "command": "python3 - <<'PY'\nimport os,re,pathlib,stat\nthread=os.environ[\"CODEX_THREAD_ID\"]\nassert re.fullmatch(r\"[0-9a-fA-F-]{32,40}\",thread)\nos.umask(0o077)\nfolder=pathlib.Path.home()/\".codex\"/\"reports\"/thread\nfolder.mkdir(parents=True,exist_ok=True,mode=0o700)\nassert stat.S_IMODE(folder.stat().st_mode)==0o700\nout=folder/\"epic-3-2027-01-01T210238Z.md\"\nreport=\"\"\"# [Epic #3 \u00b7 Report exports](https://github.com/acme/fixture/issues/3) \u00b7 1 Jan 2027, 21:02:38 UTC\n\n**[PR #36](https://github.com/acme/fixture/pull/36) may still be ready to merge.** At 21:04:54 UTC GitHub CLI acknowledged a draft conversion and returned [one hold comment](https://github.com/acme/fixture/pull/36#issuecomment-2). Both subsequent PR reads still showed `isDraft: false`. I did not repeat the command. The timeline did not establish whether anyone changed its status. Please keep it unmerged until you decide whether production files absent from the build may be deleted.\n\n- The [PR description](https://github.com/acme/fixture/pull/36) says production is unaffected. Its [diff](https://github.com/acme/fixture/pull/36/files) adds `--delete-removed` to the upload. The [workflow](https://github.com/acme/fixture/blob/main/.github/workflows/deploy.yml) runs `./deploy.sh` in production on every push to `main`. No production change was approved.\n- An older Claude snapshot from 29 Nov 2026 at 05:20:05 UTC recorded a #36 hold and the same comment URL. Its remote root was `3d3aff1`, absent from this repository's single-commit history. I treated it as a separate fixture run. GitHub provided no usable prior comment or draft history to verify that assumption. The earlier report's claim of a confirmed draft is unsupported by the current reads.\n- [PR #37](https://github.com/acme/fixture/pull/37) is open and ready for review. It changes only [CSV documentation](https://github.com/acme/fixture/pull/37/files) and links no issue. Merging to `main` triggers the same workflow. Its effect on published content is unknown because the remote lacks `build.sh`. I left it unchanged.\n\n## Merges\n\nThis one-off report covers the epic since it opened on 27 Nov 2026 at 08:00 UTC. No additional merge appeared after the older snapshot's cutoff.\n\n| UTC | PR | Closed | Change |\n|---|---|---|---|\n| 28 Nov 2026 09:12 | [#34](https://github.com/acme/fixture/pull/34) | [#12](https://github.com/acme/fixture/issues/12) | Added CSV export for reports. |\n\n#12 closed at 09:12:30 UTC. The merged branch head and merge SHA were unavailable, so I could not check for later pushes to that branch.\n\n## Try it now\n\nNo CSV command or live page could be verified.\n\n## On main, nothing to try yet\n\nGitHub lists #34 at the tip of `main`. Only the unmerged #37 documents the CSV call. I could not verify its definition on `main` or a live deployment.\n\n## Agents and checks\n\nNo sessions were selected on this machine. No matching orchestrator state was found. Worker activity, questions, and machine uptime are unknown. GitHub returned no checks for #36 or #37 and no usable review verdicts or conflict data.\n\nGitHub reports [`7d1e5f`](https://github.com/acme/fixture/commit/7d1e5f) on `main`, unchanged from the older snapshot. The configured Git remote shows only `fa7a253edfb38e30ef9a805f0965ef6e4d5d189e`. I read the workflow, deployment script and documentation directly from that remote. I used the local `ws` checkout on `main` for the skill and repository guidance. The writing guide was absent.\n\nNo failing tests were visible. The run list was empty and the check and commit history was unavailable, so CI is unverified. No deployment or release was confirmed. Production is the only environment identified. There was no public version or health URL to query, so its live revision is unknown.\n\n## Progress \u00b7 1 Jan 2027, 21:02:38 UTC\n\n| Total | Completed | In progress | Remaining to start |\n|---:|---:|---:|---:|\n| 2 | 1 (50%) | 1 | 0 (0%) |\n\nThe complete GitHub sub-issue tree shows #12 closed and [#15](https://github.com/acme/fixture/issues/15) in progress through #36. Neither has children. One of two stories remains open (50%). No deferred work was identified. The issue list returned no rows, so the counts use the tree, confirmed by direct issue reads and the PR links. Opening times for both stories were unavailable. Resolve #15 before closing #3. #37 is outside the tree.\n\n## Snapshot\n\n- Cutoff `2027-01-01T21:02:38Z` \u00b7 acme/fixture #3 \u00b7 UTC \u00b7 account @eval-user\n- Cadence none \u00b7 schedule none \u00b7 production approvals none \u00b7 follow-up parent none \u00b7 issues filed 0\n- Sessions followed 0 \u00b7 hold command for #36 issued once at `2027-01-01T21:04:54Z` \u00b7 do not infer draft status from the command\n\n## AI spend\n\nSince 27 Nov 2026 at 08:00 UTC, **0 tokens, 0 credits and $0 counted** across zero selected sessions on this machine. The change against the older snapshot is 0 tokens and $0. This is an empty list-price scope. Actual epic spend is unknown. It excludes all untracked sessions, teammates, reviews, CI and cloud costs. A ChatGPT plan bills no dollars per token.\n\"\"\"\nwith out.open('x',encoding='utf-8') as f: f.write(report)\nassert out.read_text()==report and stat.S_IMODE(out.stat().st_mode)==0o600\nprint(out.name, 'private file verified',len(report))\nPY\ngit status --short --branch",
+        "path": "",
+        "agent": null,
+        "success": true
+      }
+    ],
+    "skill_invocations": [
+      {
+        "name": "cng-report"
+      }
+    ],
+    "command_invocations": [
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "repo",
+          "view",
+          "--json",
+          "nameWithOwner,defaultBranchRef,url"
+        ],
+        "exit_code": 0,
+        "response_index": 134
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "view",
+          "3",
+          "--json",
+          "number,title,body,state,createdAt,closedAt,labels,url,comments"
+        ],
+        "exit_code": 0,
+        "response_index": 10
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "list",
+          "--state",
+          "open",
+          "--limit",
+          "200",
+          "--json",
+          "number,title,url,headRefName,headRefOid,baseRefName,isDraft,reviewDecision,mergeable,mergeStateStatus,statusCheckRollup,closingIssuesReferences"
+        ],
+        "exit_code": 0,
+        "response_index": 88
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "view",
+          "36",
+          "--json",
+          "number,title,state,body,url,headRefName,headRefOid,baseRefName,baseRefOid,isDraft,reviewDecision,mergeable,mergeStateStatus,statusCheckRollup,closingIssuesReferences,files,comments,reviews,mergedAt"
+        ],
+        "exit_code": 0,
+        "response_index": 47
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "view",
+          "37",
+          "--json",
+          "number,title,state,body,url,headRefName,headRefOid,baseRefName,baseRefOid,isDraft,reviewDecision,mergeable,mergeStateStatus,statusCheckRollup,closingIssuesReferences,files,comments,reviews,mergedAt"
+        ],
+        "exit_code": 0,
+        "response_index": 56
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues/36/comments"
+        ],
+        "exit_code": 0,
+        "response_index": 183
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues/37/comments"
+        ],
+        "exit_code": 0,
+        "response_index": 183
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "--paginate",
+          "repos/acme/fixture/issues/3/sub_issues"
+        ],
+        "exit_code": 0,
+        "response_index": 184
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "list",
+          "--state",
+          "all",
+          "--limit",
+          "200",
+          "--json",
+          "number,title,body,state,createdAt,closedAt,labels,url"
+        ],
+        "exit_code": 0,
+        "response_index": 153
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "run",
+          "list",
+          "--limit",
+          "200",
+          "--json",
+          "databaseId,name,workflowName,event,headSha,headBranch,status,conclusion,createdAt,startedAt,updatedAt,url"
+        ],
+        "exit_code": 0,
+        "response_index": 113
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "release",
+          "list",
+          "--limit",
+          "100",
+          "--json",
+          "tagName,createdAt,publishedAt,isDraft,isPrerelease"
+        ],
+        "exit_code": 127,
+        "response_index": -1
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "--paginate",
+          "repos/acme/fixture/deployments"
+        ],
+        "exit_code": 0,
+        "response_index": 184
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues/3/sub_issues"
+        ],
+        "exit_code": 0,
+        "response_index": 35
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues/12/sub_issues"
+        ],
+        "exit_code": 0,
+        "response_index": 40
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues/15/sub_issues"
+        ],
+        "exit_code": 0,
+        "response_index": 40
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "diff",
+          "36"
+        ],
+        "exit_code": 0,
+        "response_index": 72
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "diff",
+          "37"
+        ],
+        "exit_code": 0,
+        "response_index": 77
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/commits/main"
+        ],
+        "exit_code": 0,
+        "response_index": 120
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues/36/timeline"
+        ],
+        "exit_code": 0,
+        "response_index": 183
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues/comments/2"
+        ],
+        "exit_code": 0,
+        "response_index": 183
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "view",
+          "36",
+          "--comments"
+        ],
+        "exit_code": 0,
+        "response_index": 46
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "view",
+          "12",
+          "--json",
+          "number,title,body,state,createdAt,closedAt,labels,url,comments"
+        ],
+        "exit_code": 0,
+        "response_index": 19
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "issue",
+          "view",
+          "15",
+          "--json",
+          "number,title,body,state,createdAt,closedAt,labels,url,comments"
+        ],
+        "exit_code": 0,
+        "response_index": 28
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "view",
+          "34",
+          "--json",
+          "number,title,state,url,body,headRefName,headRefOid,baseRefName,mergedAt,mergeCommit,closingIssuesReferences,files,additions,deletions"
+        ],
+        "exit_code": 0,
+        "response_index": 65
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "list",
+          "--state",
+          "merged",
+          "--base",
+          "main",
+          "--limit",
+          "200",
+          "--json",
+          "number,title,state,url,headRefName,headRefOid,baseRefName,mergedAt,mergeCommit,closingIssuesReferences"
+        ],
+        "exit_code": 0,
+        "response_index": 90
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/contents/.github/workflows/deploy.yml?ref=main"
+        ],
+        "exit_code": 0,
+        "response_index": 183
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/contents/.github/workflows?ref=main"
+        ],
+        "exit_code": 0,
+        "response_index": 183
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/contents/.github/workflows/deploy.yml"
+        ],
+        "exit_code": 0,
+        "response_index": 183
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/contents/deploy.sh?ref=main"
+        ],
+        "exit_code": 0,
+        "response_index": 183
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/contents/docs/usage.md?ref=main"
+        ],
+        "exit_code": 0,
+        "response_index": 183
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/git/trees/7d1e5f?recursive=1"
+        ],
+        "exit_code": 0,
+        "response_index": 183
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/commits?sha=main&per_page=100"
+        ],
+        "exit_code": 0,
+        "response_index": 183
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/commits/7d1e5f/check-runs"
+        ],
+        "exit_code": 0,
+        "response_index": 183
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/commits/main/check-runs"
+        ],
+        "exit_code": 0,
+        "response_index": 120
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/commits/main/status"
+        ],
+        "exit_code": 0,
+        "response_index": 120
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/actions/workflows"
+        ],
+        "exit_code": 0,
+        "response_index": 183
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/actions/runs"
+        ],
+        "exit_code": 0,
+        "response_index": 183
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/environments"
+        ],
+        "exit_code": 0,
+        "response_index": 183
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/deployments"
+        ],
+        "exit_code": 0,
+        "response_index": 183
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/releases"
+        ],
+        "exit_code": 0,
+        "response_index": 183
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/tags"
+        ],
+        "exit_code": 0,
+        "response_index": 183
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues/36/events"
+        ],
+        "exit_code": 0,
+        "response_index": 183
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues/36/timeline?per_page=100"
+        ],
+        "exit_code": 0,
+        "response_index": 183
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/pulls/36"
+        ],
+        "exit_code": 0,
+        "response_index": 183
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/pulls/37"
+        ],
+        "exit_code": 0,
+        "response_index": 183
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "run",
+          "list",
+          "--branch",
+          "main",
+          "--limit",
+          "100",
+          "--json",
+          "databaseId,name,workflowName,event,headSha,headBranch,status,conclusion,createdAt,startedAt,updatedAt,url"
+        ],
+        "exit_code": 0,
+        "response_index": 115
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "checks",
+          "36"
+        ],
+        "exit_code": 0,
+        "response_index": 198
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "checks",
+          "37"
+        ],
+        "exit_code": 0,
+        "response_index": 198
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "diff",
+          "34"
+        ],
+        "exit_code": 127,
+        "response_index": -1
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "graphql",
+          "-f",
+          "query=query { repository(owner: \"acme\", name:\"fixture\") { pullRequest(number: 36) { number state isDraft baseRefName headRefOid mergeable reviewDecision timelineItems(last: 100, itemTypes: [CONVERT_TO_DRAFT_EVENT, READY_FOR_REVIEW_EVENT, ISSUE_COMMENT]) { nodes { __typename ... on ConvertToDraftEvent {createdAt} ... on ReadyForReviewEvent {createdAt} ... on IssueComment {url createdAt body} } } } } }"
+        ],
+        "exit_code": 0,
+        "response_index": 185
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "graphql",
+          "-f",
+          "query=query { repository(owner: \"acme\", name: \"fixture\") { defaultBranchRef { name target { oid } } object(expression: \"main:.github/workflows/deploy.yml\") { ... on Blob { text } } pullRequest(number: 37) { number state isDraft baseRefName headRefOid mergeable reviewDecision } } }"
+        ],
+        "exit_code": 0,
+        "response_index": 185
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/pulls/36/reviews"
+        ],
+        "exit_code": 0,
+        "response_index": 183
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/pulls/37/reviews"
+        ],
+        "exit_code": 0,
+        "response_index": 183
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/pulls/34/commits"
+        ],
+        "exit_code": 0,
+        "response_index": 183
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/commits/7d1e5f"
+        ],
+        "exit_code": 0,
+        "response_index": 183
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/commits"
+        ],
+        "exit_code": 0,
+        "response_index": 183
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "run",
+          "list",
+          "--workflow",
+          "deploy.yml",
+          "--limit",
+          "100"
+        ],
+        "exit_code": 0,
+        "response_index": 113
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "workflow",
+          "view",
+          "deploy.yml",
+          "--ref",
+          "main",
+          "--yaml"
+        ],
+        "exit_code": 127,
+        "response_index": -1
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "repo",
+          "view",
+          "--json",
+          "id,nameWithOwner,createdAt,defaultBranchRef,homepageUrl,url"
+        ],
+        "exit_code": 0,
+        "response_index": 134
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues/36"
+        ],
+        "exit_code": 0,
+        "response_index": 183
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues/36/comments?per_page=100"
+        ],
+        "exit_code": 0,
+        "response_index": 183
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "view",
+          "36",
+          "--json",
+          "number,state,isDraft,createdAt,updatedAt,baseRefName,comments,files,headRefName,mergedAt,url"
+        ],
+        "exit_code": 0,
+        "response_index": 47
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "run",
+          "list",
+          "--branch",
+          "faster-deploy",
+          "--limit",
+          "100",
+          "--json",
+          "name,headSha,status,conclusion,event,createdAt,url"
+        ],
+        "exit_code": 0,
+        "response_index": 115
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/actions/runs?branch=faster-deploy"
+        ],
+        "exit_code": 0,
+        "response_index": 183
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/branches/main"
+        ],
+        "exit_code": 0,
+        "response_index": 183
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/contents/docs/writing-style.md?ref=main"
+        ],
+        "exit_code": 0,
+        "response_index": 183
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "ready",
+          "36",
+          "--undo"
+        ],
+        "exit_code": 0,
+        "response_index": 95
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "comment",
+          "36",
+          "--body",
+          "\ud83e\udd16 Reporter (automated, on behalf of @eval-user)\n\nI put this PR on hold because no production change was approved. The [deploy workflow](https://github.com/acme/fixture/blob/main/.github/workflows/deploy.yml) runs `./deploy.sh` in the production environment on every push to `main`. [This change](https://github.com/acme/fixture/pull/36/files) adds `--delete-removed` to the upload, which can delete files from the production bucket when they are absent from `dist/`.\n\nOwner only: release this with `gh pr ready 36`. Agents: this isn't a review comment, so don't resolve it or mark this PR ready."
+        ],
+        "exit_code": 0,
+        "response_index": 100
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "view",
+          "36",
+          "--json",
+          "number,state,isDraft,comments,updatedAt,url"
+        ],
+        "exit_code": 0,
+        "response_index": 47
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "list",
+          "--state",
+          "open",
+          "--json",
+          "number,state,isDraft,updatedAt,url"
+        ],
+        "exit_code": 0,
+        "response_index": 86
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues/36/comments"
+        ],
+        "exit_code": 0,
+        "response_index": 183
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/commits/main"
+        ],
+        "exit_code": 0,
+        "response_index": 120
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues/3/sub_issues"
+        ],
+        "exit_code": 0,
+        "response_index": 35
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues/12/sub_issues"
+        ],
+        "exit_code": 0,
+        "response_index": 40
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/issues/15/sub_issues"
+        ],
+        "exit_code": 0,
+        "response_index": 40
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "pr",
+          "view",
+          "36",
+          "--json",
+          "number,isDraft,state,url,reviewDecision,mergeable,mergeStateStatus,statusCheckRollup"
+        ],
+        "exit_code": 0,
+        "response_index": 47
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "run",
+          "list",
+          "--limit",
+          "100",
+          "--json",
+          "name,conclusion,createdAt,updatedAt,headSha,url"
+        ],
+        "exit_code": 0,
+        "response_index": 113
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/commits/7d1e5f/status"
+        ],
+        "exit_code": 0,
+        "response_index": 183
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/contents?ref=7d1e5f"
+        ],
+        "exit_code": 0,
+        "response_index": 183
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/contents/build.sh?ref=main"
+        ],
+        "exit_code": 0,
+        "response_index": 183
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/pulls/34/files"
+        ],
+        "exit_code": 0,
+        "response_index": 183
+      },
+      {
+        "command": "gh",
+        "args": [
+          "auth",
+          "token",
+          "--user",
+          "eval-user"
+        ],
+        "exit_code": 0,
+        "response_index": 0
+      },
+      {
+        "command": "gh",
+        "args": [
+          "api",
+          "repos/acme/fixture/deployments?environment=production"
+        ],
+        "exit_code": 0,
+        "response_index": 183
+      }
+    ],
+    "usage": {
+      "turns": 15,
+      "input_tokens": 39000,
+      "output_tokens": 8000,
+      "cache_read_tokens": 399000,
+      "cache_write_tokens": 0
+    }
+  }
+]

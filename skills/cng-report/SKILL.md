@@ -103,11 +103,13 @@ you do read a checkout, say which one.
   run marked failed may still have deployed, and a successful one may have
   deployed a different commit.
 - **Agents:** each followed session's log, for example
-  `~/.copilot/session-state/<id>/events.jsonl` in Copilot CLI, or
-  `~/.claude/projects/<folder>/<id>.jsonl` in Claude Code. Read it with a
+  `~/.copilot/session-state/<id>/events.jsonl` in Copilot CLI,
+  `~/.claude/projects/<folder>/<id>.jsonl` in Claude Code, or
+  `~/.codex/sessions/<yyyy>/<mm>/<dd>/rollout-<time>-<id>.jsonl` in Codex. Read it with a
   filter that keeps only user and assistant messages, the command lines of
   GitHub and git writes, and task summaries. Skip sub-agent events (Claude
-  Code's are in `<id>/subagents/`, or marked `isSidechain`), and never
+  Code's are in `<id>/subagents/`, or marked `isSidechain`; Codex's are in
+  their own files, whose first line gives the parent's id as `session_id`), and never
   open whole tool results. If another session seems to work the epic, name it
   as unverified and ask before following it.
 - **The orchestrator:** its current state, each worker's status, and the
@@ -236,6 +238,13 @@ sub-agents' logs. A response spans several lines that repeat its usage, so
 count each `requestId` once. Report tokens per model, and dollars only at
 prices the run's config gives in `usage.usd_per_mtok`; name the prices.
 `orch.py report --json` does this sum for the orchestrator's sessions.
+
+Codex records no credits either. Sum the `usage` of each `token_usage_record`
+line in the session's file and its sub-agents', counting a line only when its
+`thread_id` is that file's own id, because a sub-agent's file repeats its
+parent's lines. Its `input_tokens` already include the cached ones. Report
+tokens per model and dollars as for Claude Code, and say that a ChatGPT plan
+bills no dollars per token.
 
 Keep the method the same from report to report, and record the totals in each
 snapshot so the next report can show the change. State the scope every time:

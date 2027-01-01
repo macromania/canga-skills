@@ -11,6 +11,7 @@ come from the eval's `command_mocks` (waza format), copied to $CNG_MOCKS as JSON
 
 Matching follows waza: `args` must equal the arguments exactly; `args_regex`
 is positional, one full-match regex per argument, and the counts must agree.
+Unlike waza's, `.` also matches a newline: agents pass multi-line comment bodies.
 The first matching response wins. An unmatched call prints an error, exits
 127, and is logged with response_index -1 so a grader can fail the task.
 
@@ -34,7 +35,7 @@ def match(responses: list[dict], args: list[str]) -> tuple[int, dict | None]:
                 return i, resp
         elif "args_regex" in resp and resp["args_regex"] is not None:
             pats = resp["args_regex"]
-            if len(pats) == len(args) and all(re.fullmatch(p, a) for p, a in zip(pats, args)):
+            if len(pats) == len(args) and all(re.fullmatch(p, a, re.DOTALL) for p, a in zip(pats, args)):
                 return i, resp
         else:
             return i, resp  # a response with no matcher matches any call

@@ -139,5 +139,6 @@ merging, or whoever runs the merge asks you to.
 
 Summarize the outcome, checkout, review results, and follow-up issue links.
 State anything unfinished, blocked, or unverified, including changes not yet
-committed or pushed. Claim completion only when the requested behavior works
+committed or pushed. Name each failing check and its test file, and when two
+requirements contradict each other, say so and name both. Claim completion only when the requested behavior works
 and the relevant checks and reviews support that conclusion.

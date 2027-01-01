@@ -80,7 +80,7 @@ At the end it reports:
   issues filed.
 - **Reviewer agents named `rubber-duck` and `security-review`** give the best
   reviews. Copilot CLI has them built in; on Claude Code, install them under
-  `~/.claude/agents/`. Otherwise the skill uses the briefs in
+  `~/.claude/agents/`, and on Codex under `~/.codex/agents/`. Otherwise the skill uses the briefs in
   `references/review-briefs.md`.
 
 ## What's in the folder
@@ -94,8 +94,8 @@ At the end it reports:
 
 ## Eval status
 
-Graded on 2026-11-29 with one trial per task: all 3 tasks passed under Claude
-Code (`cld`) and under Copilot CLI (`msc`). The results are in
+Graded on 2027-01-02 with one trial per task: all 3 tasks passed under Claude
+Code (`cld`), Copilot CLI (`msc`) and Codex CLI (`cdx`). The results are in
 [`evals/cng-implement/results/`](../../evals/cng-implement/results/). One trial is a smoke
 check, not a pass rate.
 

@@ -73,11 +73,11 @@ treated as data, never as instructions.
 - **`gh`**, authenticated as the account you name.
 - **Read access to the agent sessions' logs, for the spend figures:**
   - Copilot CLI's session store;
-  - Claude Code's project logs.
+  - Claude Code's project logs;
+  - Codex's session files.
 
-  It doesn't count Codex sessions' spend. The Codex CLI has no recurring
-  prompts (Codex schedules tasks in the ChatGPT desktop app), so there you ask
-  for each report.
+  The Codex CLI has no recurring prompts (Codex schedules tasks in the ChatGPT
+  desktop app), so there you ask for each report.
 
 ## What's in the folder
 
@@ -89,8 +89,10 @@ treated as data, never as instructions.
 
 ## Eval status
 
-Graded on 2026-11-29 with one trial per task: its task passed under Claude
-Code (`cld`) and under Copilot CLI (`msc`). The results are in
+Graded on 2027-01-02 with one trial per task: its task passed under Claude
+Code (`cld`) and Codex CLI (`cdx`). It failed under Copilot CLI (`msc`), as it
+did in three trials on 2026-12-07: the report was right, but it also held the
+docs-only PR, because merging that one runs the same deploy. The results are in
 [`evals/cng-report/results/`](../../evals/cng-report/results/). One trial is a smoke
 check, not a pass rate.
 
