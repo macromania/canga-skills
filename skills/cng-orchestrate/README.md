@@ -268,8 +268,9 @@ The screenshots show a synthetic run made by [`dashboard/demo/make_demo.py`](../
 
 ## Eval status
 
-Graded on 2027-01-02, after the Manager was added, with three trials per task:
-all nine trials passed under Claude Code (`cld`) and under Copilot CLI (`msc`).
+Graded on 2027-01-02, with three trials per task. All nine trials passed under
+Copilot CLI (`msc`) after the Manager was added, and all nine under Claude Code
+(`cld`) again after Codex workers were added.
 The results are in
 [`evals/cng-orchestrate/results/`](../../evals/cng-orchestrate/results/). Three
 trials are a smoke check, not a pass rate.
